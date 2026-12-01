@@ -184,7 +184,7 @@ h1 em{font-style:italic;color:var(--soft);font-weight:500}
 .nav button:hover{color:var(--ink);border-color:var(--ink)}
 .dow,.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 .dow span{font-size:12px;color:var(--soft);padding:0 0 8px 8px}
-.grid{border-top:1px solid var(--edge);border-left:1px solid var(--rule);grid-template-rows:auto;grid-auto-rows:auto}
+.grid{border-top:1px solid var(--edge);border-left:1px solid var(--rule)}
 /* A short stroke under the number, as wide as the number is: enough to
    see across a year, little enough to leave the day alone. */
 .pbar{position:absolute;left:0;right:0;bottom:-2px;height:3px;border-radius:2px;
@@ -447,13 +447,6 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
    the next one: the cell clips, the chips stack, each one is a block that
    can be ellipsed. */
 .day{overflow:hidden}.day .chips{display:flex;flex-direction:column;gap:2px;min-width:0;width:100%}.chip{display:block;max-width:100%}
-/* Each week is as tall as its busiest day: an empty week is a strip of
-   numbers, a full one grows to list every title, wrapped rather than cut. */
-.day.r-thin{min-height:24px;padding:2px 8px}
-.day.r-thin .n{width:20px;height:20px;font-size:12px;margin:0 0 0 -4px}
-.day.r-thin .chips,.day.r-thin .sum,.day.r-thin .marks{display:none}
-.day.r-grow{min-height:0}
-.day.r-norm .chip,.day.r-grow .chip{white-space:normal;overflow-wrap:anywhere}
 
 /* agenda */
 .agenda h2{font:500 30px/1.1 var(--fd,"Cormorant Garamond"),serif;margin:6px 0 4px}
@@ -1140,8 +1133,6 @@ function summary(k){
  const dn=doneOn(k).length;if(dn)parts.push(`✓${dn}`);
  return parts.join(' · ');
 }
-/* The size tier of a week, from the most events any one of its days holds. */
-const weekTier=(keys,byDay)=>{const n=Math.max(...keys.map(k=>(byDay[k]||[]).length));return n===0?'r-thin':n<4?'r-norm':'r-grow'};
 function renderCal(){
  const first=new Date(view.y,view.m,1);
  const ws=S.settings.weekStart==='sun'?0:1;
@@ -1152,7 +1143,6 @@ function renderCal(){
  let cells='';
  for(let i=0;i<42;i++){
   const d=addDays(start,i),k=key(d),ev=byDay[k]||[];
-  const tier=weekTier([0,1,2,3,4,5,6].map(j=>key(addDays(start,i-i%7+j))),byDay);
   const we=d.getDay()===0||d.getDay()===6;
   const sm=summary(k);
   /* A phone cell has room for marks and nothing else: a dot in the field's
@@ -1162,8 +1152,8 @@ function renderCal(){
    if(f.type==='tri')return `<i class="mk ${v}">${v==='good'?icon('check'):icon('x')}</i>`;
    return `<i class="mk dot" style="--fc:${fcol(f)}" title="${esc(f.name)}"></i>`;
   }).join('');
-  const cls=['day',tier,we&&'we',d.getMonth()!==view.m&&'out',k===key(today)&&'today',k===sel&&'sel'].filter(Boolean).join(' ');
-  cells+=`<div role="button" tabindex="0" class="${cls}" data-day="${k}" aria-label="${d.toDateString()}, ${ev.length} events"><span class="n">${d.getDate()}${pbar(paint[k])}</span><span class="chips">${ev.map(e=>`<span class="chip${e.big?' big':''}" draggable="true" data-drag="${e.id}">${esc(e.title)}</span>`).join('')}</span>${sm?`<span class="sum">${esc(sm)}</span>`:''}${marks?`<span class="marks">${marks}</span>`:''}</div>`;
+  const cls=['day',we&&'we',d.getMonth()!==view.m&&'out',k===key(today)&&'today',k===sel&&'sel'].filter(Boolean).join(' ');
+  cells+=`<div role="button" tabindex="0" class="${cls}" data-day="${k}" aria-label="${d.toDateString()}, ${ev.length} events"><span class="n">${d.getDate()}${pbar(paint[k])}</span><span class="chips">${ev.slice(0,2).map(e=>`<span class="chip${e.big?' big':''}" draggable="true" data-drag="${e.id}">${esc(e.title)}</span>`).join('')}</span>${ev.length>2?`<span class="more">+${ev.length-2} more</span>`:''}${sm?`<span class="sum">${esc(sm)}</span>`:''}${marks?`<span class="marks">${marks}</span>`:''}</div>`;
  }
  $('#canvas').innerHTML=`
  <div class="cal${S.settings.weekend?' wkend':''}">
