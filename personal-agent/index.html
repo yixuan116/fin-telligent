@@ -47,7 +47,7 @@
 --f-sage:light-dark(#5c7a5e,#93b094);
 --f-coral:light-dark(#b16a5a,#d99486);
 --f-slate:light-dark(#596371,#9aa4b4);
---done:var(--f-sage);
+--done:var(--f-sage);--text-muted:var(--soft);
 --gold:light-dark(#a07c2a,#d2b26a)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -278,10 +278,14 @@ h1 em{font-style:italic;color:var(--soft);font-weight:500}
 .dayview .mhead{margin-bottom:12px}
 .dayview h1 em{font-size:.62em}
 
-/* The week, one row a day, its fields running across. */
-.week{max-width:760px;margin:0 auto}
-.wk{display:grid;grid-template-columns:62px minmax(0,1fr);gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--rule)}
-.wk:last-of-type{border-bottom:1px solid var(--rule)}
+/* The week, laid out as one row of the month: seven days across, each
+   with its date on top and its fields under it. */
+.week{max-width:1100px;margin:0 auto}
+.wkl{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--edge);border-left:1px solid var(--rule);--cvtop:54px}
+.wk{display:flex;flex-direction:column;gap:8px;min-width:0;min-height:150px;padding:8px 6px 10px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule);background:var(--paper)}
+.wk .wkf{flex-wrap:wrap;overflow:visible;align-items:flex-start}
+.wk .wkv{max-width:100%;min-width:0}
+.wk .wkv input,.wk .wkv input[type=time]{width:100%;min-width:0}
 .wk.today .wd b{background:var(--ink);color:var(--bg)}
 .wd{display:flex;align-items:center;gap:7px;min-height:44px;color:var(--ink);font-size:16px}
 .wd b{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:500;font-size:15px;flex:none}
@@ -461,15 +465,11 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .cvh.a{left:-3px}.cvh.b{right:-3px}
 .cvdel{position:absolute;top:calc(100% + 6px);right:0;z-index:6;font:400 12px/1 Jost,sans-serif;font-style:normal;color:#fff;background:light-dark(#c4473b,#d0594c);padding:7px 10px;border-radius:7px;white-space:nowrap}
 .day.cv .n{margin-bottom:22px}
-.wkl{display:grid;grid-template-columns:minmax(0,1fr)}
-.wkl .wk{grid-column:1}
-.wkl.hascv .wk{grid-template-columns:62px 22px minmax(0,1fr)}
-.wkl.hascv .wkf{grid-column:3}
-.wkl .cov{grid-column:1;justify-self:start;align-self:stretch;width:22px;height:auto;margin:6px 0 6px 72px}
-.wkl .cvt{writing-mode:vertical-rl;height:100%;box-sizing:border-box;padding:8px 0;line-height:22px}
-.wkl .cvh{left:-4px;right:-4px;width:auto;height:6px;top:auto;bottom:auto;cursor:ns-resize}
-.wkl .cvh.a{top:-3px}.wkl .cvh.b{bottom:-3px}
-.wkl .cvdel{top:0;right:auto;left:calc(100% + 6px)}
+.wk.cv .wd{margin-bottom:24px}
+/* The day panel's way to start a cover: a quiet word beside the date. */
+.dhd{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.cvadd{color:var(--text-muted);font-size:13px;padding:4px 0;white-space:nowrap;flex:none}
+.cvadd:hover{color:#b9586f}
 .tog{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--soft)}
 .more{font-size:11px;color:var(--soft)}
 /* A long title is cut at the edge of its own day rather than running into
@@ -610,8 +610,10 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
  .agenda .daily{padding-bottom:4px}
  .day .n{margin:0;font-size:13px}
  .grid{--cvtop:33px}
- .wkl.hascv .wk{grid-template-columns:46px 22px minmax(0,1fr)}
- .wkl .cov{margin-left:54px}
+ .wkl{--cvtop:52px}
+ .wk{padding:6px 3px 8px}
+ .wk .wkv{padding:0 5px}
+ .wk .wkv .ic{display:none}
  .chip{font-size:0;width:5px;height:5px}.chip::before{margin:0}
  /* Dots, not titles, so they run across the cell: the column direction
     above is for the wide layout only. */
@@ -1226,7 +1228,7 @@ function sheetHtml(){
  return `
   <aside class="agenda${sheet?' up':''}" id="agenda">
    <button class="shut" data-act="shut">Close</button>
-   <h2>${sd.toLocaleDateString('en-US',{weekday:'long'})}</h2>
+   <div class="dhd"><h2>${sd.toLocaleDateString('en-US',{weekday:'long'})}</h2>${S.covers.some(c=>c.from<=sel&&c.to>=sel)?'':'<button class="cvadd" data-cvadd>+ Cover</button>'}</div>
    <p class="sub">${sd.toLocaleDateString('en-US',{month:'long',day:'numeric'})}</p>
    ${sheetInner()}
   </aside>`;
@@ -1304,11 +1306,11 @@ function renderWeek(){
  const start=addDays(fromKey(sel),-((fromKey(sel).getDay()-ws+7)%7));
  const byDay={};S.events.forEach(e=>(byDay[e.date]??=[]).push(e));
  const segs=covSegs(key(start));
- let rows=segs.map(g=>covHtml(g,`grid-row:${g.ai+1}/span ${g.n}`)).join('');
+ let rows='';
  for(let i=0;i<7;i++){
   const d=addDays(start,i),k=key(d),ev=(byDay[k]||[]).length;
   const fs=fieldsOn(k);
-  rows+=`<div class="wk${k===key(today)?' today':''}${k===sel?' sel':''}" data-k="${k}" style="grid-row:${i+1}">
+  rows+=`<div class="wk${segs.length?' cv':''}${k===key(today)?' today':''}${k===sel?' sel':''}" style="grid-row:1;grid-column:${i+1}">
    <button class="wd" data-day="${k}" aria-label="${d.toDateString()}${ev?', '+ev+' plan'+(ev>1?'s':''):''}"><b>${d.getDate()}</b><i>${d.toLocaleDateString('en-US',{weekday:'short'})}</i>${ev?'<u></u>':''}</button>
    <div class="wkf">${fs.map(f=>control(f,k,true)).join('')}</div></div>`;
  }
@@ -1317,7 +1319,7 @@ function renderWeek(){
   <div class="mhead"><h1>${MONTHS[m.getMonth()]} <em>${m.getFullYear()}</em></h1>
    <div class="nav"><button data-wnav="-7" aria-label="Previous week">‹</button><button data-wnav="7" aria-label="Next week">›</button></div></div>
   ${viewSwitch()}
-  <div class="wkl${segs.length?' hascv':''}">${rows}</div>
+  <div class="wkl">${rows}${segs.map(g=>covHtml(g,`grid-row:1;grid-column:${g.ai+1}/span ${g.n}`)).join('')}</div>
  </div>
  ${sheetHtml()}`;
 }
@@ -2321,17 +2323,6 @@ $('#canvas').addEventListener('keydown',ev=>{const d=ev.target.closest&&ev.targe
 /* drag to reschedule */
 let dragId=null;
 /* ---- covers ---- */
-/* The blank just under a date: in the month, the strip below the number;
-   in the week, the row around the date and its items. */
-function bandDay(ev){
- if(!ev.target.closest)return null;
- let k=null;
- if(viewMode==='week'){const wk=ev.target.closest('.wk');if(wk&&(ev.target===wk||ev.target.classList.contains('wkf')))k=wk.dataset.k}
- else{const d=ev.target.closest('.day[data-day]');
-  if(d&&!ev.target.closest('.n,.chip,.more,.sum,.marks')){const n=d.querySelector('.n').getBoundingClientRect();if(ev.clientY>=n.bottom&&ev.clientY<=n.bottom+24)k=d.dataset.day}}
- if(k&&S.covers.some(c=>c.from<=k&&c.to>=k))return null;
- return k;
-}
 function commitCov(){
  if(covSel===null)return;
  const c=S.covers.find(x=>x.id===covSel),el=document.querySelector('.cov.on .cvt');
@@ -2349,8 +2340,12 @@ document.addEventListener('click',ev=>{
  if(covSel===null)return;
  const t=ev.target;
  if(t.closest&&t.closest(`[data-cov="${covSel}"]`))return;
- if(t.closest&&t.closest('#canvas')&&(t.closest('[data-cov]')||bandDay(ev)))return;
- commitCov();setTimeout(render);
+ if(t.closest&&t.closest('[data-cov],[data-cvadd]'))return;
+ /* Tidy the cover in place rather than redraw, so whatever was clicked
+    keeps its focus. Only a cover dropped for being empty needs a redraw. */
+ const n=S.covers.length;commitCov();
+ if(S.covers.length<n){setTimeout(render);return}
+ document.querySelectorAll('.cov.on').forEach(el=>{el.classList.remove('on');el.querySelectorAll('.cvh,.cvdel').forEach(x=>x.remove());el.querySelector('.cvt').removeAttribute('contenteditable')});
 },true);
 $('#canvas').addEventListener('click',ev=>{
  if(!calView())return;
@@ -2365,10 +2360,14 @@ $('#canvas').addEventListener('click',ev=>{
   if(covSel!==id){commitCov();covSel=id;render();focusCov()}
   return;
  }
- const k=bandDay(ev);if(!k)return;
+ if(!ev.target.closest('[data-cvadd]'))return;
  ev.stopPropagation();commitCov();
+ const k=sel;if(S.covers.some(c=>c.from<=k&&c.to>=k))return;
  const n=S.covSeq||0;S.covSeq=n+1;
- const c={id:nid(),from:k,to:k,text:'',c:n%6};S.covers.push(c);covSel=c.id;render();focusCov();
+ const c={id:nid(),from:k,to:k,text:'',c:n%6};S.covers.push(c);covSel=c.id;
+ /* On a phone the sheet would sit over the new cover. */
+ if(phone())sheet=false;
+ render();focusCov();
 },true);
 $('#canvas').addEventListener('input',ev=>{
  if(!ev.target.closest||!ev.target.closest('.cov.on .cvt'))return;
@@ -2385,20 +2384,18 @@ $('#canvas').addEventListener('pointerdown',ev=>{
  ev.preventDefault();ev.stopPropagation();
  const el=h.closest('[data-cov]'),c=S.covers.find(x=>x.id===+el.dataset.cov);if(!c)return;
  const t=el.querySelector('.cvt');if(t)c.text=t.textContent.replace(/\s+/g,' ').trim().slice(0,160);
- const which=h.dataset.cvh,rs=el.dataset.rs,re=key(addDays(fromKey(rs),6)),wk=viewMode==='week';
+ const which=h.dataset.cvh,rs=el.dataset.rs,re=key(addDays(fromKey(rs),6));
  const others=S.covers.filter(o=>o!==c);let lo,hi;
  if(which==='from'){lo=[rs,key(addDays(fromKey(c.to),-6)),...others.filter(o=>o.to<c.from).map(o=>key(addDays(fromKey(o.to),1)))].sort().pop();hi=c.to}
  else{lo=c.from;hi=[re,key(addDays(fromKey(c.from),6)),...others.filter(o=>o.from>c.to).map(o=>key(addDays(fromKey(o.from),-1)))].sort()[0]}
- const box=el.parentElement,rows=wk?[...box.querySelectorAll('.wk')]:null;
+ const box=el.parentElement;
  const at=e=>{
-  let i;
-  if(wk){i=rows.findIndex(r=>e.clientY<r.getBoundingClientRect().bottom);if(i<0)i=6}
-  else{const b=box.getBoundingClientRect();i=Math.floor((e.clientX-b.left)/(b.width/7))}
+  const bx=box.getBoundingClientRect();let i=Math.floor((e.clientX-bx.left)/(bx.width/7));
   i=Math.max(0,Math.min(6,i));let k=key(addDays(fromKey(rs),i));
   if(k<lo)k=lo;if(k>hi)k=hi;
   if(c[which]===k)return;c[which]=k;
   const a=c.from<rs?rs:c.from,b=c.to>re?re:c.to,ai=dayDiff(rs,a),n=dayDiff(a,b)+1;
-  if(wk)el.style.gridRow=`${ai+1}/span ${n}`;else el.style.gridColumn=`${ai+1}/span ${n}`;
+  el.style.gridColumn=`${ai+1}/span ${n}`;
  };
  h.setPointerCapture(ev.pointerId);
  const mv=e=>at(e),up=()=>{h.removeEventListener('pointermove',mv);h.removeEventListener('pointerup',up);h.removeEventListener('pointercancel',up);save();render()};
