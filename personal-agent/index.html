@@ -446,6 +446,30 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .chip.rec{color:var(--gold);font-weight:600}.chip.rec::before{background:var(--gold)}
 .ev .ttl.rec{color:var(--gold);font-weight:600}.chip.big::before{border-radius:0;transform:rotate(45deg)}
 .ev .ttl .hl{color:var(--blue);font-size:13px;margin-left:8px}
+/* Covers: one line laid over one to seven days of a week, in a strip of
+   its own between the date and the day's contents. A week without one
+   keeps its rows exactly as they were. */
+.cov{--cc:#d9829b;position:relative;z-index:2;align-self:start;min-width:0;height:20px;margin:var(--cvtop,32px) 4px 0;border-radius:6px;
+ background:light-dark(color-mix(in srgb,var(--cc) 24%,#fff),color-mix(in srgb,var(--cc) 24%,#16171b));
+ color:light-dark(color-mix(in srgb,var(--cc) 42%,#1c1a18),color-mix(in srgb,var(--cc) 72%,#fff));
+ font:italic 500 13px/20px var(--fd,"Cormorant Garamond"),serif;text-align:center;cursor:pointer}
+.cvt{display:block;padding:0 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;outline:none}
+.cov.on{box-shadow:0 0 0 1.5px color-mix(in srgb,var(--cc) 80%,transparent)}
+.cov.on .cvt{text-overflow:clip;cursor:text}
+.cvh{position:absolute;top:-4px;bottom:-4px;width:6px;border-radius:3px;background:color-mix(in srgb,var(--cc) 70%,#3a3633);cursor:ew-resize;touch-action:none;z-index:3}
+.cvh::after{content:"";position:absolute;inset:-8px -10px}
+.cvh.a{left:-3px}.cvh.b{right:-3px}
+.cvdel{position:absolute;top:calc(100% + 6px);right:0;z-index:6;font:400 12px/1 Jost,sans-serif;font-style:normal;color:#fff;background:light-dark(#c4473b,#d0594c);padding:7px 10px;border-radius:7px;white-space:nowrap}
+.day.cv .n{margin-bottom:22px}
+.wkl{display:grid;grid-template-columns:minmax(0,1fr)}
+.wkl .wk{grid-column:1}
+.wkl.hascv .wk{grid-template-columns:62px 22px minmax(0,1fr)}
+.wkl.hascv .wkf{grid-column:3}
+.wkl .cov{grid-column:1;justify-self:start;align-self:stretch;width:22px;height:auto;margin:6px 0 6px 72px}
+.wkl .cvt{writing-mode:vertical-rl;height:100%;box-sizing:border-box;padding:8px 0;line-height:22px}
+.wkl .cvh{left:-4px;right:-4px;width:auto;height:6px;top:auto;bottom:auto;cursor:ns-resize}
+.wkl .cvh.a{top:-3px}.wkl .cvh.b{bottom:-3px}
+.wkl .cvdel{top:0;right:auto;left:calc(100% + 6px)}
 .tog{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--soft)}
 .more{font-size:11px;color:var(--soft)}
 /* A long title is cut at the edge of its own day rather than running into
@@ -585,6 +609,9 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
  button.wkv b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .agenda .daily{padding-bottom:4px}
  .day .n{margin:0;font-size:13px}
+ .grid{--cvtop:33px}
+ .wkl.hascv .wk{grid-template-columns:46px 22px minmax(0,1fr)}
+ .wkl .cov{margin-left:54px}
  .chip{font-size:0;width:5px;height:5px}.chip::before{margin:0}
  /* Dots, not titles, so they run across the cell: the column direction
     above is for the wide layout only. */
@@ -754,6 +781,9 @@ function prepare(){
   S.m14=true;
  }
  if(!S.m4){S.msgs=[{who:'ai',text:'Tell me what is coming up, or what to change on this page. A sentence, a voice note or a screenshot works.'}];S.m4=true}
+ /* Covers: {id, from, to, text, c}, dates as keys, c the colour's turn. */
+ S.covers=Array.isArray(S.covers)?S.covers.filter(c=>c&&c.id!=null&&/^\d{4}-\d{2}-\d{2}$/.test(c.from)&&/^\d{4}-\d{2}-\d{2}$/.test(c.to)):[];
+ S.covers.forEach(c=>{if(c.from>c.to)[c.from,c.to]=[c.to,c.from];c.text=String(c.text||'');c.c=(+c.c||0)%6});
  S.seq=S.seq||10;
 }
 
@@ -858,7 +888,7 @@ function adopt(remote,at){
  healIcons();
 }
 /* Hold incoming changes while something is being typed or edited. */
-const busyEditing=()=>{const a=document.activeElement;return editing!==null||busy||!!(a&&a.id!=='q'&&(a.isContentEditable||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||(a.tagName==='INPUT'&&!/^(checkbox|radio|range|color|file|button)$/.test(a.type))))};
+const busyEditing=()=>{const a=document.activeElement;return covSel!==null||editing!==null||busy||!!(a&&a.id!=='q'&&(a.isContentEditable||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||(a.tagName==='INPUT'&&!/^(checkbox|radio|range|color|file|button)$/.test(a.type))))};
 async function push(){
  /* Nothing leaves this device until the server has said which account it
     is talking to and the cache has been shown to belong to it. */
@@ -1139,6 +1169,19 @@ function summary(k){
  const dn=doneOn(k).length;if(dn)parts.push(`✓${dn}`);
  return parts.join(' · ');
 }
+const COVC=['#d9829b','#6fd3a8','#7cb8ff','#ffc94d','#ff9f94','#b79cff'];
+let covSel=null;
+const dayDiff=(a,b)=>Math.round((fromKey(b)-fromKey(a))/864e5);
+/* The covers that fall in the week starting rs, each cut to that week. */
+function covSegs(rs){
+ const re=key(addDays(fromKey(rs),6));
+ return S.covers.filter(c=>c.from<=re&&c.to>=rs).map(c=>{const a=c.from<rs?rs:c.from,b=c.to>re?re:c.to;
+  return {c,rs,ai:dayDiff(rs,a),n:dayDiff(a,b)+1,ha:c.from>=rs,hb:c.to<=re}});
+}
+function covHtml(g,place){
+ const c=g.c,on=covSel===c.id;
+ return `<div class="cov${on?' on':''}" data-cov="${c.id}" data-rs="${g.rs}" style="--cc:${COVC[c.c%6]};${place}">${on&&g.ha?'<i class="cvh a" data-cvh="from"></i>':''}<span class="cvt"${on?' contenteditable="true" spellcheck="false"':''}>${esc(c.text)}</span>${on&&g.hb?'<i class="cvh b" data-cvh="to"></i>':''}${on?'<button class="cvdel" data-cvdel>Delete</button>':''}</div>`;
+}
 function renderCal(){
  const first=new Date(view.y,view.m,1);
  const ws=S.settings.weekStart==='sun'?0:1;
@@ -1146,7 +1189,9 @@ function renderCal(){
  const byDay={};S.events.forEach(e=>(byDay[e.date]??=[]).push(e));
  Object.values(byDay).forEach(a=>a.sort((a,b)=>(a.time||'').localeCompare(b.time||'')));
  const paint=periodPaint();
- let cells='';
+ let cells='',covs='';
+ const cvRow=[];
+ for(let w=0;w<6;w++){const g=covSegs(key(addDays(start,w*7)));cvRow[w]=g.length>0;g.forEach(x=>covs+=covHtml(x,`grid-row:${w+1};grid-column:${x.ai+1}/span ${x.n}`))}
  for(let i=0;i<42;i++){
   const d=addDays(start,i),k=key(d),ev=byDay[k]||[];
   const we=d.getDay()===0||d.getDay()===6;
@@ -1158,8 +1203,8 @@ function renderCal(){
    if(f.type==='tri')return `<i class="mk ${v}">${v==='good'?icon('check'):icon('x')}</i>`;
    return `<i class="mk dot" style="--fc:${fcol(f)}" title="${esc(f.name)}"></i>`;
   }).join('');
-  const cls=['day',we&&'we',d.getMonth()!==view.m&&'out',k===key(today)&&'today',k===sel&&'sel'].filter(Boolean).join(' ');
-  cells+=`<div role="button" tabindex="0" class="${cls}" data-day="${k}" aria-label="${d.toDateString()}, ${ev.length} events"><span class="n">${d.getDate()}${ev.some(isRec)?'<span class="rec" aria-hidden="true">&#9733;&#xFE0E;</span>':''}${pbar(paint[k])}</span><span class="chips">${ev.slice(0,2).map(e=>`<span class="chip${e.big?' big':''}${isRec(e)?' rec':''}" draggable="true" data-drag="${e.id}">${esc(e.title)}</span>`).join('')}</span>${ev.length>2?`<span class="more">+${ev.length-2} more</span>`:''}${sm?`<span class="sum">${esc(sm)}</span>`:''}${marks?`<span class="marks">${marks}</span>`:''}</div>`;
+  const cls=['day',cvRow[i/7|0]&&'cv',we&&'we',d.getMonth()!==view.m&&'out',k===key(today)&&'today',k===sel&&'sel'].filter(Boolean).join(' ');
+  cells+=`<div role="button" tabindex="0" class="${cls}" style="grid-row:${(i/7|0)+1};grid-column:${i%7+1}" data-day="${k}" aria-label="${d.toDateString()}, ${ev.length} events"><span class="n">${d.getDate()}${ev.some(isRec)?'<span class="rec" aria-hidden="true">&#9733;&#xFE0E;</span>':''}${pbar(paint[k])}</span><span class="chips">${ev.slice(0,2).map(e=>`<span class="chip${e.big?' big':''}${isRec(e)?' rec':''}" draggable="true" data-drag="${e.id}">${esc(e.title)}</span>`).join('')}</span>${ev.length>2?`<span class="more">+${ev.length-2} more</span>`:''}${sm?`<span class="sum">${esc(sm)}</span>`:''}${marks?`<span class="marks">${marks}</span>`:''}</div>`;
  }
  $('#canvas').innerHTML=`
  <div class="cal${S.settings.weekend?' wkend':''}">
@@ -1168,7 +1213,7 @@ function renderCal(){
     <div class="nav"><button data-nav="-1" aria-label="Previous month">‹</button><button data-nav="1" aria-label="Next month">›</button></div></div>
    ${viewSwitch()}
    <div class="dow">${(S.settings.weekStart==='sun'?['Sun','Mon','Tue','Wed','Thu','Fri','Sat']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).map(d=>`<span class="${d==='Sat'||d==='Sun'?'we':''}">${d}</span>`).join('')}</div>
-   <div class="grid">${cells}</div>
+   <div class="grid">${cells}${covs}</div>
   </section>
   ${sheetHtml()}
  </div>`;
@@ -1258,11 +1303,12 @@ function renderWeek(){
  const ws=S.settings.weekStart==='sun'?0:1;
  const start=addDays(fromKey(sel),-((fromKey(sel).getDay()-ws+7)%7));
  const byDay={};S.events.forEach(e=>(byDay[e.date]??=[]).push(e));
- let rows='';
+ const segs=covSegs(key(start));
+ let rows=segs.map(g=>covHtml(g,`grid-row:${g.ai+1}/span ${g.n}`)).join('');
  for(let i=0;i<7;i++){
   const d=addDays(start,i),k=key(d),ev=(byDay[k]||[]).length;
   const fs=fieldsOn(k);
-  rows+=`<div class="wk${k===key(today)?' today':''}${k===sel?' sel':''}">
+  rows+=`<div class="wk${k===key(today)?' today':''}${k===sel?' sel':''}" data-k="${k}" style="grid-row:${i+1}">
    <button class="wd" data-day="${k}" aria-label="${d.toDateString()}${ev?', '+ev+' plan'+(ev>1?'s':''):''}"><b>${d.getDate()}</b><i>${d.toLocaleDateString('en-US',{weekday:'short'})}</i>${ev?'<u></u>':''}</button>
    <div class="wkf">${fs.map(f=>control(f,k,true)).join('')}</div></div>`;
  }
@@ -1271,7 +1317,7 @@ function renderWeek(){
   <div class="mhead"><h1>${MONTHS[m.getMonth()]} <em>${m.getFullYear()}</em></h1>
    <div class="nav"><button data-wnav="-7" aria-label="Previous week">‹</button><button data-wnav="7" aria-label="Next week">›</button></div></div>
   ${viewSwitch()}
-  ${rows}
+  <div class="wkl${segs.length?' hascv':''}">${rows}</div>
  </div>
  ${sheetHtml()}`;
 }
@@ -2274,6 +2320,90 @@ $('#canvas').addEventListener('keydown',ev=>{const d=ev.target.closest&&ev.targe
  if(ev.key==='Enter'&&ev.target.id==='et'){const sv=$('[data-act=save]');sv&&sv.click()}if(ev.key==='Escape'&&editing!=null){editing=null;render()}});
 /* drag to reschedule */
 let dragId=null;
+/* ---- covers ---- */
+/* The blank just under a date: in the month, the strip below the number;
+   in the week, the row around the date and its items. */
+function bandDay(ev){
+ if(!ev.target.closest)return null;
+ let k=null;
+ if(viewMode==='week'){const wk=ev.target.closest('.wk');if(wk&&(ev.target===wk||ev.target.classList.contains('wkf')))k=wk.dataset.k}
+ else{const d=ev.target.closest('.day[data-day]');
+  if(d&&!ev.target.closest('.n,.chip,.more,.sum,.marks')){const n=d.querySelector('.n').getBoundingClientRect();if(ev.clientY>=n.bottom&&ev.clientY<=n.bottom+24)k=d.dataset.day}}
+ if(k&&S.covers.some(c=>c.from<=k&&c.to>=k))return null;
+ return k;
+}
+function commitCov(){
+ if(covSel===null)return;
+ const c=S.covers.find(x=>x.id===covSel),el=document.querySelector('.cov.on .cvt');
+ if(c&&el)c.text=el.textContent.replace(/\s+/g,' ').trim().slice(0,160);
+ if(c&&!c.text)S.covers=S.covers.filter(x=>x!==c);
+ covSel=null;save();
+}
+function focusCov(){
+ const t=document.querySelector('.cov.on .cvt');if(!t)return;t.focus();
+ const r=document.createRange();r.selectNodeContents(t);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);
+}
+const calView=()=>{const c=S.canvases.find(c=>c.id===S.active)||S.canvases[0];return c&&c.type==='calendar'&&(viewMode==='week'||viewMode==='month')};
+/* A click anywhere outside the open cover puts it away. */
+document.addEventListener('click',ev=>{
+ if(covSel===null)return;
+ const t=ev.target;
+ if(t.closest&&t.closest(`[data-cov="${covSel}"]`))return;
+ if(t.closest&&t.closest('#canvas')&&(t.closest('[data-cov]')||bandDay(ev)))return;
+ commitCov();setTimeout(render);
+},true);
+$('#canvas').addEventListener('click',ev=>{
+ if(!calView())return;
+ const cv=ev.target.closest('[data-cov]');
+ if(cv){
+  ev.stopPropagation();ev.preventDefault();
+  const id=+cv.dataset.cov,del=ev.target.closest('[data-cvdel]');
+  if(del&&covSel===id){
+   if(!del.classList.contains('sure')){del.classList.add('sure');del.textContent='Confirm delete';return}
+   S.covers=S.covers.filter(x=>x.id!==id);covSel=null;save();render();return;
+  }
+  if(covSel!==id){commitCov();covSel=id;render();focusCov()}
+  return;
+ }
+ const k=bandDay(ev);if(!k)return;
+ ev.stopPropagation();commitCov();
+ const n=S.covSeq||0;S.covSeq=n+1;
+ const c={id:nid(),from:k,to:k,text:'',c:n%6};S.covers.push(c);covSel=c.id;render();focusCov();
+},true);
+$('#canvas').addEventListener('input',ev=>{
+ if(!ev.target.closest||!ev.target.closest('.cov.on .cvt'))return;
+ const c=S.covers.find(x=>x.id===covSel);if(c)c.text=ev.target.textContent.replace(/\s+/g,' ').slice(0,160);
+});
+$('#canvas').addEventListener('keydown',ev=>{
+ if(!ev.target.closest||!ev.target.closest('.cov.on .cvt'))return;
+ if(ev.key==='Enter'||ev.key==='Escape'){ev.preventDefault();commitCov();render()}
+});
+/* A handle drags its end a whole day at a time, inside its week, short
+   of the other end and of the next cover along. */
+$('#canvas').addEventListener('pointerdown',ev=>{
+ const h=ev.target.closest('[data-cvh]');if(!h)return;
+ ev.preventDefault();ev.stopPropagation();
+ const el=h.closest('[data-cov]'),c=S.covers.find(x=>x.id===+el.dataset.cov);if(!c)return;
+ const t=el.querySelector('.cvt');if(t)c.text=t.textContent.replace(/\s+/g,' ').trim().slice(0,160);
+ const which=h.dataset.cvh,rs=el.dataset.rs,re=key(addDays(fromKey(rs),6)),wk=viewMode==='week';
+ const others=S.covers.filter(o=>o!==c);let lo,hi;
+ if(which==='from'){lo=[rs,key(addDays(fromKey(c.to),-6)),...others.filter(o=>o.to<c.from).map(o=>key(addDays(fromKey(o.to),1)))].sort().pop();hi=c.to}
+ else{lo=c.from;hi=[re,key(addDays(fromKey(c.from),6)),...others.filter(o=>o.from>c.to).map(o=>key(addDays(fromKey(o.from),-1)))].sort()[0]}
+ const box=el.parentElement,rows=wk?[...box.querySelectorAll('.wk')]:null;
+ const at=e=>{
+  let i;
+  if(wk){i=rows.findIndex(r=>e.clientY<r.getBoundingClientRect().bottom);if(i<0)i=6}
+  else{const b=box.getBoundingClientRect();i=Math.floor((e.clientX-b.left)/(b.width/7))}
+  i=Math.max(0,Math.min(6,i));let k=key(addDays(fromKey(rs),i));
+  if(k<lo)k=lo;if(k>hi)k=hi;
+  if(c[which]===k)return;c[which]=k;
+  const a=c.from<rs?rs:c.from,b=c.to>re?re:c.to,ai=dayDiff(rs,a),n=dayDiff(a,b)+1;
+  if(wk)el.style.gridRow=`${ai+1}/span ${n}`;else el.style.gridColumn=`${ai+1}/span ${n}`;
+ };
+ h.setPointerCapture(ev.pointerId);
+ const mv=e=>at(e),up=()=>{h.removeEventListener('pointermove',mv);h.removeEventListener('pointerup',up);h.removeEventListener('pointercancel',up);save();render()};
+ h.addEventListener('pointermove',mv);h.addEventListener('pointerup',up);h.addEventListener('pointercancel',up);
+});
 $('#canvas').addEventListener('dragstart',ev=>{const t=ev.target.closest('[data-drag]');if(!t)return;dragId=+t.dataset.drag;ev.dataTransfer.effectAllowed='move';try{ev.dataTransfer.setData('text/plain',String(dragId))}catch(e){}});
 $('#canvas').addEventListener('dragover',ev=>{const d=ev.target.closest('[data-day]');if(!d||dragId==null)return;ev.preventDefault();document.querySelectorAll('.day.drop').forEach(x=>x!==d&&x.classList.remove('drop'));d.classList.add('drop')});
 $('#canvas').addEventListener('dragleave',ev=>{const d=ev.target.closest('[data-day]');d&&!d.contains(ev.relatedTarget)&&d.classList.remove('drop')});
