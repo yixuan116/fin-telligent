@@ -486,10 +486,14 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .ev .t{font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}
 .ev .ttl{font-size:17px;font-weight:400}
 .ev .sh{font-size:12.5px;color:var(--soft);margin-top:2px}
+.ev .nts{font-size:14px;color:var(--soft);margin-top:4px;white-space:pre-line;overflow-wrap:anywhere}
+.ev .lnk{display:inline-block;font-size:13px;color:var(--blue);margin-top:4px;cursor:pointer}
+.ev .lnk:hover{text-decoration:underline}
 .empty{color:var(--soft);font:italic 500 20px/1.4 var(--fd,"Cormorant Garamond"),serif;padding:18px 0;border-top:1px solid var(--rule)}
 .edit{display:grid;gap:10px;padding:4px 0 18px}
 .edit input{border:0;border-bottom:1px solid var(--rule);background:none;padding:8px 0;font-size:16px;outline:none}
-.edit input:focus{border-color:var(--blue)}
+.edit input:focus,.edit textarea:focus{border-color:var(--blue)}
+.edit textarea{border:0;border-bottom:1px solid var(--rule);background:none;padding:8px 0;font:inherit;font-size:16px;outline:none;resize:none;overflow:hidden;min-height:2.4em;color:inherit}
 .row{display:flex;gap:18px;font-size:14px}
 .row .del{color:var(--soft)}.row .ok{color:var(--blue)}
 /* ---- a page of blocks ---- */
@@ -1162,6 +1166,9 @@ const TRI={good:'\u2212',bad:'\u2715'};
 const short=(f,v)=>f.type==='range'?`${v.from||'?'}→${v.to||'?'}`
  :f.type==='photo'?([v.time,v.text].filter(Boolean).join(' ')||'photo')
  :f.type==='check'?'':f.type==='tri'?(TRI[v]||''):String(v);
+/* A link as typed, made safe to open: http(s) only, a bare domain gets https. */
+const evUrl=v=>{v=String(v||'').trim();if(!v)return '';if(!/^[a-z][a-z0-9+.-]*:/i.test(v))v='https://'+v;try{const u=new URL(v);return /^https?:$/.test(u.protocol)?u.href:''}catch(e){return ''}};
+const evHost=v=>{try{return new URL(v).hostname.replace(/^www\./,'')}catch(e){return ''}};
 const isRec=e=>/record/i.test(e.title||'');
 const doneOn=k=>{const out=[];Object.entries(S.tasks).forEach(([cid,L])=>L.forEach(t=>{if(t.done&&t.doneAt===k)out.push(t)}));return out};
 function summary(k){
@@ -1246,11 +1253,13 @@ function sheetInner(){
    <input id="ed" type="date" value="${esc(e.date)}" aria-label="Date">
    <div class="seg" role="group" aria-label="Time"><button data-tm="set" aria-pressed="${tm==='set'}">Time</button><button data-tm="tbd" aria-pressed="${tm==='tbd'}">TBD</button><button data-tm="none" aria-pressed="${tm==='none'}">No time</button></div>
    <input id="eh" type="time" value="${esc(e.time||'')}" aria-label="Time" ${tm==='set'?'':'hidden'}>
+   <input id="el" type="url" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(e.link||'')}" placeholder="https://" aria-label="Link">
+   <textarea id="en" rows="1" placeholder="Details" aria-label="Notes">${esc(e.notes||'')}</textarea>
    <label class="tog"><input type="checkbox" id="eb" ${e.big?'checked':''}> Highlight of the month</label>
    <div class="row"><button class="ok" data-act="save">Save</button>${e.id?'<button class="del" data-act="del">Delete</button>':''}<button class="del" data-act="cancel">Cancel</button></div>
   </div>`};
  const agenda=(list.length?list.map(e=>editing===e.id?form(e):`
-  <button class="ev${tlabel(e)?'':' nt'}" data-ev="${e.id}" draggable="true" data-drag="${e.id}"><span class="t">${tlabel(e)}</span><span><div class="ttl${isRec(e)?' rec':''}">${esc(e.title)}${e.big?'<span class="hl">◆ Highlight</span>':''}</div>${shanghai(e.date,e.time)?`<div class="sh">${shanghai(e.date,e.time)}</div>`:''}</span></button>`).join('')
+  <button class="ev${tlabel(e)?'':' nt'}" data-ev="${e.id}" draggable="true" data-drag="${e.id}"><span class="t">${tlabel(e)}</span><span><div class="ttl${isRec(e)?' rec':''}">${esc(e.title)}${e.big?'<span class="hl">◆ Highlight</span>':''}</div>${shanghai(e.date,e.time)?`<div class="sh">${shanghai(e.date,e.time)}</div>`:''}${e.notes?`<div class="nts">${esc(e.notes)}</div>`:''}${evUrl(e.link)?`<span class="lnk" role="link" tabindex="0" data-href="${esc(evUrl(e.link))}">${esc(evHost(evUrl(e.link)))} ↗</span>`:''}</span></button>`).join('')
   :'')
   +(editing==='new'?form({date:sel,title:'',time:null,tmode:'none'}):`<button class="addev" data-act="new">+ Add to this day</button>`);
  return `
@@ -1975,14 +1984,17 @@ $('#canvas').addEventListener('click',ev=>{
  if(b.dataset.wnav){sel=key(addDays(fromKey(sel),+b.dataset.wnav));editing=null;render();return}
  if(b.dataset.nav){view.m+=+b.dataset.nav;if(view.m<0){view.m=11;view.y--}if(view.m>11){view.m=0;view.y++}render();return}
  if(b.dataset.day){sel=b.dataset.day;editing=null;render();return}
- if(b.dataset.ev){editing=+b.dataset.ev;render();const t=$('#et');t&&t.focus();return}
+ if(b.dataset.ev){editing=+b.dataset.ev;render();const t=$('#et');t&&t.focus();const n=$('#en');n&&growNotes(n);return}
  if(b.dataset.act==='new'){editing='new';render();$('#et').focus();return}
  if(b.dataset.act){
   if(b.dataset.act==='save'){
    const f=$('.edit'),tm=f.dataset.tm,title=$('#et').value.trim(),date=/^\d{4}-\d{2}-\d{2}$/.test($('#ed').value)?$('#ed').value:sel;
    const time=tm==='set'&&$('#eh').value?$('#eh').value:null,tmode=time?null:(tm==='tbd'?'tbd':'none');
-   if(editing==='new'){if(title)S.events.push({id:nid(),date,time,tmode,title,big:$('#eb').checked})}
-   else{const e=S.events.find(x=>x.id===editing);if(e){e.title=title||e.title;e.date=date;e.time=time;e.tmode=tmode;e.big=$('#eb').checked}}
+   const link=evUrl($('#el').value),notes=$('#en').value.replace(/\s+$/,'').slice(0,4000);
+   /* Link and notes are only stored when there is something in them. */
+   const extra=o=>{if(link)o.link=link;else delete o.link;if(notes)o.notes=notes;else delete o.notes;return o};
+   if(editing==='new'){if(title)S.events.push(extra({id:nid(),date,time,tmode,title,big:$('#eb').checked}))}
+   else{const e=S.events.find(x=>x.id===editing);if(e){e.title=title||e.title;e.date=date;e.time=time;e.tmode=tmode;e.big=$('#eb').checked;extra(e)}}
    sel=date;const d=fromKey(date);view={y:d.getFullYear(),m:d.getMonth()};
   }
   if(b.dataset.act==='del')S.events=S.events.filter(x=>x.id!==editing);
@@ -2322,6 +2334,13 @@ $('#canvas').addEventListener('keydown',ev=>{const d=ev.target.closest&&ev.targe
  if(ev.key==='Enter'&&ev.target.id==='et'){const sv=$('[data-act=save]');sv&&sv.click()}if(ev.key==='Escape'&&editing!=null){editing=null;render()}});
 /* drag to reschedule */
 let dragId=null;
+/* An event's link opens in a new tab without opening the event. */
+const openEvLink=ev=>{const l=ev.target.closest&&ev.target.closest('.lnk[data-href]');if(!l)return false;ev.preventDefault();ev.stopPropagation();window.open(l.dataset.href,'_blank','noopener');return true};
+$('#canvas').addEventListener('click',openEvLink,true);
+$('#canvas').addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' ')openEvLink(ev)},true);
+/* Notes grow with what is written in them. */
+const growNotes=t=>{t.style.height='auto';t.style.height=t.scrollHeight+'px'};
+$('#canvas').addEventListener('input',ev=>{if(ev.target.id==='en')growNotes(ev.target)});
 /* ---- covers ---- */
 function commitCov(){
  if(covSel===null)return;
