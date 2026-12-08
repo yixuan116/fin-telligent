@@ -1,4 +1,4 @@
--- Personal Agent, D1 schema.
+-- Personal Agent, D1 schema. Three tables and nothing else.
 --
 -- Only hashes are stored: a leaked copy of this database cannot be used to
 -- sign in anywhere. Revoking a link is a DELETE from invites.
@@ -29,40 +29,3 @@ CREATE TABLE IF NOT EXISTS states (
   state      TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
-
--- Pipeline (admin only): people and the posts they are hiring through.
--- Deletes are soft. field_sources is JSON, {field: "manual" | "agent"};
--- an agent never overwrites a manual field.
-CREATE TABLE IF NOT EXISTS people (
-  id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-  full_name             TEXT NOT NULL DEFAULT '',
-  title                 TEXT NOT NULL DEFAULT '',
-  company               TEXT NOT NULL DEFAULT '',
-  role_type             TEXT NOT NULL DEFAULT 'hm' CHECK (role_type IN ('hm', 'poster', 'recruiter')),
-  photo                 TEXT,             -- R2 key in PHOTOS, as day photos
-  reports_to            INTEGER REFERENCES people(id),
-  reports_to_confidence TEXT NOT NULL DEFAULT 'inferred' CHECK (reports_to_confidence IN ('confirmed', 'inferred')),
-  name_incomplete       INTEGER NOT NULL DEFAULT 0,
-  email                 TEXT,
-  email_source          TEXT,
-  field_sources         TEXT NOT NULL DEFAULT '{}',
-  created_at            INTEGER NOT NULL,
-  updated_at            INTEGER NOT NULL,
-  deleted_at            INTEGER
-);
-CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
-
-CREATE TABLE IF NOT EXISTS posts (
-  id                INTEGER PRIMARY KEY AUTOINCREMENT,
-  person_id         INTEGER NOT NULL REFERENCES people(id),
-  hiring_for        TEXT NOT NULL DEFAULT '',
-  post_date         TEXT,                 -- YYYY-MM-DD
-  link              TEXT,
-  source_screenshot TEXT,
-  field_sources     TEXT NOT NULL DEFAULT '{}',
-  created_at        INTEGER NOT NULL,
-  updated_at        INTEGER NOT NULL,
-  deleted_at        INTEGER
-);
-CREATE INDEX IF NOT EXISTS posts_person ON posts (person_id);
-CREATE INDEX IF NOT EXISTS posts_screenshot ON posts (source_screenshot);

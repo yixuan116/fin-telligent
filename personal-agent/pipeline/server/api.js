@@ -1,6 +1,12 @@
 /**
- * Pipeline, server side: people and their job posts, in two D1 tables of
- * their own. Admin sessions only; worker.js checks that before it calls in.
+ * Pipeline, server side: people and their job posts, in a D1 database of
+ * their own (PIPELINE_DB). worker.js only routes /api/pipeline/* here; this
+ * module decides who may use it and touches no other data.
+ *
+ * Admin: every link opens the same account, so admin is the label of the
+ * link a session signed in with (ADMIN_INVITES in wrangler.toml). That one
+ * label is looked up, read-only, in the main database's sessions table,
+ * which is where sign-ins live; nothing of Pipeline's is stored there.
  *
  * Every write says who made it: `by: "manual"` from the page, anything else
  * counts as an agent. Two rules hold for agent writes:
@@ -23,6 +29,8 @@ const POSTS = {
   link: "textnull", source_screenshot: "textnull"
 };
 const TABLES = { people: PEOPLE, posts: POSTS };
+
+const db = (env) => env.PIPELINE_DB;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -65,7 +73,7 @@ const shape = (row) => row && {
 };
 
 const getRow = (env, table, id) =>
-  env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(id).first();
+  db(env).prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(id).first();
 
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -94,7 +102,7 @@ async function insert(env, table, v, by) {
   const fs = Object.fromEntries(Object.keys(v).map((k) => [k, by]));
   const cols = [...Object.keys(v), "field_sources", "created_at", "updated_at"];
   const vals = [...Object.values(v), JSON.stringify(fs), now, now];
-  const row = await env.DB
+  const row = await db(env)
     .prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "?" + (i + 1)).join(", ")}) RETURNING *`)
     .bind(...vals).first();
   return row;
@@ -125,7 +133,7 @@ async function update(env, table, id, input, by) {
   await checkRefs(env, table, id, v);
   const sets = Object.keys(v).map((k, i) => `${k} = ?${i + 1}`);
   const n = Object.keys(v).length;
-  const out = await env.DB
+  const out = await db(env)
     .prepare(`UPDATE ${table} SET ${sets.join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} RETURNING *`)
     .bind(...Object.values(v), JSON.stringify(fs), Date.now(), id).first();
   return { status: 200, body: { row: shape(out), kept } };
@@ -135,17 +143,17 @@ async function update(env, table, id, input, by) {
 async function findExisting(env, table, v) {
   if (table === "people") {
     if (!v.full_name) return null;
-    return env.DB
+    return db(env)
       .prepare("SELECT * FROM people WHERE lower(trim(full_name)) = ?1 AND lower(trim(company)) = ?2 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
       .bind(norm(v.full_name), norm(v.company)).first();
   }
   if (v.source_screenshot) {
-    return env.DB
+    return db(env)
       .prepare("SELECT * FROM posts WHERE source_screenshot = ?1 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
       .bind(v.source_screenshot).first();
   }
   if (v.person_id != null && v.hiring_for) {
-    return env.DB
+    return db(env)
       .prepare("SELECT * FROM posts WHERE person_id = ?1 AND lower(trim(hiring_for)) = ?2 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
       .bind(v.person_id, norm(v.hiring_for)).first();
   }
@@ -172,19 +180,19 @@ async function softDelete(env, table, id) {
   if (!row) return { status: 404, body: { error: "not found" } };
   if (row.deleted_at) return { status: 200, body: { ok: true, already: true } };
   const now = Date.now();
-  const stmts = [env.DB.prepare(`UPDATE ${table} SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2`).bind(now, id)];
+  const stmts = [db(env).prepare(`UPDATE ${table} SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2`).bind(now, id)];
   /* A person's posts go with them, stamped the same moment. */
   if (table === "people") {
-    stmts.push(env.DB.prepare("UPDATE posts SET deleted_at = ?1, updated_at = ?1 WHERE person_id = ?2 AND deleted_at IS NULL").bind(now, id));
+    stmts.push(db(env).prepare("UPDATE posts SET deleted_at = ?1, updated_at = ?1 WHERE person_id = ?2 AND deleted_at IS NULL").bind(now, id));
   }
-  await env.DB.batch(stmts);
+  await db(env).batch(stmts);
   return { status: 200, body: { ok: true } };
 }
 
 async function list(env) {
-  const [people, posts] = await env.DB.batch([
-    env.DB.prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
-    env.DB.prepare("SELECT posts.* FROM posts JOIN people ON people.id = posts.person_id WHERE posts.deleted_at IS NULL AND people.deleted_at IS NULL ORDER BY posts.id")
+  const [people, posts] = await db(env).batch([
+    db(env).prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
+    db(env).prepare("SELECT posts.* FROM posts JOIN people ON people.id = posts.person_id WHERE posts.deleted_at IS NULL AND people.deleted_at IS NULL ORDER BY posts.id")
   ]);
   return { people: people.results.map(shape), posts: posts.results.map(shape) };
 }
@@ -243,18 +251,69 @@ async function importAll(env, body) {
   return out;
 }
 
-/** /api/pipeline... ; the caller has already checked for an admin session. */
+/* ---- who may use it ---- */
+const SESSION_COOKIE = "pa_session";
+function cookie(request, name) {
+  for (const part of (request.headers.get("cookie") || "").split(";")) {
+    const at = part.indexOf("=");
+    if (at > 0 && part.slice(0, at).trim() === name) return part.slice(at + 1).trim();
+  }
+  return null;
+}
+async function sha256Hex(value) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+/* Unlabelled sessions predate link labels and are not admin. */
+async function isAdmin(request, env) {
+  const raw = cookie(request, SESSION_COOKIE);
+  if (!raw) return false;
+  const row = await env.DB
+    .prepare("SELECT invite FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
+    .bind(await sha256Hex(raw), Date.now()).first();
+  const allowed = String(env.ADMIN_INVITES || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return !!(row && row.invite && allowed.includes(row.invite));
+}
+
+/* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
+const KEEP_DAYS = 365;
+export async function backupPipeline(env) {
+  const [people, posts] = await db(env).batch([
+    db(env).prepare("SELECT * FROM people ORDER BY id"),
+    db(env).prepare("SELECT * FROM posts ORDER BY id")
+  ]);
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `pipeline/daily/${day}.json`;
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results }), {
+    httpMetadata: { contentType: "application/json" }
+  });
+  const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
+  let cursor;
+  do {
+    const list = await env.BACKUPS.list({ prefix: "pipeline/daily/", cursor });
+    const old = list.objects.map((o) => o.key).filter((k) => k.slice(15, 25) < cutoff);
+    if (old.length) await env.BACKUPS.delete(old);
+    cursor = list.truncated ? list.cursor : undefined;
+  } while (cursor);
+  return { key, people: people.results.length, posts: posts.results.length };
+}
+
+/** /api/pipeline... : to anyone but an admin session it does not exist. */
 export async function pipeline(request, env, url) {
+  if (!(await isAdmin(request, env))) return json({ error: "not found" }, 404);
   const parts = url.pathname.split("/").filter(Boolean).slice(2); // after api/pipeline
   const m = request.method;
   let body = {};
   if (m === "POST" || m === "PATCH") {
-    try { body = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
+    const raw = await request.text();
+    try { body = raw.trim() ? JSON.parse(raw) : {}; } catch { return json({ error: "body must be JSON" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "body must be an object" }, 400);
   }
   const by = body.by === "manual" ? "manual" : "agent";
   try {
     if (!parts.length && m === "GET") return json(await list(env));
+    if (parts[0] === "access" && parts.length === 1 && m === "GET") return json({ admin: true });
+    if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupPipeline(env));
     if (parts[0] === "import" && parts.length === 1 && m === "POST") return json(await importAll(env, body));
     const table = parts[0];
     if (!TABLES[table]) return json({ error: "not found" }, 404);

@@ -109,8 +109,6 @@ button{cursor:pointer;background:none;border:0;padding:0}
 .tabs{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;flex:1}
 .tab{padding:6px 0 14px;font-size:15px;color:var(--soft);border-bottom:1.5px solid transparent;white-space:nowrap;min-height:44px}
 .tab[aria-selected=true]{color:var(--ink);border-color:color-mix(in srgb,var(--ink) 55%,var(--bg))}
-/* Tabs keep their width and the bar scrolls, however many there are. */
-#tabs .tab{flex-shrink:0}
 .add{color:var(--soft);font-size:15px;padding-bottom:14px;min-height:44px;white-space:nowrap}
 .add:hover{color:var(--blue)}
 .newtab{border:0;border-bottom:1px solid var(--blue);background:none;font-size:15px;width:140px;padding:6px 0;margin-bottom:12px;outline:none}
@@ -593,73 +591,6 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.ticker{overflow-x:auto}}
 
-/* Pipeline (admin only): people and the seats they are filling. */
-.pp{max-width:1320px;margin:0 auto}
-body.pipe-open .ticker{display:none!important}
-.pphead{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-bottom:16px}
-.ppctl{display:flex;align-items:center;gap:12px;margin-left:auto}
-.ppadd{color:var(--blue);font-size:14px;min-height:34px;white-space:nowrap}
-.pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
-.pills button{font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:999px;color:var(--soft);min-height:32px}
-.pills button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
-.ptw{overflow-x:auto}
-.pt{width:100%;border-collapse:collapse;font-size:14.5px;min-width:780px}
-.pt th{font-weight:400;font-size:12px;color:var(--soft);text-align:left;padding:0 10px 8px;border-bottom:1px solid var(--edge)}
-.pt td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:top;height:46px;cursor:text;overflow-wrap:anywhere}
-.pt td:hover{background:color-mix(in srgb,var(--blue) 4%,transparent)}
-.pt td.px,.pt td.pcn{cursor:default}.pt td.px:hover,.pt td.pcn:hover{background:none}
-.pt tr.pg td{border-top:1px solid var(--edge)}
-.pin{width:100%;border:0;border-bottom:1px solid var(--blue);background:none;font:inherit;padding:1px 0;outline:none}
-.pnm{display:flex;align-items:center;gap:10px}
-.pnm .pe{cursor:text;flex:1;min-height:22px}
-.pav{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;background:var(--wash);color:var(--blue);font-size:12px;font-weight:400;letter-spacing:.04em}
-.pav img{width:100%;height:100%;object-fit:cover;display:block}
-label.pav{cursor:pointer}label.pav input{display:none}
-.pav.lg{width:64px;height:64px;font-size:20px}
-.pav.md{width:44px;height:44px;font-size:14px}
-.inc{font-style:italic;color:var(--soft)}
-.mut{color:var(--soft);opacity:.75}
-.pact{display:flex;gap:14px;margin:6px 0 0 42px;font-size:12px}
-.pact button{color:var(--soft);min-height:24px}.pact button:hover{color:var(--blue)}
-.px{width:36px;text-align:center}.px button{color:var(--soft);width:28px;height:28px;font-size:17px;opacity:.6}.px button:hover{opacity:1;color:var(--ink)}
-.plink a{color:var(--blue);text-decoration:none}.plink a:hover{text-decoration:underline}
-.otrees{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
-.otree{border:1px solid var(--rule);border-radius:14px;background:var(--paper);padding:14px 18px 20px;max-width:100%;overflow-x:auto}
-.otree h3,.olane h3{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;margin:0 0 14px}
-.oin{position:relative;display:flex;gap:28px;align-items:flex-start;width:max-content}
-.oedges{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
-.oedges path{fill:none;stroke:var(--soft);stroke-width:1.2;opacity:.7}
-.oedges path.inf{stroke-dasharray:4 4}
-.oedges path.seat{stroke:var(--blue);opacity:.45}
-.on{display:flex;flex-direction:column;align-items:center}
-.okids{display:flex;gap:16px;align-items:flex-start;margin-top:30px}
-.oc{position:relative;z-index:1;width:172px;display:grid;justify-items:center;gap:3px;padding:12px 10px 10px;border:1px solid var(--edge);border-radius:12px;background:var(--paper);text-align:center}
-.oc:hover{border-color:var(--blue)}
-.ocn{font-size:14.5px;font-weight:400;line-height:1.25;margin-top:4px}
-.oct{font-size:12.5px;color:var(--soft);line-height:1.3}
-.obadge{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);border:1px solid var(--rule);border-radius:999px;padding:1px 8px;margin-top:4px}
-.obadge.hm{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
-.oph{position:relative;z-index:1;width:172px;border:1px dashed var(--edge);border-radius:12px;color:var(--soft);font-size:12.5px;padding:8px;margin-bottom:26px;background:var(--paper)}
-.oph:hover{color:var(--blue);border-color:var(--blue)}
-.opost{position:relative;z-index:1;width:150px;display:grid;gap:2px;padding:9px 11px;border-radius:10px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:var(--wash);text-align:left;font-size:13px;line-height:1.3}
-.opost b{font-weight:400;color:var(--blue)}
-.opost span{font-size:12px;color:var(--soft)}
-.olane{margin-top:22px;border-top:1px solid var(--edge);padding-top:16px}
-.olane .orow2{display:flex;flex-wrap:wrap;gap:14px}
-.pp-panel .pf input[type=date]{border:0;border-bottom:1px solid var(--rule);background:none;padding:6px 0;font-size:16px;outline:none}
-.ppost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:6px 0 10px;border-bottom:1px solid var(--rule)}
-.ppost input{border:0;border-bottom:1px solid var(--rule);background:none;padding:5px 0;font-size:15px;outline:none;width:100%}
-.ppost input:focus,.pp-panel .pf input:focus{border-color:var(--blue)}
-.ppost button{color:var(--soft);font-size:13px;grid-row:1;grid-column:2;min-height:32px}
-.ppost button:hover{color:var(--ink)}
-.ppnew{color:var(--blue);font-size:14px;min-height:40px;text-align:left}
-@media(max-width:760px){
- .oc,.oph{width:146px}.opost{width:132px}
- .okids{gap:10px}.oin{gap:18px}
- .otree{padding:12px 12px 16px;width:100%}
- .pt{font-size:14px}
-}
-
 /* phone */
 @media(max-width:760px){
  .top{gap:16px}.mark{font-size:21px}
@@ -707,6 +638,7 @@ label.pav{cursor:pointer}label.pav input{display:none}
  .dock.open .msgs{display:flex}
 }
 </style>
+<link rel="stylesheet" href="pipeline/ui.css">
 </head>
 <body>
 <div class="app">
@@ -893,11 +825,6 @@ try{S=JSON.parse(localStorage.getItem(CACHE))}catch(e){}
 if(!S||!S.canvases)S=seed();
 prepare();
 let view={y:today.getFullYear(),m:today.getMonth()},sel=key(today),editing=null,pendingImg=null,sheet=false;
-/* Pipeline lives outside the shared state (see the pipeline section): the
-   server decides who sees it, and whether it is open is this device's own. */
-let pipeAdmin=false,pipeOn=false,pipeView='table',pipeFilter='all',pipeHide=[],P={people:[],posts:[]},pPanel=null;
-try{pipeOn=localStorage.getItem('shsf-pipe')==='1';pipeView=localStorage.getItem('shsf-pipe-view')==='org'?'org':'table';const h=JSON.parse(localStorage.getItem('shsf-pipe-hide')||'[]');if(Array.isArray(h))pipeHide=h}catch(e){}
-const pipeShown=()=>pipeAdmin&&pipeOn;
 
 /* ---- sync ----
    A write lands in the cache at once and on the server on a lazy timer.
@@ -1133,11 +1060,7 @@ function control(f,dk,compact){
 }
 
 function renderTabs(){
- $('#tabs').innerHTML=S.canvases.map(c=>`<button class="tab" role="tab" data-id="${esc(c.id)}" aria-selected="${!pipeShown()&&c.id===S.active}">${esc(c.name)}</button>`).join('')
-  +(pipeAdmin?`<button class="tab" role="tab" data-pipe="1" aria-selected="${pipeShown()}">🏹 Pipeline</button>`:'');
- if(pipeShown())$('#tabs').scrollLeft=$('#tabs').scrollWidth;
- /* The highlights ticker steps aside while Pipeline is open; its own code and data are untouched. */
- document.body.classList.toggle('pipe-open',pipeShown());
+ $('#tabs').innerHTML=S.canvases.map(c=>`<button class="tab" role="tab" data-id="${esc(c.id)}" aria-selected="${c.id===S.active}">${esc(c.name)}</button>`).join('');
 }
 
 const hrs=(a,b)=>{if(!a||!b)return '';const [h1,m1]=a.split(':').map(Number),[h2,m2]=b.split(':').map(Number);let m=(h2*60+m2)-(h1*60+m1);if(m<=0)m+=1440;return `${Math.floor(m/60)}h${m%60?` ${m%60}m`:''}`};
@@ -1868,7 +1791,6 @@ else if(narrow.addListener)narrow.addListener(()=>render());
 
 function render(){
  applySettings();renderTabs();renderTicker();
- if(pipeShown()){renderPipe();return}
  const c=S.canvases.find(c=>c.id===S.active)||S.canvases[0];
  c.type==='calendar'
   ?(viewMode==='week'?renderWeek():viewMode==='day'?renderDay():viewMode==='year'?renderYear():renderCal())
@@ -1948,11 +1870,10 @@ const TOOLS=()=>[
  {name:'set_task',description:'Tick or untick a task on a task canvas, by task id.',inputSchema:{type:'object',properties:{canvas:{type:'string'},id:{type:'number'},done:{type:'boolean'}},required:['id','done']},
   execute:i=>{for(const L of Object.values(S.tasks)){const t=L.find(x=>x.id===+i.id);if(t){t.done=!!i.done;if(t.done)t.doneAt=key(new Date());else delete t.doneAt;return {ok:true}}}throw new Error('no task with that id')}},
  {name:'add_canvas',description:'Add a new canvas tab with a name.',inputSchema:{type:'object',properties:{name:{type:'string'}},required:['name']},
-  execute:i=>{const id='c'+(nid());S.canvases.push({id,name:String(i.name).slice(0,40),type:'blank'});S.active=id;return {ok:true}}},
- ...pipeTools()
+  execute:i=>{const id='c'+(nid());S.canvases.push({id,name:String(i.name).slice(0,40),type:'blank'});S.active=id;return {ok:true}}}
 ];
 const brief=()=>JSON.stringify({today:key(today),weekday:today.toLocaleDateString('en-US',{weekday:'long'}),timezone:'America/Los_Angeles',
- events:S.events.map(e=>({id:e.id,date:e.date,time:e.time||(e.tmode==='tbd'?'TBD':''),title:e.title,highlight:!!e.big})),page:S.settings,canvases:S.canvases.map(c=>c.name),tasks:S.tasks,fields:S.fields,valuesLast14Days:Object.fromEntries(Object.entries(S.vals).filter(([d])=>d>=key(addDays(today,-14)))),activeCanvas:(S.canvases.find(c=>c.id===S.active)||{}).name,pipeline:pipeBrief()});
+ events:S.events.map(e=>({id:e.id,date:e.date,time:e.time||(e.tmode==='tbd'?'TBD':''),title:e.title,highlight:!!e.big})),page:S.settings,canvases:S.canvases.map(c=>c.name),tasks:S.tasks,fields:S.fields,valuesLast14Days:Object.fromEntries(Object.entries(S.vals).filter(([d])=>d>=key(addDays(today,-14)))),activeCanvas:(S.canvases.find(c=>c.id===S.active)||{}).name});
 const dataBlob=u=>{const [h,b]=u.split(',');const bin=atob(b),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:h.slice(5).split(';')[0]})};
 let busy=false;
 async function ask(text,img){
@@ -2081,7 +2002,7 @@ $('#canvas').addEventListener('click',ev=>{
   editing=null;save();render();
  }
 });
-$('#tabs').addEventListener('click',ev=>{const b=ev.target.closest('.tab');if(!b)return;if(b.dataset.pipe){setPipe(true);render();return}if(pipeOn)setPipe(false);S.active=b.dataset.id;save();render()});
+$('#tabs').addEventListener('click',ev=>{const b=ev.target.closest('.tab');if(!b)return;S.active=b.dataset.id;save();render()});
 $('#add').addEventListener('click',()=>{
  if($('.newc'))return;
  /* A name and a kind. The kind it has always been is the one already
@@ -2587,275 +2508,9 @@ $('#panel').addEventListener('click',ev=>{const b=ev.target.closest('button');if
  const sw=b.closest('[data-sw]');if(sw){setK(sw.dataset.sw,b.dataset.c);syncPanel();return}
  if(b.id==='preset'){const keep={theme:S.settings.theme,name:S.settings.name};S.settings=Object.assign({name:'',theme:'',themeLabel:'',weekStart:'mon',ticker:true,speed:'normal',shTime:false,showTheme:false,weekend:true},keep);save();render();syncPanel()}});
 
-/* ---- pipeline ----
-   People and their job posts, kept in D1 tables of their own rather than
-   in the shared state, so nobody else's copy of the page ever holds them.
-   The server shows the tab and its API to admin links only. Table and org
-   chart draw from the same P, and every edit goes straight to the server
-   as a manual write, which an agent can never overwrite. */
-const PIPE_KEYS={on:'shsf-pipe',view:'shsf-pipe-view',hide:'shsf-pipe-hide'};
-const pRemember=()=>{try{localStorage.setItem(PIPE_KEYS.on,pipeOn?'1':'0');localStorage.setItem(PIPE_KEYS.view,pipeView);localStorage.setItem(PIPE_KEYS.hide,JSON.stringify(pipeHide))}catch(e){}};
-const pnorm=s=>String(s||'').trim().toLowerCase();
-const pNote=t=>{note(t);setTimeout(()=>note(''),5000)};
-async function papi(method,path,body){
- const r=await fetch('/api/pipeline'+path,{method,cache:'no-store',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
- const b=await r.json().catch(()=>({}));
- if(!r.ok)throw new Error(b.error||'The server did not take that.');
- return b;
-}
-async function pipeInit(){
- try{const r=await fetch('/api/me',{cache:'no-store'});if(!r.ok)return;pipeAdmin=!!(await r.json()).admin}catch(e){return}
- renderTabs();
- if(pipeAdmin){await pLoad(true)}
-}
-let pLoading=false;
-async function pLoad(force){
- if(!pipeAdmin||pLoading)return;
- pLoading=true;
- try{
-  const b=await papi('GET','');
-  const changed=!same(b,P);P=b;
-  if(pipeShown()&&(force||changed)&&!busyEditing()){render();renderPanel()}
- }catch(e){}finally{pLoading=false}
-}
-setInterval(()=>{if(pipeShown()&&!document.hidden)pLoad()},5000);
-function setPipe(on){pipeOn=on;pRemember();if(!on)closePanel();else pLoad(true)}
-
-/* manual writes: shown at once, then replaced by what the server kept */
-async function pSet(table,id,fields){
- const rec=P[table].find(x=>x.id===id);if(rec)Object.assign(rec,fields);
- render();
- try{const b=await papi('PATCH',`/${table}/${id}`,{...fields,by:'manual'});
-  const i=P[table].findIndex(x=>x.id===id);if(b.row&&i>=0)P[table][i]=b.row}
- catch(e){pNote(e.message);await pLoad(true);return}
- render();renderPanel();
-}
-async function pAddPerson(){
- try{const b=await papi('POST','/people',{by:'manual',role_type:pipeFilter==='recruiter'?'recruiter':'hm'});
-  P.people.push(b.row);
-  if(pipeView==='org'){render();openPanel(b.row.id,'full_name')}else{render();pEditCell(`people:${b.row.id}:full_name`)}}
- catch(e){pNote(e.message)}
-}
-async function pAddPost(personId,fields,edit){
- try{const b=await papi('POST','/posts',{by:'manual',person_id:personId,...(fields||{})});
-  P.posts.push(b.row);render();renderPanel();
-  if(edit)pEditCell(`posts:${b.row.id}:hiring_for`);
-  return b.row}
- catch(e){pNote(e.message)}
-}
-async function pDel(table,id){
- const p=table==='people'?P.people.find(x=>x.id===id):null;
- const q=table==='posts'?P.posts.find(x=>x.id===id):null;
- if(!confirm(p?`Delete ${p.full_name||'this person'}?`:`Delete the post${q&&q.hiring_for?' for '+q.hiring_for:''}?`))return;
- try{await papi('DELETE',`/${table}/${id}`)}catch(e){pNote(e.message);return}
- if(p){P.people=P.people.filter(x=>x.id!==id);P.posts=P.posts.filter(x=>x.person_id!==id);
-  P.people.forEach(x=>{if(x.reports_to===id)x.reports_to=null});if(pPanel&&pPanel.id===id)closePanel()}
- else P.posts=P.posts.filter(x=>x.id!==id);
- render();renderPanel();
-}
-
-/* small pieces */
-const pPostsOf=id=>P.posts.filter(q=>q.person_id===id).sort((a,b)=>String(b.post_date||'').localeCompare(String(a.post_date||''))||a.id-b.id);
-const pInitials=n=>{const w=String(n||'').trim().split(/\s+/).filter(Boolean);return w.length?(w[0][0]+(w.length>1?w[w.length-1][0]:'')).toUpperCase():''};
-const pPhoto=k=>!k?'':/^(https:\/\/|data:image\/)/.test(k)?k:'/api/photo/'+encodeURIComponent(k);
-const pAvatar=(p,cls)=>{const s=pPhoto(p.photo);return `<span class="pav ${cls||''}">${s?`<img src="${esc(s)}" alt="" loading="lazy">`:esc(pInitials(p.full_name))}</span>`};
-const pDate=d=>{if(!/^\d{4}-\d{2}-\d{2}$/.test(d||''))return '';const [y,m,dd]=d.split('-').map(Number);return `${MONTHS[m-1].slice(0,3)} ${dd}${y!==today.getFullYear()?', '+y:''}`};
-const pUrl=u=>{u=String(u||'').trim();if(!u)return '';if(!/^[a-z][a-z0-9+.-]*:/i.test(u))u='https://'+u;return /^https?:\/\//i.test(u)?u:''};
-const ROLE_NAME={hm:'HM',poster:'Poster',recruiter:'Recruiter'};
-const pTitle=p=>(p.role_type==='recruiter'?'Recruiter · ':'')+(p.title||'');
-const pSort=(a,b)=>pnorm(a.company).localeCompare(pnorm(b.company))||pnorm(a.full_name).localeCompare(pnorm(b.full_name))||a.id-b.id;
-
-function renderPipe(){
- const seg=`<div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table" aria-pressed="${pipeView==='table'}">Table</button><button data-pp="view" data-v="org" aria-pressed="${pipeView==='org'}">Org chart</button></div>`;
- $('#canvas').innerHTML=`<div class="pp"><div class="pphead"><h1>Pipeline</h1><div class="ppctl">${seg}<button class="ppadd" data-pp="add">+ Add person</button></div></div>${pipeView==='org'?pOrg():pTable()}</div>`;
- if(pipeView==='org')requestAnimationFrame(pEdges);
-}
-
-/* ---- table: one row per post, the person's cells spanning them ---- */
-function pTable(){
- const pills=[['all','All'],['hm','HM'],['recruiter','Recruiter']].map(([v,n])=>`<button data-pp="filter" data-v="${v}" aria-pressed="${pipeFilter===v}">${n}</button>`).join('');
- const ppl=P.people.filter(p=>pipeFilter==='all'||p.role_type===pipeFilter).sort(pSort);
- const rows=ppl.map(p=>{
-  const ps=pPostsOf(p.id),n=Math.max(1,ps.length),rs=n>1?` rowspan="${n}"`:'';
-  const who=`<td class="pcn"${rs}><div class="pnm"><label class="pav-wrap" title="Photo">${pAvatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe${p.name_incomplete?' inc':''}" data-pe="people:${p.id}:full_name">${p.full_name?esc(p.full_name):'<span class="mut">Name</span>'}</span></div><div class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></div></td>
-   <td${rs} data-pe="people:${p.id}:title">${esc(pTitle(p))}</td><td${rs} data-pe="people:${p.id}:company">${esc(p.company)}</td>`;
-  const postCells=q=>q
-   ?`<td data-pe="posts:${q.id}:hiring_for">${esc(q.hiring_for)}</td><td data-pe="posts:${q.id}:post_date">${esc(pDate(q.post_date))}</td><td class="plink" data-pe="posts:${q.id}:link">${pUrl(q.link)?`<a href="${esc(pUrl(q.link))}" target="_blank" rel="noopener">Job post</a>`:'<span class="mut">+ Add link</span>'}</td><td class="px"><button data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button></td>`
-   :`<td data-pe="newpost:${p.id}:hiring_for"></td><td data-pe="newpost:${p.id}:post_date"></td><td class="plink" data-pe="newpost:${p.id}:link"><span class="mut">+ Add link</span></td><td class="px"></td>`;
-  if(!ps.length)return `<tr class="pg">${who}${postCells(null)}</tr>`;
-  return ps.map((q,i)=>`<tr${i===0?' class="pg"':''}>${i===0?who:''}${postCells(q)}</tr>`).join('');
- }).join('');
- return `<div class="pills" role="group" aria-label="Filter">${pills}</div><div class="ptw"><table class="pt"><thead><tr><th>Full name</th><th>Title</th><th>Company</th><th>Hiring for</th><th>Date</th><th>Link</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
-}
-/* A cell becomes its own input; Enter or a click elsewhere keeps it,
-   Escape puts it back. */
-function pEditCell(spec,el){
- el=el||document.querySelector(`[data-pe="${spec}"]`);if(!el||el.querySelector('input.pin'))return;
- const [t,ids,f]=spec.split(':'),id=+ids;
- const rec=t==='people'?P.people.find(x=>x.id===id):t==='posts'?P.posts.find(x=>x.id===id):{};
- if(!rec)return;
- const cur=String(rec[f]??'');
- const inp=document.createElement('input');inp.className='pin';inp.type=f==='post_date'?'date':'text';inp.value=cur;
- inp.setAttribute('aria-label',f.replace('_',' '));
- el.replaceChildren(inp);inp.focus();if(inp.type==='text')inp.setSelectionRange(inp.value.length,inp.value.length);
- let done=false;
- const finish=keep=>{if(done)return;done=true;const v=inp.value.trim();
-  if(!keep||v===cur){render();return}
-  if(t==='newpost'){if(v)pAddPost(id,{[f]:v});else render();return}
-  pSet(t,id,{[f]:v});
- };
- inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();finish(true)}else if(e.key==='Escape'){e.preventDefault();finish(false)}});
- inp.addEventListener('blur',()=>finish(true));
-}
-
-/* ---- org chart: one tree per chosen company, recruiters in a lane ---- */
-function pCompanies(){
- const m=new Map();
- P.people.filter(p=>p.role_type!=='recruiter').forEach(p=>{const k=pnorm(p.company);if(!m.has(k))m.set(k,p.company.trim())});
- return [...m.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
-}
-/* Who sits under whom inside one company. A manager outside the company,
-   gone, or part of a loop leaves the person at the top of the tree. */
-function pParents(members){
- const ids=new Set(members.map(p=>p.id)),by=new Map(members.map(p=>[p.id,p])),par=new Map();
- members.forEach(p=>{if(p.reports_to!=null&&ids.has(p.reports_to))par.set(p.id,p.reports_to)});
- members.forEach(p=>{let c=par.get(p.id),hops=0;while(c!=null&&hops++<200){if(c===p.id){par.delete(p.id);break}c=par.get(c)}});
- return {par,by};
-}
-function pOrg(){
- const cos=pCompanies(),hide=new Set(pipeHide);
- const chips=cos.map(([k,n])=>`<button data-pp="co" data-co="${esc(k)}" aria-pressed="${!hide.has(k)}">${esc(n||'No company')}</button>`).join('');
- const card=(p,par)=>`<button class="oc" data-pp="open" data-id="${p.id}" data-node="${p.id}"${par!=null?` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"`:''}>${pAvatar(p,'md')}<span class="ocn${p.name_incomplete?' inc':''}">${esc(p.full_name)||'&nbsp;'}</span>${p.title?`<span class="oct">${esc(p.title)}</span>`:''}<span class="obadge ${p.role_type}">${ROLE_NAME[p.role_type]||''}</span></button>`;
- const seat=(q,p)=>`<button class="opost" data-pp="open" data-id="${p.id}" data-seat="${p.id}"><b>${esc(q.hiring_for)||'&nbsp;'}</b><span>Open${q.post_date?' · '+esc(pDate(q.post_date)):''}</span></button>`;
- const trees=cos.filter(([k])=>!hide.has(k)).map(([k,n])=>{
-  const members=P.people.filter(p=>p.role_type!=='recruiter'&&pnorm(p.company)===k);
-  const {par}=pParents(members);
-  const kids=id=>members.filter(p=>par.get(p.id)===id).sort(pSort);
-  const node=p=>{const ch=kids(p.id),ps=pPostsOf(p.id),top=!par.has(p.id);
-   return `<div class="on">${top&&p.reports_to==null?`<button class="oph" data-pp="open" data-id="${p.id}" data-focus="reports_to" data-ph-for="${p.id}">Reports to</button>`:''}${card(p,par.get(p.id))}${ch.length||ps.length?`<div class="okids">${ch.map(node).join('')}${ps.map(q=>seat(q,p)).join('')}</div>`:''}</div>`};
-  const roots=members.filter(p=>!par.has(p.id)).sort(pSort);
-  return `<section class="otree"><h3>${esc(n||'No company')}</h3><div class="oin">${roots.map(node).join('')}</div></section>`;
- }).join('');
- const shown=new Set(cos.map(c=>c[0]).filter(k=>!hide.has(k)));
- const recs=P.people.filter(p=>p.role_type==='recruiter'&&(shown.has(pnorm(p.company))||!cos.some(c=>c[0]===pnorm(p.company)))).sort(pSort);
- const lane=recs.length?`<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(p=>card(p)).join('')}</div></section>`:'';
- return `${chips?`<div class="pills" role="group" aria-label="Companies">${chips}</div>`:''}<div class="otrees">${trees}</div>${lane}`;
-}
-/* Lines are drawn after layout, from where the cards actually landed. */
-function pEdges(){
- document.querySelectorAll('.oin').forEach(box=>{
-  box.querySelector(':scope>.oedges')?.remove();
-  const o=box.getBoundingClientRect(),paths=[];
-  const at=el=>{const r=el.getBoundingClientRect();return {x:r.left-o.left+r.width/2,top:r.top-o.top,bot:r.bottom-o.top}};
-  const line=(a,b,cls)=>{const ym=b.top-15;paths.push(`<path class="${cls}" d="M${a.x} ${a.bot}V${Math.max(a.bot,ym)}H${b.x}V${b.top}"/>`)};
-  box.querySelectorAll('[data-par]').forEach(c=>{const p=box.querySelector(`[data-node="${c.dataset.par}"]`);if(p)line(at(p),at(c),c.dataset.conf==='confirmed'?'':'inf')});
-  box.querySelectorAll('[data-ph-for]').forEach(h=>{const c=box.querySelector(`[data-node="${h.dataset.phFor}"]`);if(c)line(at(h),at(c),'inf')});
-  box.querySelectorAll('[data-seat]').forEach(s=>{const p=box.querySelector(`[data-node="${s.dataset.seat}"]`);if(p)line(at(p),at(s),'seat')});
-  box.insertAdjacentHTML('afterbegin',`<svg class="oedges" width="${box.scrollWidth}" height="${box.scrollHeight}" aria-hidden="true">${paths.join('')}</svg>`);
- });
-}
-window.addEventListener('resize',()=>{if(pipeShown()&&pipeView==='org')pEdges()});
-if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{if(pipeShown()&&pipeView==='org')pEdges()});
-
-/* ---- the edit panel, for a node in the chart ---- */
-function openPanel(id,focus){pPanel={id,focus};renderPanel(true)}
-function closePanel(){pPanel=null;const el=$('#pppanel');if(el){el.classList.remove('open');el.setAttribute('aria-hidden','true')}}
-function renderPanel(force){
- if(!pPanel)return;
- const p=P.people.find(x=>x.id===pPanel.id);if(!p){closePanel();return}
- let el=$('#pppanel');
- if(!el){el=document.createElement('aside');el.className='panel pp-panel';el.id='pppanel';el.setAttribute('aria-label','Person');document.body.appendChild(el);pBindPanel(el)}
- /* Leave it alone while a box in it is being typed in. */
- const a=document.activeElement;
- if(!force&&a&&el.contains(a)&&/^(INPUT|SELECT)$/.test(a.tagName)&&a.type!=='file')return;
- const under=new Set([p.id]);let grew=true;
- while(grew){grew=false;P.people.forEach(x=>{if(x.reports_to!=null&&under.has(x.reports_to)&&!under.has(x.id)){under.add(x.id);grew=true}})}
- const bosses=P.people.filter(x=>!under.has(x.id)&&x.role_type!=='recruiter'&&pnorm(x.company)===pnorm(p.company)).sort(pSort);
- const segB=(k,opts)=>`<div class="seg" data-pseg="${k}">${opts.map(([v,n])=>`<button type="button" data-v="${v}" aria-pressed="${p[k]===v}">${n}</button>`).join('')}</div>`;
- const txt=(k,n)=>`<label class="pf"><span>${n}</span><input type="text" data-pf="${k}" value="${esc(p[k]||'')}"></label>`;
- el.innerHTML=`<h3>${esc(p.full_name||'Person')} <button data-pq="close">Close</button></h3>
-  <div class="pf"><span>Photo</span><label class="pav-wrap" style="cursor:pointer;width:max-content">${pAvatar(p,'lg')}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label></div>
-  ${txt('full_name','Full name')}${txt('title','Title')}${txt('company','Company')}
-  <div class="pf"><span>Role</span>${segB('role_type',[['hm','HM'],['poster','Poster'],['recruiter','Recruiter']])}</div>
-  <label class="pf"><span>Reports to</span><select data-pf="reports_to"><option value="">None</option>${bosses.map(b=>`<option value="${b.id}"${b.id===p.reports_to?' selected':''}>${esc(b.full_name||'(no name)')}${b.title?' · '+esc(b.title):''}</option>`).join('')}</select></label>
-  <div class="pf"><span>Reporting line</span>${segB('reports_to_confidence',[['confirmed','Confirmed'],['inferred','Inferred']])}</div>
-  ${txt('email','Email')}
-  <div class="pf"><span>Posts</span>${pPostsOf(p.id).map(q=>`<div class="ppost" data-q="${q.id}"><input type="text" data-qf="hiring_for" value="${esc(q.hiring_for||'')}" placeholder="Hiring for" aria-label="Hiring for"><button type="button" data-pq="delq" data-id="${q.id}">Delete</button><input type="date" data-qf="post_date" value="${esc(q.post_date||'')}" aria-label="Date"><input type="text" data-qf="link" value="${esc(q.link||'')}" placeholder="Link" aria-label="Link"></div>`).join('')}
-   <button type="button" class="ppnew" data-pq="addpost">+ Add post</button></div>
-  <button class="reset" data-pq="delp">Delete person</button>`;
- el.setAttribute('aria-hidden','false');
- requestAnimationFrame(()=>el.classList.add('open'));
- if(pPanel.focus){const f=el.querySelector(`[data-pf="${pPanel.focus}"]`);pPanel.focus=null;if(f)setTimeout(()=>f.focus(),60)}
-}
-function pBindPanel(el){
- el.addEventListener('change',ev=>{
-  const t=ev.target,p=pPanel&&P.people.find(x=>x.id===pPanel.id);if(!p)return;
-  if(t.dataset.pf){const k=t.dataset.pf;const v=k==='reports_to'?(t.value?+t.value:null):t.value.trim();if(v!==(p[k]??(k==='reports_to'?null:'')))pSet('people',p.id,{[k]:v});return}
-  if(t.dataset.qf){const id=+t.closest('[data-q]').dataset.q,q=P.posts.find(x=>x.id===id);const v=t.value.trim();if(q&&v!==String(q[t.dataset.qf]??''))pSet('posts',id,{[t.dataset.qf]:v})}
- });
- el.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.tagName==='INPUT'&&ev.target.type!=='file')ev.target.blur()});
- el.addEventListener('click',ev=>{
-  const b=ev.target.closest('button');if(!b||!pPanel)return;
-  const id=pPanel.id;
-  if(b.dataset.pq==='close'){closePanel();return}
-  if(b.dataset.pq==='addpost'){pAddPost(id,{});return}
-  if(b.dataset.pq==='delq'){pDel('posts',+b.dataset.id);return}
-  if(b.dataset.pq==='delp'){pDel('people',id);return}
-  const sg=b.closest('[data-pseg]');if(sg){pSet('people',id,{[sg.dataset.pseg]:b.dataset.v});renderPanel(true)}
- });
-}
-document.addEventListener('keydown',ev=>{if(ev.key==='Escape'&&pPanel&&!document.querySelector('input.pin'))closePanel()});
-
-/* clicks, edits and photos on the page itself */
-$('#canvas').addEventListener('click',ev=>{
- if(!pipeShown())return;
- const t=ev.target;
- if(t.closest('a[href]')||t.closest('label.pav-wrap')||t.closest('input'))return;
- const b=t.closest('[data-pp]');
- if(b){const a=b.dataset.pp,id=+b.dataset.id;
-  if(a==='view'){pipeView=b.dataset.v;pRemember();if(pipeView==='table')closePanel();render()}
-  else if(a==='filter'){pipeFilter=b.dataset.v;render()}
-  else if(a==='co'){const k=b.dataset.co,h=new Set(pipeHide);h.has(k)?h.delete(k):h.add(k);pipeHide=[...h];pRemember();render()}
-  else if(a==='add')pAddPerson();
-  else if(a==='addpost')pAddPost(id,{},pipeView==='table');
-  else if(a==='delp')pDel('people',id);
-  else if(a==='delq')pDel('posts',id);
-  else if(a==='open')openPanel(id,b.dataset.focus);
-  return}
- const c=t.closest('[data-pe]');if(c)pEditCell(c.dataset.pe,c);
-});
-async function pPhotoChange(ev){
- const el=ev.target.closest&&ev.target.closest('[data-ppph]');if(!el||!pipeShown())return;
- const file=el.files&&el.files[0];if(!file)return;
- try{const k=await uploadPhoto(file,'pipeline');await pSet('people',+el.dataset.ppph,{photo:k})}
- catch(e){pNote(e.message||'The photo did not upload.')}
- el.value='';
-}
-$('#canvas').addEventListener('change',pPhotoChange);
-document.addEventListener('change',ev=>{if(ev.target.closest&&ev.target.closest('#pppanel'))pPhotoChange(ev)});
-
-/* What the chat can do here, through the same server calls, as the agent.
-   Fields set by hand stay as they are; deleted people stay deleted. */
-function pipeTools(){
- if(!pipeAdmin)return [];
- const personProps={full_name:{type:'string'},title:{type:'string'},company:{type:'string'},role_type:{type:'string',enum:['hm','poster','recruiter']},reports_to:{type:'number'},reports_to_confidence:{type:'string',enum:['confirmed','inferred']},name_incomplete:{type:'boolean'},email:{type:'string'},email_source:{type:'string'}};
- const postProps={person_id:{type:'number'},hiring_for:{type:'string'},post_date:{type:'string'},link:{type:'string'},source_screenshot:{type:'string'}};
- const run=async(m,path,body)=>{const r=await papi(m,path,body&&{...body,by:'agent'});pLoad(true);return r};
- const strip=i=>{const {id,...rest}=i||{};return rest};
- return [
-  {name:'add_person',description:'Pipeline: add a hiring manager (hm), job poster or recruiter. Matches an existing person by full_name + company and updates them instead. Never brings back a deleted person.',inputSchema:{type:'object',properties:personProps,required:['full_name','company']},execute:i=>run('POST','/people',i)},
-  {name:'update_person',description:'Pipeline: change a person by id. Only send fields to change; fields edited by hand are kept.',inputSchema:{type:'object',properties:{id:{type:'number'},...personProps},required:['id']},execute:i=>run('PATCH','/people/'+(+i.id),strip(i))},
-  {name:'delete_person',description:'Pipeline: delete a person and their posts.',inputSchema:{type:'object',properties:{id:{type:'number'}},required:['id']},execute:i=>run('DELETE','/people/'+(+i.id))},
-  {name:'add_post',description:'Pipeline: add a job post for a person. post_date is YYYY-MM-DD. Matches an existing post by source_screenshot.',inputSchema:{type:'object',properties:postProps,required:['person_id']},execute:i=>run('POST','/posts',i)},
-  {name:'update_post',description:'Pipeline: change a post by id. Only send fields to change.',inputSchema:{type:'object',properties:{id:{type:'number'},...postProps},required:['id']},execute:i=>run('PATCH','/posts/'+(+i.id),strip(i))},
-  {name:'delete_post',description:'Pipeline: delete a post by id.',inputSchema:{type:'object',properties:{id:{type:'number'}},required:['id']},execute:i=>run('DELETE','/posts/'+(+i.id))},
-  {name:'import_pipeline',description:'Pipeline: bulk import. people: [{full_name, company, title, role_type, reports_to_name, ...}]; posts: [{full_name, company, hiring_for, post_date, link, source_screenshot}]. Posts dedupe by source_screenshot.',inputSchema:{type:'object',properties:{people:{type:'array',items:{type:'object'}},posts:{type:'array',items:{type:'object'}}}},execute:i=>run('POST','/import',{people:i.people||[],posts:i.posts||[]})}
- ];
-}
-const pipeBrief=()=>pipeAdmin?{people:P.people.map(p=>({id:p.id,full_name:p.full_name,title:p.title,company:p.company,role_type:p.role_type,reports_to:p.reports_to})),posts:P.posts.map(q=>({id:q.id,person_id:q.person_id,hiring_for:q.hiring_for,post_date:q.post_date}))}:undefined;
-
-render();renderMsgs();pull();healIcons();pipeInit();
+render();renderMsgs();pull();healIcons();
 }
 </script>
+<script src="pipeline/ui.js"></script>
 </body>
 </html>

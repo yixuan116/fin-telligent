@@ -1,0 +1,77 @@
+/* Pipeline's own styles. Loaded after the page's stylesheet; it reuses the
+   page's tokens and its .seg, .panel, .pf and h1 styles, and changes none. */
+
+/* While Pipeline is open it owns the content area and the ticker steps aside. */
+.pipe-canvas{display:none}
+body.pipe-open .pipe-canvas{display:block}
+body.pipe-open #canvas{display:none}
+body.pipe-open .ticker{display:none!important}
+/* One more tab: tabs keep their width and the bar scrolls. */
+#tabs .tab{flex-shrink:0}
+.pnote{margin:0 0 12px;font-size:13px;color:var(--f-coral)}
+.pnote[hidden]{display:none}
+.pp{max-width:1320px;margin:0 auto}
+.pphead{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-bottom:16px}
+.ppctl{display:flex;align-items:center;gap:12px;margin-left:auto}
+.ppadd{color:var(--blue);font-size:14px;min-height:34px;white-space:nowrap}
+.pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+.pills button{font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:999px;color:var(--soft);min-height:32px}
+.pills button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
+.ptw{overflow-x:auto}
+.pt{width:100%;border-collapse:collapse;font-size:14.5px;min-width:780px}
+.pt th{font-weight:400;font-size:12px;color:var(--soft);text-align:left;padding:0 10px 8px;border-bottom:1px solid var(--edge)}
+.pt td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:top;height:46px;cursor:text;overflow-wrap:anywhere}
+.pt td:hover{background:color-mix(in srgb,var(--blue) 4%,transparent)}
+.pt td.px,.pt td.pcn{cursor:default}.pt td.px:hover,.pt td.pcn:hover{background:none}
+.pt tr.pg td{border-top:1px solid var(--edge)}
+.pin{width:100%;border:0;border-bottom:1px solid var(--blue);background:none;font:inherit;padding:1px 0;outline:none}
+.pnm{display:flex;align-items:center;gap:10px}
+.pnm .pe{cursor:text;flex:1;min-height:22px}
+.pav{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;background:var(--wash);color:var(--blue);font-size:12px;font-weight:400;letter-spacing:.04em}
+.pav img{width:100%;height:100%;object-fit:cover;display:block}
+label.pav{cursor:pointer}label.pav input{display:none}
+.pav.lg{width:64px;height:64px;font-size:20px}
+.pav.md{width:44px;height:44px;font-size:14px}
+.inc{font-style:italic;color:var(--soft)}
+.mut{color:var(--soft);opacity:.75}
+.pact{display:flex;gap:14px;margin:6px 0 0 42px;font-size:12px}
+.pact button{color:var(--soft);min-height:24px}.pact button:hover{color:var(--blue)}
+.px{width:36px;text-align:center}.px button{color:var(--soft);width:28px;height:28px;font-size:17px;opacity:.6}.px button:hover{opacity:1;color:var(--ink)}
+.plink a{color:var(--blue);text-decoration:none}.plink a:hover{text-decoration:underline}
+.otrees{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
+.otree{border:1px solid var(--rule);border-radius:14px;background:var(--paper);padding:14px 18px 20px;max-width:100%;overflow-x:auto}
+.otree h3,.olane h3{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;margin:0 0 14px}
+.oin{position:relative;display:flex;gap:28px;align-items:flex-start;width:max-content}
+.oedges{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
+.oedges path{fill:none;stroke:var(--soft);stroke-width:1.2;opacity:.7}
+.oedges path.inf{stroke-dasharray:4 4}
+.oedges path.seat{stroke:var(--blue);opacity:.45}
+.on{display:flex;flex-direction:column;align-items:center}
+.okids{display:flex;gap:16px;align-items:flex-start;margin-top:30px}
+.oc{position:relative;z-index:1;width:172px;display:grid;justify-items:center;gap:3px;padding:12px 10px 10px;border:1px solid var(--edge);border-radius:12px;background:var(--paper);text-align:center}
+.oc:hover{border-color:var(--blue)}
+.ocn{font-size:14.5px;font-weight:400;line-height:1.25;margin-top:4px}
+.oct{font-size:12.5px;color:var(--soft);line-height:1.3}
+.obadge{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--soft);border:1px solid var(--rule);border-radius:999px;padding:1px 8px;margin-top:4px}
+.obadge.hm{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
+.oph{position:relative;z-index:1;width:172px;border:1px dashed var(--edge);border-radius:12px;color:var(--soft);font-size:12.5px;padding:8px;margin-bottom:26px;background:var(--paper)}
+.oph:hover{color:var(--blue);border-color:var(--blue)}
+.opost{position:relative;z-index:1;width:150px;display:grid;gap:2px;padding:9px 11px;border-radius:10px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:var(--wash);text-align:left;font-size:13px;line-height:1.3}
+.opost b{font-weight:400;color:var(--blue)}
+.opost span{font-size:12px;color:var(--soft)}
+.olane{margin-top:22px;border-top:1px solid var(--edge);padding-top:16px}
+.olane .orow2{display:flex;flex-wrap:wrap;gap:14px}
+.pp-panel .pf input[type=date]{border:0;border-bottom:1px solid var(--rule);background:none;padding:6px 0;font-size:16px;outline:none}
+.ppost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:6px 0 10px;border-bottom:1px solid var(--rule)}
+.ppost input{border:0;border-bottom:1px solid var(--rule);background:none;padding:5px 0;font-size:15px;outline:none;width:100%}
+.ppost input:focus,.pp-panel .pf input:focus{border-color:var(--blue)}
+.ppost button{color:var(--soft);font-size:13px;grid-row:1;grid-column:2;min-height:32px}
+.ppost button:hover{color:var(--ink)}
+.ppnew{color:var(--blue);font-size:14px;min-height:40px;text-align:left}
+@media(max-width:760px){
+ .oc,.oph{width:146px}.opost{width:132px}
+ .okids{gap:10px}.oin{gap:18px}
+ .otree{padding:12px 12px 16px;width:100%}
+ .pt{font-size:14px}
+}
+

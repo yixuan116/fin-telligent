@@ -11,7 +11,7 @@
  * link is revoked by deleting its row.
  */
 
-import { pipeline } from "./pipeline.js";
+import { pipeline, backupPipeline } from "./pipeline/server/api.js";
 
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
@@ -50,22 +50,15 @@ function newToken() {
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** The session this request belongs to, or null. Expired rows never match. */
-async function sessionFor(request, env) {
+/** The user this request belongs to, or null. Expired rows never match. */
+async function userFor(request, env) {
   const raw = readCookie(request, SESSION_COOKIE);
   if (!raw) return null;
-  return env.DB
-    .prepare("SELECT user_id, invite FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
+  const row = await env.DB
+    .prepare("SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
     .bind(await sha256Hex(raw), Date.now())
     .first();
-}
-
-/* Everyone shares one state, so admin is a property of the link a device
-   signed in with, not of the account. Sessions made before links were
-   labelled carry no label and are not admin. */
-function isAdmin(session, env) {
-  const allowed = String(env.ADMIN_INVITES || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return !!(session && session.invite && allowed.includes(session.invite));
+  return row ? row.user_id : null;
 }
 
 /** /join?t=... : trade a private link for a session cookie. */
@@ -241,18 +234,9 @@ export default {
     if (url.pathname === "/join") return join(request, env, url);
 
     if (url.pathname.startsWith("/api/")) {
-      const session = await sessionFor(request, env);
-      if (!session) return json({ error: "no session" }, 401);
-      const userId = session.user_id;
-
-      if (url.pathname === "/api/me" && request.method === "GET") {
-        return json({ admin: isAdmin(session, env) });
-      }
-      /* Pipeline is the admin's alone; to anyone else it does not exist. */
-      if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) {
-        if (!isAdmin(session, env)) return json({ error: "not found" }, 404);
-        return pipeline(request, env, url);
-      }
+      const userId = await userFor(request, env);
+      if (!userId) return json({ error: "no session" }, 401);
+      if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) return pipeline(request, env, url);
 
       if (url.pathname === "/api/state") {
         if (request.method === "GET") return getState(userId, env);
@@ -281,5 +265,6 @@ export default {
 
   async scheduled(event, env, ctx) {
     ctx.waitUntil(backup(env));
+    ctx.waitUntil(backupPipeline(env));
   }
 };

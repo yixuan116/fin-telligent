@@ -16,15 +16,20 @@ custom_domain = true
 directory = "./"
 binding = "ASSETS"
 
-# Links whose sessions are admin (see isAdmin in worker.js). Pipeline and
-# its API exist only for these.
-[vars]
-ADMIN_INVITES = "yixuan,yixuan-mac"
-
 [[d1_databases]]
 binding = "DB"
 database_name = "personal-agent-db"
 database_id = "9746c17c-f9b6-4688-8f8c-1dc8842379fe"
+
+# Pipeline (admin only): its own database, and the links whose sessions
+# may use it. See pipeline/server/api.js.
+[[d1_databases]]
+binding = "PIPELINE_DB"
+database_name = "a-y-pipeline"
+database_id = "3cdfe27e-0865-4f83-841c-29cd01765177"
+
+[vars]
+ADMIN_INVITES = "yixuan,yixuan-mac"
 
 # Daily backup: every user's state to R2, kept 365 days (see worker.js).
 [[r2_buckets]]

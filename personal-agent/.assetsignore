@@ -1,6 +1,6 @@
 # Everything here is the app's source or its tooling, not something to serve.
 worker.js
-pipeline.js
+pipeline/server/
 wrangler.toml
 schema.sql
 package.json
