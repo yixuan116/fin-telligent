@@ -198,7 +198,52 @@ async function list(env) {
     db(env).prepare("SELECT id, name, position FROM custom_columns WHERE deleted_at IS NULL ORDER BY position, id"),
     db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
   ]);
-  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results };
+  const emails = await db(env).prepare("SELECT e.id, e.person_id, e.email, e.source, e.created_by, e.created_at FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id").all();
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results };
+}
+
+/* ---- work emails: any number per person, email + source, free text ----
+   No format check and no length limit. Entries made by hand are manual;
+   an agent may add entries (an exact repeat of a live or deleted one is
+   skipped, so nothing removed comes back) but never edits or removes a
+   manual one. Deletes are soft. */
+const free = (v) => String(v ?? "").trim();
+async function addEmail(env, body, by) {
+  const pid = Number(body.person_id);
+  const person = Number.isInteger(pid) && await getRow(env, "people", pid);
+  if (!person || person.deleted_at) throw new Bad("person_id must name a person");
+  const email = free(body.email), source = free(body.source);
+  if (by !== "manual") {
+    if (!email) throw new Bad("email is required");
+    const hit = await db(env).prepare("SELECT * FROM person_emails WHERE person_id = ?1 AND lower(email) = ?2 ORDER BY deleted_at IS NULL DESC, id LIMIT 1").bind(pid, email.toLowerCase()).first();
+    if (hit) return { status: 200, body: { skipped: hit.deleted_at ? "deleted" : "exists", id: hit.id } };
+  }
+  const now = Date.now();
+  const row = await db(env)
+    .prepare("INSERT INTO person_emails (person_id, email, source, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5) RETURNING id, person_id, email, source, created_by, created_at")
+    .bind(pid, email, source, by, now).first();
+  return { status: 201, body: { row, created: true } };
+}
+async function editEmail(env, id, body, by) {
+  const row = await db(env).prepare("SELECT * FROM person_emails WHERE id = ?1").bind(id).first();
+  if (!row || row.deleted_at) return { status: 404, body: { error: "not found" } };
+  if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
+  const email = "email" in body ? free(body.email) : row.email;
+  const source = "source" in body ? free(body.source) : row.source;
+  /* Touched by hand, it is the user's from then on. */
+  const out = await db(env)
+    .prepare("UPDATE person_emails SET email = ?1, source = ?2, created_by = ?3, updated_at = ?4 WHERE id = ?5 RETURNING id, person_id, email, source, created_by, created_at")
+    .bind(email, source, by === "manual" ? "manual" : row.created_by, Date.now(), id).first();
+  return { status: 200, body: { row: out } };
+}
+async function deleteEmail(env, id, by) {
+  const row = await db(env).prepare("SELECT * FROM person_emails WHERE id = ?1").bind(id).first();
+  if (!row) return { status: 404, body: { error: "not found" } };
+  if (row.deleted_at) return { status: 200, body: { ok: true, already: true } };
+  if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
+  const now = Date.now();
+  await db(env).prepare("UPDATE person_emails SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(now, id).run();
+  return { status: 200, body: { ok: true } };
 }
 
 /* ---- columns added by hand in the table ----
@@ -323,15 +368,16 @@ async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts, columns, values] = await db(env).batch([
+  const [people, posts, columns, values, emails] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
     db(env).prepare("SELECT * FROM posts ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
-    db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id")
+    db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id"),
+    db(env).prepare("SELECT * FROM person_emails ORDER BY id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
@@ -342,7 +388,7 @@ export async function backupPipeline(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, people: people.results.length, posts: posts.results.length };
+  return { key, people: people.results.length, posts: posts.results.length, emails: emails.results.length };
 }
 
 /** /api/pipeline... : to anyone but an admin session it does not exist. */
@@ -351,7 +397,8 @@ export async function pipeline(request, env, url) {
   const parts = url.pathname.split("/").filter(Boolean).slice(2); // after api/pipeline
   const m = request.method;
   let body = {};
-  if (m === "POST" || m === "PATCH" || m === "PUT") {
+  /* A DELETE may carry a body too, for `by`. */
+  if (m === "POST" || m === "PATCH" || m === "PUT" || m === "DELETE") {
     const raw = await request.text();
     try { body = raw.trim() ? JSON.parse(raw) : {}; } catch { return json({ error: "body must be JSON" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "body must be an object" }, 400);
@@ -368,6 +415,15 @@ export async function pipeline(request, env, url) {
       if (parts.length === 1 && m === "POST") r = await addColumn(env, body);
       else if (parts.length === 2 && Number.isInteger(id) && m === "PATCH") r = await renameColumn(env, id, body);
       else if (parts.length === 2 && Number.isInteger(id) && m === "DELETE") r = await deleteColumn(env, id);
+      else return json({ error: "not found" }, 404);
+      return json(r.body, r.status);
+    }
+    if (parts[0] === "emails") {
+      const id = Number(parts[1]);
+      let r;
+      if (parts.length === 1 && m === "POST") r = await addEmail(env, body, by);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "PATCH") r = await editEmail(env, id, body, by);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "DELETE") r = await deleteEmail(env, id, by);
       else return json({ error: "not found" }, 404);
       return json(r.body, r.status);
     }

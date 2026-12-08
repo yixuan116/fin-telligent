@@ -56,3 +56,19 @@ CREATE TABLE IF NOT EXISTS custom_values (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (column_id, person_id)
 );
+
+-- Work emails: any number per person, each an email and where it came from,
+-- both free text. created_by is "manual" or "agent"; an agent may add
+-- entries but never edits or removes a manual one. Deletes are soft.
+-- (people.email and people.email_source are older and left as they are.)
+CREATE TABLE IF NOT EXISTS person_emails (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  INTEGER NOT NULL REFERENCES people(id),
+  email      TEXT NOT NULL DEFAULT '',
+  source     TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT 'manual' CHECK (created_by IN ('manual', 'agent')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS person_emails_person ON person_emails (person_id);

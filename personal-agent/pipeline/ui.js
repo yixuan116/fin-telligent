@@ -18,7 +18,9 @@ const THIS_YEAR = new Date().getFullYear();
 const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide", colw: "shsf-pipe-colw", order: "shsf-pipe-order" };
 
 let admin = false, on = false, view = "table", filter = "all", hide = [], order = "newest", query = "";
-let P = { people: [], posts: [], columns: [], values: [] }, panel = null;
+let P = { people: [], posts: [], columns: [], values: [], emails: [] }, panel = null;
+/* The one table row shown in full (all emails, all posts), or null. */
+let openRow = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
 let colw = {};
 try { const w = JSON.parse(localStorage.getItem(KEYS.colw) || "{}"); if (w && typeof w === "object" && !Array.isArray(w)) colw = w; } catch (e) {}
@@ -180,6 +182,7 @@ async function photoChange(ev) {
 }
 
 /* ---- small pieces ---- */
+const emailsOf = (id) => (P.emails || []).filter((e) => e.person_id === id).sort((a, b) => a.id - b.id);
 const postsOf = (id) => P.posts.filter((q) => q.person_id === id).sort((a, b) => String(b.post_date || "").localeCompare(String(a.post_date || "")) || a.id - b.id);
 const initials = (n) => { const w = String(n || "").trim().split(/\s+/).filter(Boolean); return w.length ? (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase() : ""; };
 const photoSrc = (k) => !k ? "" : /^(https:\/\/|data:image\/)/.test(k) ? k : "/api/photo/" + encodeURIComponent(k);
@@ -211,14 +214,15 @@ function drawView() {
   const v = body.querySelector(".pview"); if (!v) return;
   body.querySelector(".psx").hidden = !query;
   v.innerHTML = view === "org" ? org() : table();
-  if (view === "org") requestAnimationFrame(edges); else applyWidths();
+  if (view === "org") requestAnimationFrame(edges); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
 }
 function clearQuery() { query = ""; const i = body.querySelector(".psq"); if (i) { i.value = ""; i.focus(); } drawView(); }
-/* Case-insensitive, on name, title, company and what they are hiring for. */
+/* Case-insensitive, on name, title, company, work emails and what they are hiring for. */
 function matches(p) {
   const s = query.trim().toLowerCase(); if (!s) return true;
   const has = (v) => String(v || "").toLowerCase().includes(s);
-  return has(p.full_name) || has(p.title) || has(p.company) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for));
+  return has(p.full_name) || has(p.title) || has(p.company) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for))
+    || emailsOf(p.id).some((e) => has(e.email) || has(e.source));
 }
 
 /* ---- table: one row per post, the person's cells spanning them ---- */
@@ -236,23 +240,35 @@ function table() {
     return (order === "oldest" ? da.localeCompare(db) : db.localeCompare(da)) || bySort(a, b);
   };
   const ppl = P.people.filter((p) => (filter === "all" || p.role_type === filter) && matches(p)).sort(byDate);
+  /* One row per person. Emails and posts show their first entry, with a
+     quiet +N for the rest; the open row shows them all (see setOpen). */
+  const more = (n) => n > 1 ? `<span class="pn">+${n - 1}</span>` : "";
+  const val = (html) => `<span class="pev">${html}</span>`;
   const rows = ppl.map((p) => {
-    const ps = postsOf(p.id), n = Math.max(1, ps.length), rs = n > 1 ? ` rowspan="${n}"` : "";
-    const who = `<td class="pcn"${rs}><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div><div class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></div></td>
-      <td${rs} data-pe="people:${p.id}:title">${esc(titleOf(p))}</td><td${rs} data-pe="people:${p.id}:company">${esc(p.company)}</td>`;
-    /* Columns added by hand hold one value per person, so they span like the name. */
-    const mine = cols.map((c) => `<td${rs} data-pe="cv:${p.id}:${c.id}">${esc(valOf(c.id, p.id))}</td>`).join("");
-    const post = (q) => q
-      ? `<td data-pe="posts:${q.id}:hiring_for">${esc(q.hiring_for)}</td><td data-pe="posts:${q.id}:post_date">${esc(fmtDate(q.post_date))}</td><td class="plink" data-pe="posts:${q.id}:link">${safeUrl(q.link) ? `<a href="${esc(safeUrl(q.link))}" target="_blank" rel="noopener">Job post</a>` : '<span class="mut">+ Add link</span>'}</td>`
-      : `<td data-pe="newpost:${p.id}:hiring_for"></td><td data-pe="newpost:${p.id}:post_date"></td><td class="plink" data-pe="newpost:${p.id}:link"><span class="mut">+ Add link</span></td>`;
-    const x = (q) => `<td class="px">${q ? `<button data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button>` : ""}</td>`;
-    if (!ps.length) return `<tr class="pg">${who}${post(null)}${mine}${x(null)}</tr>`;
-    return ps.map((q, i) => i === 0 ? `<tr class="pg">${who}${post(q)}${mine}${x(q)}</tr>` : `<tr>${post(q)}${x(q)}</tr>`).join("");
+    const ps = postsOf(p.id), es = emailsOf(p.id);
+    const who = `<td class="pcn"><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe pev${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div></td>
+      <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
+    const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(es.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
+    const email = `<td class="pem" data-stack="email">${es.length ? em(es[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${es.slice(1).map((e) => em(e, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
+    /* Posts, newest first, spread over three cells whose entries line up. */
+    const cell = (cls, f, render) => {
+      const ent = (q, i) => `<div class="pent${cls}" data-i="${i}" data-pe="posts:${q.id}:${f}">${render(q, i)}</div>`;
+      const first = ps.length ? ent(ps[0], 0) : `<div class="pent${cls}" data-i="0" data-pe="newpost:${p.id}:${f}">${render(null, 0)}</div>`;
+      return `<td data-stack="post">${first}<div class="pmore"><div>${ps.slice(1).map((q, i) => ent(q, i + 1)).join("")}</div></div></td>`;
+    };
+    const hiring = cell("", "hiring_for", (q, i) => q ? val(esc(q.hiring_for)) + (i === 0 ? more(ps.length) : "") : "");
+    const date = cell(" pdt", "post_date", (q) => q ? val(esc(fmtDate(q.post_date))) : "");
+    const link = cell(" plink", "link", (q) => (q && safeUrl(q.link) ? val(`<a href="${esc(safeUrl(q.link))}" target="_blank" rel="noopener">Job post</a>`) : '<span class="pph">+ Add link</span>')
+      + (q ? `<button class="pxx" data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button>` : ""));
+    /* Columns added by hand hold one value per person. */
+    const mine = cols.map((c) => `<td data-pe="cv:${p.id}:${c.id}">${val(esc(valOf(c.id, p.id)))}</td>`).join("");
+    const act = `<td class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></td>`;
+    return `<tr data-row="${p.id}"${openRow === p.id ? ' class="open"' : ""}>${who}${email}${hiring}${date}${link}${mine}${act}</tr>`;
   }).join("");
   const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
   const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
-  const keys = ["name", "title", "company", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
-  const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
+  const keys = ["name", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
+  const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
   return `<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div><div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -263,14 +279,15 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 230, title: 230, company: 150, hiring: 0, date: 100, link: 110, act: 96 };
+const DEFAULT_W = { name: 210, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
   const cols = [...t.querySelectorAll("col[data-ck]")];
-  if (narrow.matches) { cols.forEach((c) => (c.style.width = "")); t.style.width = t.style.minWidth = ""; return; }
+  /* A phone keeps the default widths, fixed, so opening a row never moves a column. */
+  const wOf = (k) => narrow.matches ? (k === "hiring" ? 190 : k in DEFAULT_W ? DEFAULT_W[k] : 150) : widthOf(k);
   let sum = 0, flexible = false;
-  cols.forEach((c) => { const w = widthOf(c.dataset.ck); c.style.width = w ? w + "px" : ""; if (w) sum += w; else flexible = true; });
+  cols.forEach((c) => { const w = wOf(c.dataset.ck); c.style.width = w ? w + "px" : ""; if (w) sum += w; else flexible = true; });
   if (flexible) { t.style.width = "100%"; t.style.minWidth = sum + 200 + "px"; }
   else { t.style.width = sum + "px"; t.style.minWidth = ""; }
 }
@@ -285,6 +302,77 @@ main.addEventListener("pointerdown", (e) => {
   h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
 });
 main.addEventListener("dblclick", (e) => { const h = e.target.closest(".pcr"); if (!h) return; delete colw[h.dataset.ck]; saveW(); applyWidths(); });
+
+/* ---- the open row: one at a time, opened in place, shut by a click elsewhere ----
+   Opening only toggles a class, so the extra entries slide in (CSS) and
+   the rows below move down with them; nothing is redrawn. */
+const openTr = () => openRow != null ? main.querySelector(`tr[data-row="${openRow}"]`) : null;
+function setOpen(pid) {
+  if (openRow === pid) return;
+  const prev = openTr();
+  if (prev) { prev.classList.remove("open"); prev.querySelectorAll(".pent[data-i]").forEach((e) => (e.style.minHeight = "")); }
+  openRow = pid;
+  const tr = openTr();
+  if (tr) { tr.classList.add("open"); align(tr); }
+}
+/* A post's entries in Hiring for, Date and Link share a height, so they stay level when text wraps. */
+function align(tr) {
+  const g = new Map();
+  tr.querySelectorAll("td[data-stack=post] .pent[data-i]").forEach((e) => { e.style.minHeight = ""; const k = e.dataset.i; if (!g.has(k)) g.set(k, []); g.get(k).push(e); });
+  g.forEach((es) => { const h = Math.max(...es.map((e) => e.getBoundingClientRect().height)); es.forEach((e) => (e.style.minHeight = h + "px")); });
+}
+document.addEventListener("pointerdown", (e) => {
+  if (openRow == null || !shown()) return;
+  const tr = openTr();
+  if (tr && tr.contains(e.target)) return;
+  setOpen(null);
+}, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openRow != null && !main.querySelector("input.pin") && !panel) setOpen(null); });
+window.addEventListener("resize", () => { const tr = shown() && view === "table" && openTr(); if (tr) align(tr); });
+
+/* ---- work emails: email + source, both free text ---- */
+function emailEdit(pid, id) {
+  const tr = main.querySelector(`tr[data-row="${pid}"]`); if (!tr || tr.querySelector(".pemed")) return;
+  const e = id != null ? (P.emails || []).find((x) => x.id === id) : null;
+  let host;
+  if (e) host = tr.querySelector(`[data-em="${id}"]`);
+  else {
+    host = tr.querySelector("td.pem .pnone");
+    if (!host) { host = document.createElement("div"); host.className = "pent"; const add = tr.querySelector("td.pem .paddl").parentElement; add.before(host); }
+  }
+  if (!host) return;
+  host.classList.add("pemed");
+  host.innerHTML = `<input class="pin pemi" placeholder="Email" aria-label="Email" spellcheck="false" autocomplete="off"><input class="pin psrc" placeholder="Source" aria-label="Source" autocomplete="off">`;
+  const [a, b] = host.querySelectorAll("input");
+  a.value = e ? e.email : ""; b.value = e ? e.source : "";
+  a.focus();
+  let done = false;
+  const finish = async (keep) => {
+    if (done) return; done = true;
+    const email = a.value.trim(), source = b.value.trim();
+    if (!keep || (e ? email === e.email && source === e.source : !email && !source)) { drawView(); return; }
+    try {
+      if (e) {
+        Object.assign(e, { email, source }); drawView();
+        const r = await api("PATCH", `/emails/${e.id}`, { email, source, by: "manual" });
+        if (r.row) Object.assign(e, r.row);
+      } else {
+        const r = await api("POST", "/emails", { person_id: pid, email, source, by: "manual" });
+        (P.emails = P.emails || []).push(r.row);
+      }
+    } catch (err) { note(err.message); await load(true); return; }
+    drawView();
+  };
+  host.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); } });
+  host.addEventListener("focusout", (ev) => { if (!host.contains(ev.relatedTarget)) finish(true); });
+}
+async function delEmail(id) {
+  const e = (P.emails || []).find((x) => x.id === id); if (!e) return;
+  if (!confirm(`Remove ${e.email || "this email"}?`)) return;
+  try { await api("DELETE", `/emails/${id}`, { by: "manual" }); } catch (err) { note(err.message); return; }
+  P.emails = P.emails.filter((x) => x.id !== id);
+  drawView();
+}
 
 /* ---- columns added by hand: name in the header, values per person ---- */
 function headEdit(cell, col) {
@@ -468,7 +556,9 @@ main.addEventListener("click", (ev) => {
     else if (a === "filter") { filter = b.dataset.v; draw(); }
     else if (a === "co") { const k = b.dataset.co, h = new Set(hide); h.has(k) ? h.delete(k) : h.add(k); hide = [...h]; remember(); draw(); }
     else if (a === "add") addPerson();
-    else if (a === "addpost") addPost(id, {}, view === "table");
+    else if (a === "addpost") { if (view === "table") setOpen(id); addPost(id, {}, view === "table"); }
+    else if (a === "addem") emailEdit(id, null);
+    else if (a === "delem") delEmail(id);
     else if (a === "delp") del("people", id);
     else if (a === "delq") del("posts", id);
     else if (a === "open") openPanel(id, b.dataset.focus);
@@ -479,6 +569,18 @@ main.addEventListener("click", (ev) => {
     else if (a === "colname") { const col = P.columns.find((c) => c.id === id); if (col) headEdit(b.closest("th"), col); }
     return;
   }
+  /* In a closed row, a click on emails, posts or the row's end opens it;
+     where there is nothing hidden it goes straight on to editing. */
+  const tr = t.closest("tr[data-row]"), td = t.closest("td");
+  if (tr && td && (td.dataset.stack || td.classList.contains("pact")) && !tr.classList.contains("open")) {
+    setOpen(+tr.dataset.row);
+    if (td.querySelector(".pn") || td.classList.contains("pact")) return;
+    if (td.classList.contains("pem")) { const f = td.querySelector("[data-em]"); emailEdit(+tr.dataset.row, f ? +f.dataset.em : null); return; }
+    const f = td.querySelector("[data-pe]"); if (f) editCell(f.dataset.pe, f);
+    return;
+  }
+  const m = t.closest("[data-em]"); if (m && tr) { emailEdit(+tr.dataset.row, +m.dataset.em); return; }
+  if (td && td.classList.contains("pem") && tr && !(P.emails || []).some((e) => e.person_id === +tr.dataset.row)) { emailEdit(+tr.dataset.row, null); return; }
   const c = t.closest("[data-pe]"); if (c) editCell(c.dataset.pe, c);
 });
 main.addEventListener("change", photoChange);

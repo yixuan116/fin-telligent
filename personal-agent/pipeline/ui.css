@@ -18,15 +18,7 @@ body.pipe-open .ticker{display:none!important}
 .pills button{font-size:13px;padding:5px 12px;border:1px solid var(--rule);border-radius:999px;color:var(--soft);min-height:32px}
 .pills button[aria-pressed=true]{color:var(--ink);border-color:var(--ink)}
 .ptw{overflow-x:auto}
-.pt{width:100%;border-collapse:collapse;font-size:14.5px;min-width:780px}
 .pt th{font-weight:400;font-size:12px;color:var(--soft);text-align:left;padding:0 10px 8px;border-bottom:1px solid var(--edge)}
-.pt td{padding:10px;border-bottom:1px solid var(--rule);vertical-align:top;height:46px;cursor:text;overflow-wrap:anywhere}
-.pt td:hover{background:color-mix(in srgb,var(--blue) 4%,transparent)}
-.pt td.px,.pt td.pcn{cursor:default}.pt td.px:hover,.pt td.pcn:hover{background:none}
-.pt tr.pg td{border-top:1px solid var(--edge)}
-.pin{width:100%;border:0;border-bottom:1px solid var(--blue);background:none;font:inherit;padding:1px 0;outline:none}
-.pnm{display:flex;align-items:center;gap:10px}
-.pnm .pe{cursor:text;flex:1;min-height:22px}
 .pav{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;background:var(--wash);color:var(--blue);font-size:12px;font-weight:400;letter-spacing:.04em}
 .pav img{width:100%;height:100%;object-fit:cover;display:block}
 label.pav{cursor:pointer}label.pav input{display:none}
@@ -34,10 +26,6 @@ label.pav{cursor:pointer}label.pav input{display:none}
 .pav.md{width:44px;height:44px;font-size:14px}
 .inc{font-style:italic;color:var(--soft)}
 .mut{color:var(--soft);opacity:.75}
-.pact{display:flex;gap:14px;margin:6px 0 0 42px;font-size:12px}
-.pact button{color:var(--soft);min-height:24px}.pact button:hover{color:var(--blue)}
-.px{width:36px;text-align:center}.px button{color:var(--soft);width:28px;height:28px;font-size:17px;opacity:.6}.px button:hover{opacity:1;color:var(--ink)}
-.plink a{color:var(--blue);text-decoration:none}.plink a:hover{text-decoration:underline}
 .otrees{display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start}
 .otree{border:1px solid var(--rule);border-radius:14px;background:var(--paper);padding:14px 18px 20px;max-width:100%;overflow-x:auto}
 .otree h3,.olane h3{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;margin:0 0 14px}
@@ -68,7 +56,6 @@ label.pav{cursor:pointer}label.pav input{display:none}
  .oc,.oph{width:146px}
  .okids{gap:10px}.oin{gap:18px}
  .otree{padding:12px 12px 16px;width:100%}
- .pt{font-size:14px}
 }
 
 
@@ -91,7 +78,6 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .pcdel{color:light-dark(#b42318,#f97066);font-size:12px;white-space:nowrap}
 @media(min-width:761px){
  .ptw{overflow:visible}
- .pt{table-layout:fixed}
  .pt thead th{padding-top:12px}
 }
 @media(max-width:760px){.pcr{display:none}}
@@ -110,3 +96,58 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .ogrow{display:flex;gap:12px;margin-top:3px;font-size:11.5px}
 .ogrow button{color:var(--soft);opacity:.7;min-height:22px}
 .ogrow button:hover{color:var(--blue);opacity:1}
+
+/* ---- the table: one calm row per person ----
+   Every closed row is one 22px line inside even padding, so all rows are
+   the same height and every cell shares a baseline. Long text stops at an
+   ellipsis. The open row lets text wrap and slides in the hidden entries.
+   Controls (+ Post, Delete, the ×s, + Add email, + Add link) stay hidden
+   until the row is hovered, or, on a touch screen, opened. */
+.pt{width:100%;border-collapse:collapse;font-size:14.5px;table-layout:fixed}
+.pt td{padding:15px 14px;line-height:22px;border-bottom:1px solid var(--rule);vertical-align:top;cursor:text;overflow:hidden;transition:background-color .15s}
+.pt th{padding-left:14px;padding-right:14px}
+.pt tbody tr:hover td{background:color-mix(in srgb,var(--ink) 2.5%,transparent)}
+.pt td.pcn,.pt td.pact{cursor:default}
+.pin{box-sizing:border-box;width:100%;height:22px;border:0;border-bottom:1px solid var(--blue);background:none;font:inherit;line-height:21px;padding:0;outline:none;color:var(--ink)}
+.pnm{display:flex;align-items:center;gap:10px;height:22px}
+.pnm .pav{width:28px;height:28px;font-size:11px}
+.pnm .pe{cursor:text;flex:1;min-width:0}
+.pev{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pent{display:flex;align-items:center;gap:8px;min-height:22px}
+.pent .pev{flex:0 1 auto}
+.pmore{display:grid;grid-template-rows:0fr;transition:grid-template-rows .26s ease}
+.pmore>div{min-height:0;overflow:hidden}
+.pmore .pent{margin-top:10px}
+.pt tr.open .pmore{grid-template-rows:1fr}
+.pt tr.open .pev{white-space:normal;overflow-wrap:anywhere}
+.pt tr.open .pnm{height:auto;align-items:flex-start}
+.pt tr.open .pent{align-items:flex-start}
+.pt tr.open .pn{display:none}
+/* Secondary bits: one muted grey. */
+.ptag{flex:none;max-width:36%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:18px;color:var(--soft);border:1px solid var(--rule);border-radius:4px;padding:0 6px}
+.pn{flex:none;font-size:11px;line-height:18px;color:var(--soft);background:var(--wash);border-radius:999px;padding:0 7px}
+.pdt{color:var(--soft)}
+.plink a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+.plink a:hover{text-decoration-color:currentColor}
+.pemed{gap:10px}.pemed .pemi{flex:1.6 1 0}.pemed .psrc{flex:1 1 0}
+/* Controls. */
+.pxx{flex:none;margin-left:auto;width:22px;height:22px;font-size:15px;line-height:1;color:var(--soft)}
+.pxx:hover,.pact button:hover,.paddl:hover,.pph:hover{color:var(--ink)}
+.paddl,.pph{font-size:12.5px;color:var(--soft);white-space:nowrap}
+.pph{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pt tr:not(.open) .pent{flex-wrap:nowrap;overflow:hidden}
+.pact{text-align:right;white-space:nowrap}
+.pact button{font-size:12px;color:var(--soft);min-height:22px;line-height:22px}
+.pact button+button{margin-left:12px}
+.pt .pxx,.pt .pact button,.pt .paddl,.pt .pph{visibility:hidden}
+@media(hover:hover){.pt tbody tr:hover :is(.pxx,.pact button,.paddl,.pph){visibility:visible}}
+@media(hover:none){.pt tr.open :is(.pxx,.pact button,.paddl,.pph){visibility:visible}}
+@media(max-width:760px){.pt{font-size:14px}.pt td{padding:14px 12px}}
+/* In the open row an email gets its line to itself: the source tag sits
+   under it and the × to its right, so an address only wraps when it is
+   longer than the column. */
+.pt tr.open .pem .pent[data-em]{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;row-gap:3px;align-items:start}
+.pt tr.open .pem .pent[data-em] .pev{grid-column:1}
+.pt tr.open .pem .pent[data-em] .ptag{grid-column:1;justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.pt tr.open .pem .pent[data-em] .pxx{grid-column:2;grid-row:1}
+.pxh .padc{min-height:0;line-height:inherit}
