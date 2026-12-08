@@ -1,0 +1,278 @@
+/**
+ * Pipeline, server side: people and their job posts, in two D1 tables of
+ * their own. Admin sessions only; worker.js checks that before it calls in.
+ *
+ * Every write says who made it: `by: "manual"` from the page, anything else
+ * counts as an agent. Two rules hold for agent writes:
+ *   a. a field whose field_sources value is "manual" is never overwritten;
+ *   b. a soft-deleted record is never brought back or recreated. People
+ *      match on full_name + company, posts on source_screenshot (or, with
+ *      none, on person + hiring_for).
+ * Deletes are soft: deleted_at is set and the row stays.
+ */
+
+const PEOPLE = {
+  full_name: "text", title: "text", company: "text",
+  role_type: ["hm", "poster", "recruiter"],
+  photo: "textnull", reports_to: "ref",
+  reports_to_confidence: ["confirmed", "inferred"],
+  name_incomplete: "bool", email: "textnull", email_source: "textnull"
+};
+const POSTS = {
+  person_id: "ref", hiring_for: "text", post_date: "date",
+  link: "textnull", source_screenshot: "textnull"
+};
+const TABLES = { people: PEOPLE, posts: POSTS };
+
+const json = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  });
+
+class Bad extends Error {}
+
+/** Keep only known fields, each in its own shape. Unknown keys are ignored. */
+function clean(table, input) {
+  const spec = TABLES[table], out = {};
+  for (const [k, kind] of Object.entries(spec)) {
+    if (!(k in input)) continue;
+    let v = input[k];
+    if (Array.isArray(kind)) {
+      if (!kind.includes(v)) throw new Bad(`${k} must be one of ${kind.join(", ")}`);
+    } else if (kind === "text") {
+      v = String(v ?? "").trim().slice(0, 200);
+    } else if (kind === "textnull") {
+      v = v == null || String(v).trim() === "" ? null : String(v).trim().slice(0, 2000);
+    } else if (kind === "bool") {
+      v = v === true || v === 1 || v === "true" ? 1 : 0;
+    } else if (kind === "date") {
+      v = v == null || v === "" ? null : String(v).trim();
+      if (v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Bad(`${k} must be YYYY-MM-DD`);
+    } else if (kind === "ref") {
+      v = v == null || v === "" ? null : Number(v);
+      if (v !== null && !Number.isInteger(v)) throw new Bad(`${k} must be an id`);
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+const shape = (row) => row && {
+  ...row,
+  name_incomplete: row.name_incomplete === undefined ? undefined : !!row.name_incomplete,
+  field_sources: (() => { try { return JSON.parse(row.field_sources || "{}"); } catch { return {}; } })()
+};
+
+const getRow = (env, table, id) =>
+  env.DB.prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(id).first();
+
+const norm = (s) => String(s || "").trim().toLowerCase();
+
+/** A post's person and a person's manager must be live people; a manager
+    may not sit below the person in the chain. */
+async function checkRefs(env, table, id, v) {
+  if (table === "posts" && "person_id" in v) {
+    const p = v.person_id && await getRow(env, "people", v.person_id);
+    if (!p || p.deleted_at) throw new Bad("person_id must name a person");
+  }
+  if (table === "people" && v.reports_to != null) {
+    if (v.reports_to === id) throw new Bad("a person cannot report to themselves");
+    let cur = await getRow(env, "people", v.reports_to);
+    if (!cur || cur.deleted_at) throw new Bad("reports_to must name a person");
+    for (let hops = 0; cur && cur.reports_to != null && hops < 100; hops++) {
+      if (cur.reports_to === id) throw new Bad("that would make a loop in reports_to");
+      cur = await getRow(env, "people", cur.reports_to);
+    }
+  }
+}
+
+async function insert(env, table, v, by) {
+  if (table === "posts" && v.person_id == null) throw new Bad("person_id is required");
+  await checkRefs(env, table, null, v);
+  const now = Date.now();
+  const fs = Object.fromEntries(Object.keys(v).map((k) => [k, by]));
+  const cols = [...Object.keys(v), "field_sources", "created_at", "updated_at"];
+  const vals = [...Object.values(v), JSON.stringify(fs), now, now];
+  const row = await env.DB
+    .prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "?" + (i + 1)).join(", ")}) RETURNING *`)
+    .bind(...vals).first();
+  return row;
+}
+
+/** Update one record. Agent writes skip manual fields and deleted rows. */
+async function update(env, table, id, input, by) {
+  const row = await getRow(env, table, id);
+  if (!row) return { status: 404, body: { error: "not found" } };
+  if (row.deleted_at) {
+    return by === "manual"
+      ? { status: 404, body: { error: "deleted" } }
+      : { status: 200, body: { skipped: "deleted", id } };
+  }
+  const v = clean(table, input);
+  const fs = shape(row).field_sources;
+  const kept = [];
+  for (const k of Object.keys(v)) {
+    if (by !== "manual" && fs[k] === "manual") { delete v[k]; kept.push(k); continue; }
+    if (v[k] === row[k]) { delete v[k]; continue; }
+    fs[k] = by;
+  }
+  /* A name typed by hand is a whole name. */
+  if (by === "manual" && "full_name" in v && !("name_incomplete" in v) && row.name_incomplete) {
+    v.name_incomplete = 0; fs.name_incomplete = "manual";
+  }
+  if (!Object.keys(v).length) return { status: 200, body: { row: shape(row), kept } };
+  await checkRefs(env, table, id, v);
+  const sets = Object.keys(v).map((k, i) => `${k} = ?${i + 1}`);
+  const n = Object.keys(v).length;
+  const out = await env.DB
+    .prepare(`UPDATE ${table} SET ${sets.join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} RETURNING *`)
+    .bind(...Object.values(v), JSON.stringify(fs), Date.now(), id).first();
+  return { status: 200, body: { row: shape(out), kept } };
+}
+
+/** The record an agent write is about, deleted or not. */
+async function findExisting(env, table, v) {
+  if (table === "people") {
+    if (!v.full_name) return null;
+    return env.DB
+      .prepare("SELECT * FROM people WHERE lower(trim(full_name)) = ?1 AND lower(trim(company)) = ?2 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
+      .bind(norm(v.full_name), norm(v.company)).first();
+  }
+  if (v.source_screenshot) {
+    return env.DB
+      .prepare("SELECT * FROM posts WHERE source_screenshot = ?1 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
+      .bind(v.source_screenshot).first();
+  }
+  if (v.person_id != null && v.hiring_for) {
+    return env.DB
+      .prepare("SELECT * FROM posts WHERE person_id = ?1 AND lower(trim(hiring_for)) = ?2 ORDER BY deleted_at IS NULL DESC, id LIMIT 1")
+      .bind(v.person_id, norm(v.hiring_for)).first();
+  }
+  return null;
+}
+
+/** Create, or for an agent, update the match instead; never revive one. */
+async function create(env, table, input, by) {
+  const v = clean(table, input);
+  if (by !== "manual") {
+    const hit = await findExisting(env, table, v);
+    if (hit && hit.deleted_at) return { status: 200, body: { skipped: "deleted", id: hit.id } };
+    if (hit) {
+      const r = await update(env, table, hit.id, input, by);
+      return { status: r.status, body: { ...r.body, matched: true } };
+    }
+  }
+  const row = await insert(env, table, v, by);
+  return { status: 201, body: { row: shape(row), created: true } };
+}
+
+async function softDelete(env, table, id) {
+  const row = await getRow(env, table, id);
+  if (!row) return { status: 404, body: { error: "not found" } };
+  if (row.deleted_at) return { status: 200, body: { ok: true, already: true } };
+  const now = Date.now();
+  const stmts = [env.DB.prepare(`UPDATE ${table} SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2`).bind(now, id)];
+  /* A person's posts go with them, stamped the same moment. */
+  if (table === "people") {
+    stmts.push(env.DB.prepare("UPDATE posts SET deleted_at = ?1, updated_at = ?1 WHERE person_id = ?2 AND deleted_at IS NULL").bind(now, id));
+  }
+  await env.DB.batch(stmts);
+  return { status: 200, body: { ok: true } };
+}
+
+async function list(env) {
+  const [people, posts] = await env.DB.batch([
+    env.DB.prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
+    env.DB.prepare("SELECT posts.* FROM posts JOIN people ON people.id = posts.person_id WHERE posts.deleted_at IS NULL AND people.deleted_at IS NULL ORDER BY posts.id")
+  ]);
+  return { people: people.results.map(shape), posts: posts.results.map(shape) };
+}
+
+/**
+ * Bulk import, always as the agent:
+ *   { people: [{full_name, company, title, role_type, reports_to_name?, ...}],
+ *     posts:  [{full_name, company, hiring_for, post_date, link, source_screenshot}] }
+ * A post names its person by person_id, or by full_name + company.
+ */
+async function importAll(env, body) {
+  const people = Array.isArray(body.people) ? body.people : [];
+  const posts = Array.isArray(body.posts) ? body.posts : [];
+  const tally = () => ({ created: 0, updated: 0, skipped: 0, errors: [] });
+  const out = { people: tally(), posts: tally() };
+  const count = (t, r) => r.body.created ? t.created++ : r.body.skipped ? t.skipped++ : t.updated++;
+
+  const ids = new Map();
+  const idOf = async (name, company) => {
+    const k = norm(name) + "|" + norm(company);
+    if (ids.has(k)) return ids.get(k);
+    const hit = await findExisting(env, "people", { full_name: name, company });
+    return hit && !hit.deleted_at ? hit.id : null;
+  };
+
+  for (const [i, p] of people.entries()) {
+    try {
+      const { reports_to_name, ...rest } = p || {};
+      const r = await create(env, "people", rest, "agent");
+      count(out.people, r);
+      const id = r.body.row ? r.body.row.id : null;
+      if (id) ids.set(norm(rest.full_name) + "|" + norm(rest.company), id);
+    } catch (e) { out.people.errors.push({ index: i, error: e.message }); }
+  }
+  /* Managers by name, once everyone named in this import exists. */
+  for (const [i, p] of people.entries()) {
+    if (!p || !p.reports_to_name) continue;
+    try {
+      const id = await idOf(p.full_name, p.company);
+      const boss = await idOf(p.reports_to_name, p.company);
+      if (id && boss) {
+        const fields = { reports_to: boss };
+        if (p.reports_to_confidence) fields.reports_to_confidence = p.reports_to_confidence;
+        await update(env, "people", id, fields, "agent");
+      }
+    } catch (e) { out.people.errors.push({ index: i, error: e.message }); }
+  }
+  for (const [i, q] of posts.entries()) {
+    try {
+      const { full_name, company, ...rest } = q || {};
+      if (rest.person_id == null) rest.person_id = await idOf(full_name, company);
+      if (rest.person_id == null) throw new Bad("no live person for this post");
+      count(out.posts, await create(env, "posts", rest, "agent"));
+    } catch (e) { out.posts.errors.push({ index: i, error: e.message }); }
+  }
+  return out;
+}
+
+/** /api/pipeline... ; the caller has already checked for an admin session. */
+export async function pipeline(request, env, url) {
+  const parts = url.pathname.split("/").filter(Boolean).slice(2); // after api/pipeline
+  const m = request.method;
+  let body = {};
+  if (m === "POST" || m === "PATCH") {
+    try { body = await request.json(); } catch { return json({ error: "body must be JSON" }, 400); }
+    if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "body must be an object" }, 400);
+  }
+  const by = body.by === "manual" ? "manual" : "agent";
+  try {
+    if (!parts.length && m === "GET") return json(await list(env));
+    if (parts[0] === "import" && parts.length === 1 && m === "POST") return json(await importAll(env, body));
+    const table = parts[0];
+    if (!TABLES[table]) return json({ error: "not found" }, 404);
+    if (parts.length === 1 && m === "POST") {
+      const r = await create(env, table, body, by);
+      return json(r.body, r.status);
+    }
+    const id = Number(parts[1]);
+    if (parts.length === 2 && Number.isInteger(id)) {
+      let r;
+      if (m === "PATCH") r = await update(env, table, id, body, by);
+      else if (m === "DELETE") r = await softDelete(env, table, id);
+      else return json({ error: "method not allowed" }, 405);
+      return json(r.body, r.status);
+    }
+    return json({ error: "not found" }, 404);
+  } catch (e) {
+    if (e instanceof Bad) return json({ error: e.message }, 400);
+    throw e;
+  }
+}

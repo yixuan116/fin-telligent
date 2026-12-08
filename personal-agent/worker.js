@@ -11,6 +11,8 @@
  * link is revoked by deleting its row.
  */
 
+import { pipeline } from "./pipeline.js";
+
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
 const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
@@ -48,15 +50,22 @@ function newToken() {
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** The user this request belongs to, or null. Expired rows never match. */
-async function userFor(request, env) {
+/** The session this request belongs to, or null. Expired rows never match. */
+async function sessionFor(request, env) {
   const raw = readCookie(request, SESSION_COOKIE);
   if (!raw) return null;
-  const row = await env.DB
-    .prepare("SELECT user_id FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
+  return env.DB
+    .prepare("SELECT user_id, invite FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
     .bind(await sha256Hex(raw), Date.now())
     .first();
-  return row ? row.user_id : null;
+}
+
+/* Everyone shares one state, so admin is a property of the link a device
+   signed in with, not of the account. Sessions made before links were
+   labelled carry no label and are not admin. */
+function isAdmin(session, env) {
+  const allowed = String(env.ADMIN_INVITES || "").split(",").map((s) => s.trim()).filter(Boolean);
+  return !!(session && session.invite && allowed.includes(session.invite));
 }
 
 /** /join?t=... : trade a private link for a session cookie. */
@@ -232,8 +241,18 @@ export default {
     if (url.pathname === "/join") return join(request, env, url);
 
     if (url.pathname.startsWith("/api/")) {
-      const userId = await userFor(request, env);
-      if (!userId) return json({ error: "no session" }, 401);
+      const session = await sessionFor(request, env);
+      if (!session) return json({ error: "no session" }, 401);
+      const userId = session.user_id;
+
+      if (url.pathname === "/api/me" && request.method === "GET") {
+        return json({ admin: isAdmin(session, env) });
+      }
+      /* Pipeline is the admin's alone; to anyone else it does not exist. */
+      if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) {
+        if (!isAdmin(session, env)) return json({ error: "not found" }, 404);
+        return pipeline(request, env, url);
+      }
 
       if (url.pathname === "/api/state") {
         if (request.method === "GET") return getState(userId, env);

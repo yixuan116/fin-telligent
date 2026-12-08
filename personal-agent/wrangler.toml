@@ -16,6 +16,11 @@ custom_domain = true
 directory = "./"
 binding = "ASSETS"
 
+# Links whose sessions are admin (see isAdmin in worker.js). Pipeline and
+# its API exist only for these.
+[vars]
+ADMIN_INVITES = "yixuan,yixuan-mac"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "personal-agent-db"
