@@ -595,6 +595,7 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 
 /* Pipeline (admin only): people and the seats they are filling. */
 .pp{max-width:1320px;margin:0 auto}
+body.pipe-open .ticker{display:none!important}
 .pphead{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-bottom:16px}
 .ppctl{display:flex;align-items:center;gap:12px;margin-left:auto}
 .ppadd{color:var(--blue);font-size:14px;min-height:34px;white-space:nowrap}
@@ -1135,6 +1136,8 @@ function renderTabs(){
  $('#tabs').innerHTML=S.canvases.map(c=>`<button class="tab" role="tab" data-id="${esc(c.id)}" aria-selected="${!pipeShown()&&c.id===S.active}">${esc(c.name)}</button>`).join('')
   +(pipeAdmin?`<button class="tab" role="tab" data-pipe="1" aria-selected="${pipeShown()}">🏹 Pipeline</button>`:'');
  if(pipeShown())$('#tabs').scrollLeft=$('#tabs').scrollWidth;
+ /* The highlights ticker steps aside while Pipeline is open; its own code and data are untouched. */
+ document.body.classList.toggle('pipe-open',pipeShown());
 }
 
 const hrs=(a,b)=>{if(!a||!b)return '';const [h1,m1]=a.split(':').map(Number),[h2,m2]=b.split(':').map(Number);let m=(h2*60+m2)-(h1*60+m1);if(m<=0)m+=1440;return `${Math.floor(m/60)}h${m%60?` ${m%60}m`:''}`};
