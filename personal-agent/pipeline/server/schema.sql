@@ -37,3 +37,22 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS posts_person ON posts (person_id);
 CREATE INDEX IF NOT EXISTS posts_screenshot ON posts (source_screenshot);
+
+-- Columns added by hand in the table: a name each, one value per person.
+-- Values count as manual (source); an agent write never replaces one.
+CREATE TABLE IF NOT EXISTS custom_columns (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL DEFAULT '',
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS custom_values (
+  column_id  INTEGER NOT NULL REFERENCES custom_columns(id),
+  person_id  INTEGER NOT NULL REFERENCES people(id),
+  value      TEXT NOT NULL DEFAULT '',
+  source     TEXT NOT NULL DEFAULT 'manual',
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (column_id, person_id)
+);

@@ -75,3 +75,27 @@ label.pav{cursor:pointer}label.pav input{display:none}
  .pt{font-size:14px}
 }
 
+
+/* The header row stays at the top while the rows scroll, on the page colour.
+   Sticky pins below a scroller's top padding, so Pipeline's area carries
+   that padding on its inner wrapper instead and the header sits flush. */
+.pipe-canvas{padding-top:0}
+.pipe-canvas .pbody{padding-top:clamp(20px,3vw,40px)}
+.pt thead th{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:0;box-shadow:inset 0 -1px 0 var(--edge);vertical-align:bottom}
+/* A grip on each header's right edge sets that column's width. */
+.pcr{position:absolute;top:0;right:0;width:9px;height:100%;cursor:col-resize;z-index:3;touch-action:none}
+.pcr::after{content:"";position:absolute;top:25%;bottom:25%;right:0;width:2px;border-radius:1px;background:var(--blue);opacity:0;transition:opacity .15s}
+.pcr:hover::after,body.pcr-drag .pcr::after{opacity:.55}
+body.pcr-drag{cursor:col-resize;user-select:none}
+.pch{cursor:text}.pch:hover{color:var(--ink)}
+.pxh{text-align:right}
+.padc{color:var(--soft);opacity:.75;font-size:12px;white-space:nowrap;min-height:24px}.padc:hover{color:var(--blue);opacity:1}
+.phedit{display:flex;align-items:center;gap:8px}
+.phedit .pin{font-size:13px;color:var(--ink)}
+.pcdel{color:light-dark(#b42318,#f97066);font-size:12px;white-space:nowrap}
+@media(min-width:761px){
+ .ptw{overflow:visible}
+ .pt{table-layout:fixed}
+ .pt thead th{padding-top:12px}
+}
+@media(max-width:760px){.pcr{display:none}}

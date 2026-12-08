@@ -15,10 +15,14 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const THIS_YEAR = new Date().getFullYear();
-const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide" };
+const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide", colw: "shsf-pipe-colw" };
 
 let admin = false, on = false, view = "table", filter = "all", hide = [];
-let P = { people: [], posts: [] }, panel = null;
+let P = { people: [], posts: [], columns: [], values: [] }, panel = null;
+/* Column widths set by dragging a header edge, per device: {key: px}. */
+let colw = {};
+try { const w = JSON.parse(localStorage.getItem(KEYS.colw) || "{}"); if (w && typeof w === "object" && !Array.isArray(w)) colw = w; } catch (e) {}
+const saveW = () => { try { localStorage.setItem(KEYS.colw, JSON.stringify(colw)); } catch (e) {} };
 try {
   on = localStorage.getItem(KEYS.on) === "1";
   view = localStorage.getItem(KEYS.view) === "org" ? "org" : "table";
@@ -171,35 +175,119 @@ function draw() {
   if (!shown()) return;
   const seg = `<div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table" aria-pressed="${view === "table"}">Table</button><button data-pp="view" data-v="org" aria-pressed="${view === "org"}">Org chart</button></div>`;
   body.innerHTML = `<div class="pp"><div class="pphead"><h1>Sweet Spot</h1><div class="ppctl">${seg}<button class="ppadd" data-pp="add">+ Add person</button></div></div>${view === "org" ? org() : table()}</div>`;
-  if (view === "org") requestAnimationFrame(edges);
+  if (view === "org") requestAnimationFrame(edges); else applyWidths();
 }
 
 /* ---- table: one row per post, the person's cells spanning them ---- */
+const valOf = (cid, pid) => { const v = (P.values || []).find((x) => x.column_id === cid && x.person_id === pid); return v ? v.value : ""; };
 function table() {
   const pills = [["all", "All"], ["hm", "HM"], ["recruiter", "Recruiter"]].map(([v, n]) => `<button data-pp="filter" data-v="${v}" aria-pressed="${filter === v}">${n}</button>`).join("");
+  const cols = P.columns || [];
   const ppl = P.people.filter((p) => filter === "all" || p.role_type === filter).sort(bySort);
   const rows = ppl.map((p) => {
     const ps = postsOf(p.id), n = Math.max(1, ps.length), rs = n > 1 ? ` rowspan="${n}"` : "";
     const who = `<td class="pcn"${rs}><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div><div class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></div></td>
       <td${rs} data-pe="people:${p.id}:title">${esc(titleOf(p))}</td><td${rs} data-pe="people:${p.id}:company">${esc(p.company)}</td>`;
-    const cells = (q) => q
-      ? `<td data-pe="posts:${q.id}:hiring_for">${esc(q.hiring_for)}</td><td data-pe="posts:${q.id}:post_date">${esc(fmtDate(q.post_date))}</td><td class="plink" data-pe="posts:${q.id}:link">${safeUrl(q.link) ? `<a href="${esc(safeUrl(q.link))}" target="_blank" rel="noopener">Job post</a>` : '<span class="mut">+ Add link</span>'}</td><td class="px"><button data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button></td>`
-      : `<td data-pe="newpost:${p.id}:hiring_for"></td><td data-pe="newpost:${p.id}:post_date"></td><td class="plink" data-pe="newpost:${p.id}:link"><span class="mut">+ Add link</span></td><td class="px"></td>`;
-    if (!ps.length) return `<tr class="pg">${who}${cells(null)}</tr>`;
-    return ps.map((q, i) => `<tr${i === 0 ? ' class="pg"' : ""}>${i === 0 ? who : ""}${cells(q)}</tr>`).join("");
+    /* Columns added by hand hold one value per person, so they span like the name. */
+    const mine = cols.map((c) => `<td${rs} data-pe="cv:${p.id}:${c.id}">${esc(valOf(c.id, p.id))}</td>`).join("");
+    const post = (q) => q
+      ? `<td data-pe="posts:${q.id}:hiring_for">${esc(q.hiring_for)}</td><td data-pe="posts:${q.id}:post_date">${esc(fmtDate(q.post_date))}</td><td class="plink" data-pe="posts:${q.id}:link">${safeUrl(q.link) ? `<a href="${esc(safeUrl(q.link))}" target="_blank" rel="noopener">Job post</a>` : '<span class="mut">+ Add link</span>'}</td>`
+      : `<td data-pe="newpost:${p.id}:hiring_for"></td><td data-pe="newpost:${p.id}:post_date"></td><td class="plink" data-pe="newpost:${p.id}:link"><span class="mut">+ Add link</span></td>`;
+    const x = (q) => `<td class="px">${q ? `<button data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button>` : ""}</td>`;
+    if (!ps.length) return `<tr class="pg">${who}${post(null)}${mine}${x(null)}</tr>`;
+    return ps.map((q, i) => i === 0 ? `<tr class="pg">${who}${post(q)}${mine}${x(q)}</tr>` : `<tr>${post(q)}${x(q)}</tr>`).join("");
   }).join("");
-  return `<div class="pills" role="group" aria-label="Filter">${pills}</div><div class="ptw"><table class="pt"><thead><tr><th>Full name</th><th>Title</th><th>Company</th><th>Hiring for</th><th>Date</th><th>Link</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
+  const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
+  const keys = ["name", "title", "company", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
+  const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
+    + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
+    + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
+  return `<div class="pills" role="group" aria-label="Filter">${pills}</div><div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+/* ---- column widths: drag a header edge, double-click it to reset ----
+   Desktop only; on a phone the table keeps its own layout. "Hiring for"
+   takes whatever room is left until it is given a width of its own. */
+const narrow = window.matchMedia("(max-width:760px)");
+const MIN_W = 80;
+const DEFAULT_W = { name: 230, title: 230, company: 150, hiring: 0, date: 100, link: 110, act: 96 };
+const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
+function applyWidths() {
+  const t = main.querySelector(".pt"); if (!t) return;
+  const cols = [...t.querySelectorAll("col[data-ck]")];
+  if (narrow.matches) { cols.forEach((c) => (c.style.width = "")); t.style.width = t.style.minWidth = ""; return; }
+  let sum = 0, flexible = false;
+  cols.forEach((c) => { const w = widthOf(c.dataset.ck); c.style.width = w ? w + "px" : ""; if (w) sum += w; else flexible = true; });
+  if (flexible) { t.style.width = "100%"; t.style.minWidth = sum + 200 + "px"; }
+  else { t.style.width = sum + "px"; t.style.minWidth = ""; }
+}
+if (narrow.addEventListener) narrow.addEventListener("change", () => { if (shown() && view === "table") draw(); });
+main.addEventListener("pointerdown", (e) => {
+  const h = e.target.closest(".pcr"); if (!h || e.button !== 0 || narrow.matches) return;
+  e.preventDefault(); e.stopPropagation();
+  const k = h.dataset.ck, x0 = e.clientX, w0 = h.closest("th").getBoundingClientRect().width;
+  h.setPointerCapture(e.pointerId); document.body.classList.add("pcr-drag");
+  const move = (ev) => { colw[k] = Math.max(MIN_W, Math.round(w0 + ev.clientX - x0)); applyWidths(); };
+  const up = () => { h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); h.removeEventListener("pointercancel", up); document.body.classList.remove("pcr-drag"); saveW(); };
+  h.addEventListener("pointermove", move); h.addEventListener("pointerup", up); h.addEventListener("pointercancel", up);
+});
+main.addEventListener("dblclick", (e) => { const h = e.target.closest(".pcr"); if (!h) return; delete colw[h.dataset.ck]; saveW(); applyWidths(); });
+
+/* ---- columns added by hand: name in the header, values per person ---- */
+function headEdit(cell, col) {
+  if (cell.querySelector("input")) return;
+  const inp = document.createElement("input");
+  inp.className = "pin"; inp.value = col ? col.name : ""; inp.setAttribute("aria-label", col ? "Column name" : "New column name");
+  const box = document.createElement("span"); box.className = "phedit"; box.append(inp);
+  let done = false;
+  if (col) {
+    const del = document.createElement("button");
+    del.type = "button"; del.className = "pcdel"; del.textContent = "Delete";
+    /* Keep the focus in the name, so pressing Delete is not read as finishing. */
+    del.addEventListener("pointerdown", (e) => e.preventDefault());
+    del.addEventListener("click", (e) => { e.stopPropagation(); done = true; delColumn(col); });
+    box.append(del);
+  }
+  cell.replaceChildren(box); inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
+  const finish = async (keep) => {
+    if (done) return; done = true;
+    const v = inp.value.trim().slice(0, 60);
+    if (!keep || !v || (col && v === col.name)) { draw(); return; }
+    try {
+      if (col) Object.assign(col, (await api("PATCH", `/columns/${col.id}`, { name: v, by: "manual" })).column);
+      else P.columns.push((await api("POST", "/columns", { name: v, by: "manual" })).column);
+    } catch (e) { note(e.message); }
+    draw();
+  };
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
+  inp.addEventListener("blur", () => finish(true));
+}
+async function delColumn(col) {
+  if (!confirm(`Delete the column "${col.name}"?`)) { draw(); return; }
+  try { await api("DELETE", `/columns/${col.id}`); } catch (e) { note(e.message); draw(); return; }
+  P.columns = P.columns.filter((c) => c.id !== col.id);
+  P.values = P.values.filter((v) => v.column_id !== col.id);
+  delete colw["c" + col.id]; saveW();
+  draw();
+}
+async function setVal(cid, pid, value) {
+  const v = P.values.find((x) => x.column_id === cid && x.person_id === pid);
+  if (v) v.value = value; else P.values.push({ column_id: cid, person_id: pid, value });
+  draw();
+  try { await api("PUT", "/values", { column_id: cid, person_id: pid, value, by: "manual" }); }
+  catch (e) { note(e.message); await load(true); }
 }
 /* A cell becomes its own input; Enter or a click elsewhere keeps it, Escape puts it back. */
 function editCell(spec, el) {
   el = el || main.querySelector(`[data-pe="${spec}"]`); if (!el || el.querySelector("input.pin")) return;
   const [t, ids, f] = spec.split(":"), id = +ids;
-  const rec = t === "people" ? P.people.find((x) => x.id === id) : t === "posts" ? P.posts.find((x) => x.id === id) : {};
+  const rec = t === "people" ? P.people.find((x) => x.id === id) : t === "posts" ? P.posts.find((x) => x.id === id) : t === "cv" ? { [f]: valOf(+f, id) } : {};
   if (!rec) return;
   const cur = String(rec[f] ?? "");
   const inp = document.createElement("input");
   inp.className = "pin"; inp.type = f === "post_date" ? "date" : "text"; inp.value = cur;
-  inp.setAttribute("aria-label", f.replace("_", " "));
+  inp.setAttribute("aria-label", t === "cv" ? ((P.columns.find((c) => c.id === +f) || {}).name || "Value") : f.replace("_", " "));
   el.replaceChildren(inp); inp.focus();
   if (inp.type === "text") inp.setSelectionRange(inp.value.length, inp.value.length);
   let done = false;
@@ -208,6 +296,7 @@ function editCell(spec, el) {
     const v = inp.value.trim();
     if (!keep || v === cur) { draw(); return; }
     if (t === "newpost") { if (v) addPost(id, { [f]: v }); else draw(); return; }
+    if (t === "cv") { setVal(+f, id, v); return; }
     set(t, id, { [f]: v });
   };
   inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
@@ -317,7 +406,7 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && panel 
 /* ---- clicks, edits and photos in its own area ---- */
 main.addEventListener("click", (ev) => {
   const t = ev.target;
-  if (t.closest("a[href]") || t.closest("label.pav-wrap") || t.closest("input")) return;
+  if (t.closest("a[href]") || t.closest("label.pav-wrap") || t.closest("input") || t.closest(".pcr")) return;
   const b = t.closest("[data-pp]");
   if (b) {
     const a = b.dataset.pp, id = +b.dataset.id;
@@ -329,6 +418,8 @@ main.addEventListener("click", (ev) => {
     else if (a === "delp") del("people", id);
     else if (a === "delq") del("posts", id);
     else if (a === "open") openPanel(id, b.dataset.focus);
+    else if (a === "addcol") headEdit(b.closest("th"), null);
+    else if (a === "colname") { const col = P.columns.find((c) => c.id === id); if (col) headEdit(b.closest("th"), col); }
     return;
   }
   const c = t.closest("[data-pe]"); if (c) editCell(c.dataset.pe, c);

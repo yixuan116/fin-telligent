@@ -194,7 +194,52 @@ async function list(env) {
     db(env).prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
     db(env).prepare("SELECT posts.* FROM posts JOIN people ON people.id = posts.person_id WHERE posts.deleted_at IS NULL AND people.deleted_at IS NULL ORDER BY posts.id")
   ]);
-  return { people: people.results.map(shape), posts: posts.results.map(shape) };
+  const [cols, vals] = await db(env).batch([
+    db(env).prepare("SELECT id, name, position FROM custom_columns WHERE deleted_at IS NULL ORDER BY position, id"),
+    db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
+  ]);
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results };
+}
+
+/* ---- columns added by hand in the table ----
+   A column is a name; its values are one per person and count as manual,
+   so an agent write never replaces one. Deleting a column is soft. */
+const colName = (v) => String(v ?? "").trim().slice(0, 60);
+async function addColumn(env, body) {
+  const name = colName(body.name);
+  if (!name) throw new Bad("name is required");
+  const now = Date.now();
+  const row = await db(env)
+    .prepare("INSERT INTO custom_columns (name, position, created_at, updated_at) VALUES (?1, (SELECT coalesce(max(position), 0) + 1 FROM custom_columns), ?2, ?2) RETURNING id, name, position")
+    .bind(name, now).first();
+  return { status: 201, body: { column: row } };
+}
+async function renameColumn(env, id, body) {
+  const name = colName(body.name);
+  if (!name) throw new Bad("name is required");
+  const row = await db(env)
+    .prepare("UPDATE custom_columns SET name = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL RETURNING id, name, position")
+    .bind(name, Date.now(), id).first();
+  return row ? { status: 200, body: { column: row } } : { status: 404, body: { error: "not found" } };
+}
+async function deleteColumn(env, id) {
+  const now = Date.now();
+  const r = await db(env).prepare("UPDATE custom_columns SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2 AND deleted_at IS NULL").bind(now, id).run();
+  return r.meta.changes ? { status: 200, body: { ok: true } } : { status: 404, body: { error: "not found" } };
+}
+async function setValue(env, body, by) {
+  const cid = Number(body.column_id), pid = Number(body.person_id);
+  if (!Number.isInteger(cid) || !Number.isInteger(pid)) throw new Bad("column_id and person_id are required");
+  const col = await db(env).prepare("SELECT id FROM custom_columns WHERE id = ?1 AND deleted_at IS NULL").bind(cid).first();
+  const person = await getRow(env, "people", pid);
+  if (!col || !person || person.deleted_at) throw new Bad("no such column or person");
+  const value = String(body.value ?? "").trim().slice(0, 2000);
+  const cur = await db(env).prepare("SELECT source FROM custom_values WHERE column_id = ?1 AND person_id = ?2").bind(cid, pid).first();
+  if (by !== "manual" && cur && cur.source === "manual") return { status: 200, body: { kept: true } };
+  await db(env)
+    .prepare("INSERT INTO custom_values (column_id, person_id, value, source, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(column_id, person_id) DO UPDATE SET value = excluded.value, source = excluded.source, updated_at = excluded.updated_at")
+    .bind(cid, pid, value, by, Date.now()).run();
+  return { status: 200, body: { column_id: cid, person_id: pid, value } };
 }
 
 /**
@@ -278,13 +323,15 @@ async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts] = await db(env).batch([
+  const [people, posts, columns, values] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
-    db(env).prepare("SELECT * FROM posts ORDER BY id")
+    db(env).prepare("SELECT * FROM posts ORDER BY id"),
+    db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
+    db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
@@ -304,7 +351,7 @@ export async function pipeline(request, env, url) {
   const parts = url.pathname.split("/").filter(Boolean).slice(2); // after api/pipeline
   const m = request.method;
   let body = {};
-  if (m === "POST" || m === "PATCH") {
+  if (m === "POST" || m === "PATCH" || m === "PUT") {
     const raw = await request.text();
     try { body = raw.trim() ? JSON.parse(raw) : {}; } catch { return json({ error: "body must be JSON" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "body must be an object" }, 400);
@@ -315,6 +362,19 @@ export async function pipeline(request, env, url) {
     if (parts[0] === "access" && parts.length === 1 && m === "GET") return json({ admin: true });
     if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupPipeline(env));
     if (parts[0] === "import" && parts.length === 1 && m === "POST") return json(await importAll(env, body));
+    if (parts[0] === "columns") {
+      const id = Number(parts[1]);
+      let r;
+      if (parts.length === 1 && m === "POST") r = await addColumn(env, body);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "PATCH") r = await renameColumn(env, id, body);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "DELETE") r = await deleteColumn(env, id);
+      else return json({ error: "not found" }, 404);
+      return json(r.body, r.status);
+    }
+    if (parts[0] === "values" && parts.length === 1 && m === "PUT") {
+      const r = await setValue(env, body, by);
+      return json(r.body, r.status);
+    }
     const table = parts[0];
     if (!TABLES[table]) return json({ error: "not found" }, 404);
     if (parts.length === 1 && m === "POST") {
