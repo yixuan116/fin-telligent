@@ -33,7 +33,7 @@ const norm = (s) => String(s || "").trim().toLowerCase();
 const main = document.createElement("main");
 main.className = "canvas pipe-canvas";
 main.id = "pipe-canvas";
-main.setAttribute("aria-label", "Pipeline");
+main.setAttribute("aria-label", "Sweet Spot");
 main.innerHTML = `<p class="pnote" role="status" hidden></p><div class="pbody"></div>`;
 $("#canvas").after(main);
 const body = $(".pbody", main);
@@ -47,7 +47,7 @@ function syncTab() {
   if (!admin) { if (b) b.remove(); return; }
   if (!b) {
     b = document.createElement("button");
-    b.className = "tab"; b.setAttribute("role", "tab"); b.dataset.pipe = "1"; b.textContent = "🏹 Pipeline";
+    b.className = "tab"; b.setAttribute("role", "tab"); b.dataset.pipe = "1"; b.textContent = "🏹 Sweet Spot";
     /* Its own click, kept from the page's tab handler. */
     b.addEventListener("click", (e) => { e.stopPropagation(); setOn(true); });
     nav.appendChild(b);
@@ -170,7 +170,7 @@ const bySort = (a, b) => norm(a.company).localeCompare(norm(b.company)) || norm(
 function draw() {
   if (!shown()) return;
   const seg = `<div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table" aria-pressed="${view === "table"}">Table</button><button data-pp="view" data-v="org" aria-pressed="${view === "org"}">Org chart</button></div>`;
-  body.innerHTML = `<div class="pp"><div class="pphead"><h1>Pipeline</h1><div class="ppctl">${seg}<button class="ppadd" data-pp="add">+ Add person</button></div></div>${view === "org" ? org() : table()}</div>`;
+  body.innerHTML = `<div class="pp"><div class="pphead"><h1>Sweet Spot</h1><div class="ppctl">${seg}<button class="ppadd" data-pp="add">+ Add person</button></div></div>${view === "org" ? org() : table()}</div>`;
   if (view === "org") requestAnimationFrame(edges);
 }
 
