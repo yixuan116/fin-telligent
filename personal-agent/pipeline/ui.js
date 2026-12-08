@@ -15,9 +15,9 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const THIS_YEAR = new Date().getFullYear();
-const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide", colw: "shsf-pipe-colw" };
+const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide", colw: "shsf-pipe-colw", order: "shsf-pipe-order" };
 
-let admin = false, on = false, view = "table", filter = "all", hide = [];
+let admin = false, on = false, view = "table", filter = "all", hide = [], order = "newest", query = "";
 let P = { people: [], posts: [], columns: [], values: [] }, panel = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
 let colw = {};
@@ -26,10 +26,11 @@ const saveW = () => { try { localStorage.setItem(KEYS.colw, JSON.stringify(colw)
 try {
   on = localStorage.getItem(KEYS.on) === "1";
   view = localStorage.getItem(KEYS.view) === "org" ? "org" : "table";
+  order = localStorage.getItem(KEYS.order) === "oldest" ? "oldest" : "newest";
   const h = JSON.parse(localStorage.getItem(KEYS.hide) || "[]");
   if (Array.isArray(h)) hide = h;
 } catch (e) {}
-const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.hide, JSON.stringify(hide)); } catch (e) {} };
+const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.hide, JSON.stringify(hide)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
 const shown = () => admin && on;
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -132,6 +133,24 @@ async function del(table, id) {
   draw(); renderPanel();
 }
 
+/* "+ Boss" puts a new person above this one (between it and any boss it
+   had, so no line is lost); "+ Peer" puts one beside it, under the same
+   boss. Both are manual, hm, in the same company, and open for editing. */
+async function grow(id, kind) {
+  const p = P.people.find((x) => x.id === id); if (!p) return;
+  try {
+    const fields = { by: "manual", role_type: "hm", company: p.company };
+    if (p.reports_to != null) fields.reports_to = p.reports_to;
+    const b = await api("POST", "/people", fields);
+    P.people.push(b.row);
+    if (kind === "boss") {
+      const r = await api("PATCH", `/people/${p.id}`, { reports_to: b.row.id, by: "manual" });
+      const i = P.people.findIndex((x) => x.id === p.id); if (r.row && i >= 0) P.people[i] = r.row;
+    }
+    draw(); openPanel(b.row.id, "full_name");
+  } catch (e) { note(e.message); await load(true); }
+}
+
 /* ---- photos: shrunk here, stored through the page's /api/photo ---- */
 const PHOTO_MAX = 1280, PHOTO_BYTES = 2 * 1024 * 1024;
 async function shrink(file) {
@@ -171,11 +190,35 @@ const ROLE = { hm: "HM", poster: "Poster", recruiter: "Recruiter" };
 const titleOf = (p) => (p.role_type === "recruiter" ? "Recruiter · " : "") + (p.title || "");
 const bySort = (a, b) => norm(a.company).localeCompare(norm(b.company)) || norm(a.full_name).localeCompare(norm(b.full_name)) || a.id - b.id;
 
+/* The heading and the search box are drawn once and kept, so typing never
+   loses its place; only the view below them is redrawn. */
 function draw() {
   if (!shown()) return;
-  const seg = `<div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table" aria-pressed="${view === "table"}">Table</button><button data-pp="view" data-v="org" aria-pressed="${view === "org"}">Org chart</button></div>`;
-  body.innerHTML = `<div class="pp"><div class="pphead"><h1>Sweet Spot</h1><div class="ppctl">${seg}<button class="ppadd" data-pp="add">+ Add person</button></div></div>${view === "org" ? org() : table()}</div>`;
+  let pp = body.querySelector(".pp");
+  if (!pp) {
+    body.innerHTML = `<div class="pp"><div class="pphead"><h1>Sweet Spot</h1><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div>
+      <div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="pview"></div></div>`;
+    pp = body.querySelector(".pp");
+    const inp = pp.querySelector(".psq");
+    inp.value = query;
+    inp.addEventListener("input", () => { query = inp.value; drawView(); });
+    inp.addEventListener("keydown", (e) => { if (e.key === "Escape" && inp.value) { e.preventDefault(); e.stopPropagation(); clearQuery(); } });
+  }
+  pp.querySelectorAll("[data-pp=view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
+  drawView();
+}
+function drawView() {
+  const v = body.querySelector(".pview"); if (!v) return;
+  body.querySelector(".psx").hidden = !query;
+  v.innerHTML = view === "org" ? org() : table();
   if (view === "org") requestAnimationFrame(edges); else applyWidths();
+}
+function clearQuery() { query = ""; const i = body.querySelector(".psq"); if (i) { i.value = ""; i.focus(); } drawView(); }
+/* Case-insensitive, on name, title, company and what they are hiring for. */
+function matches(p) {
+  const s = query.trim().toLowerCase(); if (!s) return true;
+  const has = (v) => String(v || "").toLowerCase().includes(s);
+  return has(p.full_name) || has(p.title) || has(p.company) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for));
 }
 
 /* ---- table: one row per post, the person's cells spanning them ---- */
@@ -183,7 +226,16 @@ const valOf = (cid, pid) => { const v = (P.values || []).find((x) => x.column_id
 function table() {
   const pills = [["all", "All"], ["hm", "HM"], ["recruiter", "Recruiter"]].map(([v, n]) => `<button data-pp="filter" data-v="${v}" aria-pressed="${filter === v}">${n}</button>`).join("");
   const cols = P.columns || [];
-  const ppl = P.people.filter((p) => filter === "all" || p.role_type === filter).sort(bySort);
+  const order2 = `<div class="pills" role="group" aria-label="Order"><button data-pp="order" data-v="newest" aria-pressed="${order === "newest"}">Newest</button><button data-pp="order" data-v="oldest" aria-pressed="${order === "oldest"}">Oldest</button></div>`;
+  /* Each person by their latest post date; no date goes last either way. */
+  const latest = new Map();
+  P.posts.forEach((x) => { if (x.post_date && x.post_date > (latest.get(x.person_id) || "")) latest.set(x.person_id, x.post_date); });
+  const byDate = (a, b) => {
+    const da = latest.get(a.id) || "", db = latest.get(b.id) || "";
+    if (!da || !db) return (!da) - (!db) || bySort(a, b);
+    return (order === "oldest" ? da.localeCompare(db) : db.localeCompare(da)) || bySort(a, b);
+  };
+  const ppl = P.people.filter((p) => (filter === "all" || p.role_type === filter) && matches(p)).sort(byDate);
   const rows = ppl.map((p) => {
     const ps = postsOf(p.id), n = Math.max(1, ps.length), rs = n > 1 ? ` rowspan="${n}"` : "";
     const who = `<td class="pcn"${rs}><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div><div class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></div></td>
@@ -203,7 +255,7 @@ function table() {
   const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
-  return `<div class="pills" role="group" aria-label="Filter">${pills}</div><div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div><div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 /* ---- column widths: drag a header edge, double-click it to reset ----
@@ -319,22 +371,25 @@ function parents(members) {
 function org() {
   const cos = companies(), hidden = new Set(hide);
   const chips = cos.map(([k, n]) => `<button data-pp="co" data-co="${esc(k)}" aria-pressed="${!hidden.has(k)}">${esc(n || "No company")}</button>`).join("");
-  const card = (p, par) => `<button class="oc" data-pp="open" data-id="${p.id}" data-node="${p.id}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${avatar(p, "md")}<span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}<span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span></button>`;
-  const seat = (q, p) => `<button class="opost" data-pp="open" data-id="${p.id}" data-seat="${p.id}"><b>${esc(q.hiring_for) || "&nbsp;"}</b><span>Open${q.post_date ? " · " + esc(fmtDate(q.post_date)) : ""}</span></button>`;
+  const searching = !!query.trim();
+  const face = (p) => `<button class="oc${searching && matches(p) ? " hit" : ""}" data-pp="open" data-id="${p.id}">${avatar(p, "md")}<span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}<span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span></button>`;
+  /* A card in a tree can grow it: a boss above, or a peer beside. */
+  const card = (p, par) => `<div class="ocw" data-node="${p.id}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${face(p)}<div class="ogrow"><button data-pp="boss" data-id="${p.id}">+ Boss</button><button data-pp="peer" data-id="${p.id}">+ Peer</button></div></div>`;
   const trees = cos.filter(([k]) => !hidden.has(k)).map(([k, n]) => {
     const members = P.people.filter((p) => p.role_type !== "recruiter" && norm(p.company) === k);
+    if (searching && !members.some(matches)) return "";
     const par = parents(members);
     const kids = (id) => members.filter((p) => par.get(p.id) === id).sort(bySort);
     const node = (p) => {
-      const ch = kids(p.id), ps = postsOf(p.id), top = !par.has(p.id);
-      return `<div class="on">${top && p.reports_to == null ? `<button class="oph" data-pp="open" data-id="${p.id}" data-focus="reports_to" data-ph-for="${p.id}">Reports to</button>` : ""}${card(p, par.get(p.id))}${ch.length || ps.length ? `<div class="okids">${ch.map(node).join("")}${ps.map((q) => seat(q, p)).join("")}</div>` : ""}</div>`;
+      const ch = kids(p.id), top = !par.has(p.id);
+      return `<div class="on">${top && p.reports_to == null ? `<button class="oph" data-pp="boss" data-id="${p.id}" data-ph-for="${p.id}">Reports to</button>` : ""}${card(p, par.get(p.id))}${ch.length ? `<div class="okids">${ch.map(node).join("")}</div>` : ""}</div>`;
     };
     const roots = members.filter((p) => !par.has(p.id)).sort(bySort);
     return `<section class="otree"><h3>${esc(n || "No company")}</h3><div class="oin">${roots.map(node).join("")}</div></section>`;
   }).join("");
   const shownCos = new Set(cos.map((c) => c[0]).filter((k) => !hidden.has(k)));
-  const recs = P.people.filter((p) => p.role_type === "recruiter" && (shownCos.has(norm(p.company)) || !cos.some((c) => c[0] === norm(p.company)))).sort(bySort);
-  const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map((p) => card(p)).join("")}</div></section>` : "";
+  const recs = P.people.filter((p) => p.role_type === "recruiter" && (shownCos.has(norm(p.company)) || !cos.some((c) => c[0] === norm(p.company))) && matches(p)).sort(bySort);
+  const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(face).join("")}</div></section>` : "";
   return `${chips ? `<div class="pills" role="group" aria-label="Companies">${chips}</div>` : ""}<div class="otrees">${trees}</div>${lane}`;
 }
 /* Lines are drawn after layout, from where the cards actually landed. */
@@ -346,7 +401,6 @@ function edges() {
     const line = (a, b, cls) => { const ym = b.top - 15; paths.push(`<path class="${cls}" d="M${a.x} ${a.bot}V${Math.max(a.bot, ym)}H${b.x}V${b.top}"/>`); };
     box.querySelectorAll("[data-par]").forEach((c) => { const p = box.querySelector(`[data-node="${c.dataset.par}"]`); if (p) line(at(p), at(c), c.dataset.conf === "confirmed" ? "" : "inf"); });
     box.querySelectorAll("[data-ph-for]").forEach((h) => { const c = box.querySelector(`[data-node="${h.dataset.phFor}"]`); if (c) line(at(h), at(c), "inf"); });
-    box.querySelectorAll("[data-seat]").forEach((s) => { const p = box.querySelector(`[data-node="${s.dataset.seat}"]`); if (p) line(at(p), at(s), "seat"); });
     box.insertAdjacentHTML("afterbegin", `<svg class="oedges" width="${box.scrollWidth}" height="${box.scrollHeight}" aria-hidden="true">${paths.join("")}</svg>`);
   });
 }
@@ -418,6 +472,9 @@ main.addEventListener("click", (ev) => {
     else if (a === "delp") del("people", id);
     else if (a === "delq") del("posts", id);
     else if (a === "open") openPanel(id, b.dataset.focus);
+    else if (a === "boss" || a === "peer") grow(id, a);
+    else if (a === "order") { order = b.dataset.v; remember(); drawView(); }
+    else if (a === "clearq") clearQuery();
     else if (a === "addcol") headEdit(b.closest("th"), null);
     else if (a === "colname") { const col = P.columns.find((c) => c.id === id); if (col) headEdit(b.closest("th"), col); }
     return;

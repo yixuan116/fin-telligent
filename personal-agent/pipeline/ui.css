@@ -45,7 +45,6 @@ label.pav{cursor:pointer}label.pav input{display:none}
 .oedges{position:absolute;left:0;top:0;pointer-events:none;overflow:visible}
 .oedges path{fill:none;stroke:var(--soft);stroke-width:1.2;opacity:.7}
 .oedges path.inf{stroke-dasharray:4 4}
-.oedges path.seat{stroke:var(--blue);opacity:.45}
 .on{display:flex;flex-direction:column;align-items:center}
 .okids{display:flex;gap:16px;align-items:flex-start;margin-top:30px}
 .oc{position:relative;z-index:1;width:172px;display:grid;justify-items:center;gap:3px;padding:12px 10px 10px;border:1px solid var(--edge);border-radius:12px;background:var(--paper);text-align:center}
@@ -56,9 +55,6 @@ label.pav{cursor:pointer}label.pav input{display:none}
 .obadge.hm{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
 .oph{position:relative;z-index:1;width:172px;border:1px dashed var(--edge);border-radius:12px;color:var(--soft);font-size:12.5px;padding:8px;margin-bottom:26px;background:var(--paper)}
 .oph:hover{color:var(--blue);border-color:var(--blue)}
-.opost{position:relative;z-index:1;width:150px;display:grid;gap:2px;padding:9px 11px;border-radius:10px;border:1px solid color-mix(in srgb,var(--blue) 45%,transparent);background:var(--wash);text-align:left;font-size:13px;line-height:1.3}
-.opost b{font-weight:400;color:var(--blue)}
-.opost span{font-size:12px;color:var(--soft)}
 .olane{margin-top:22px;border-top:1px solid var(--edge);padding-top:16px}
 .olane .orow2{display:flex;flex-wrap:wrap;gap:14px}
 .pp-panel .pf input[type=date]{border:0;border-bottom:1px solid var(--rule);background:none;padding:6px 0;font-size:16px;outline:none}
@@ -69,7 +65,7 @@ label.pav{cursor:pointer}label.pav input{display:none}
 .ppost button:hover{color:var(--ink)}
 .ppnew{color:var(--blue);font-size:14px;min-height:40px;text-align:left}
 @media(max-width:760px){
- .oc,.oph{width:146px}.opost{width:132px}
+ .oc,.oph{width:146px}
  .okids{gap:10px}.oin{gap:18px}
  .otree{padding:12px 12px 16px;width:100%}
  .pt{font-size:14px}
@@ -99,3 +95,18 @@ body.pcr-drag{cursor:col-resize;user-select:none}
  .pt thead th{padding-top:12px}
 }
 @media(max-width:760px){.pcr{display:none}}
+
+/* Search, shared by both views. */
+.psearch{position:relative;max-width:420px;margin:0 0 16px}
+.psq{width:100%;border:1px solid var(--rule);border-radius:999px;background:var(--paper);padding:8px 36px 8px 16px;font-size:14px;outline:none}
+.psq:focus{border-color:var(--blue)}
+.psx{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:26px;height:26px;color:var(--soft);font-size:17px;line-height:1}
+.psx:hover{color:var(--ink)}.psx[hidden]{display:none}
+.ptools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;margin-bottom:16px}
+.ptools .pills{margin-bottom:0}
+/* Org chart cards: a match is ringed; each tree card can grow a boss or a peer. */
+.ocw{display:flex;flex-direction:column;align-items:center}
+.oc.hit{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 22%,transparent)}
+.ogrow{display:flex;gap:12px;margin-top:3px;font-size:11.5px}
+.ogrow button{color:var(--soft);opacity:.7;min-height:22px}
+.ogrow button:hover{color:var(--blue);opacity:1}
