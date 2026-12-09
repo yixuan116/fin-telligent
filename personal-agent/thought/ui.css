@@ -19,6 +19,7 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .th-open:hover,.th-fold:hover{background:var(--wash);color:var(--ink)}
 .th-open span::before{content:"\203A"}
 .th-fold span::before{content:"\2039"}
+.th-motto{margin:2px 0 8px 6px;font:italic 400 13.5px/1.4 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--soft);letter-spacing:.04em}
 .th-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
 .th-add,.th-addp{color:var(--soft);font-size:13px;padding:4px 6px;border-radius:7px;text-align:left}
 .th-add:hover,.th-addp:hover{color:var(--blue);background:var(--wash)}

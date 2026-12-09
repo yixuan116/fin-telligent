@@ -129,7 +129,7 @@ function lib() {
   if (libp) return libp;
   window.EXCALIDRAW_ASSET_PATH = new URL(VENDOR, location.href).href;
   const load = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
-  libp = load(VENDOR + "react.production.min.js").then(() => load(VENDOR + "react-dom.production.min.js")).then(() => load(VENDOR + "excalidraw.production.min.js")).then(() => load("thought/toolbar.js"));
+  libp = load(VENDOR + "react.production.min.js").then(() => load(VENDOR + "react-dom.production.min.js")).then(() => load(VENDOR + "excalidraw.production.min.js")).then(() => load("thought/toolbar.js")).then(() => load("thought/autoshape.js"));
   libp.catch(() => { libp = null; });
   return libp;
 }
@@ -247,7 +247,7 @@ function mount(scene) {
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
   window.ReactDOM.createRoot(board).render(app);
-  if (!tools) tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi });
+  if (!tools) { tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi }); window.ThoughtAutoShape.attach({ board, api: () => xapi }); }
 }
 /* The drawing just loaded is not a change. */
 function settle() {
@@ -455,7 +455,7 @@ function renderList() {
   const title = (kind, x) => renaming && renaming.kind === kind && renaming.id === x.id
     ? `<span class="th-edit"><input class="th-name" value="${esc(x.title)}" aria-label="Title" maxlength="200"><button type="button" class="th-del" data-del="${kind}:${x.id}">Delete</button></span>`
     : null;
-  listEl.innerHTML = `<div class="th-lhead"><button type="button" class="th-add" data-add-topic>+ Topic</button><button type="button" class="th-fold" aria-label="Hide pages"><span></span></button></div>`
+  listEl.innerHTML = `<p class="th-motto" lang="zh">手写不丢失，想法不迷路</p><div class="th-lhead"><button type="button" class="th-add" data-add-topic>+ Topic</button><button type="button" class="th-fold" aria-label="Hide pages"><span></span></button></div>`
     + `<ul class="th-topics">${tree.topics.map((t) => {
       const open = !shut.has(t.id), ps = pagesOf(t.id);
       return `<li class="th-topic${open ? " th-open-topic" : ""}">`
