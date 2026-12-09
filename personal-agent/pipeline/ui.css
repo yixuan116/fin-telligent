@@ -157,8 +157,35 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .ppbar{position:sticky;top:0;z-index:4;background:var(--bg);padding:12px 0 16px;transition:box-shadow .15s}
 .ppbar.stuck{box-shadow:inset 0 -1px 0 var(--edge)}
 .ppbar1{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap}
-.pslot{margin-top:14px}.pslot:empty{display:none}
+.pslot:empty{display:none}
 .pslot .pills,.pslot .ptools{margin-bottom:0}
 .pt thead th{top:var(--pbar-h,0px)}
 @media(min-width:761px){.pt thead th{padding-top:4px}}
 @media(max-width:760px){.psearch{flex:1 1 100%}.ppbar1 .ppctl{margin-left:0}}
+
+/* One pinned line: search, companies, view, + Add person. */
+@media(min-width:761px){.ppbar1{flex-wrap:nowrap}}
+.pslot{margin:4px 0 16px}
+/* The company dropdown: a quiet button, a plain white card under it. */
+.pcos{position:relative;flex:none}
+.pcob{display:flex;align-items:center;gap:10px;border:1px solid var(--rule);border-radius:999px;background:var(--paper);padding:0 14px;height:36px;font-size:14px;color:var(--soft);white-space:nowrap}
+.pcob:hover,.pcob[aria-expanded=true]{border-color:var(--edge);color:var(--ink)}
+.pcob.on{color:var(--ink);border-color:var(--ink)}
+.pcav{width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(45deg) translateY(-2px)}
+.pcop{position:absolute;left:0;top:calc(100% + 6px);z-index:20;width:260px;background:#fff;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.06);padding:10px 0 6px}
+.pcop[hidden]{display:none}
+.pcoq{display:block;width:calc(100% - 24px);margin:0 12px 6px;border:0;border-bottom:1px solid var(--rule);background:none;font-size:14px;padding:6px 2px;outline:none;color:var(--ink)}
+.pcoq:focus{border-color:var(--blue)}
+.pcolist{max-height:280px;overflow-y:auto}
+.pcoi{display:flex;align-items:center;gap:10px;padding:7px 14px;font-size:14px;color:var(--ink);cursor:pointer}
+.pcoi:hover{background:color-mix(in srgb,var(--ink) 4%,transparent)}
+.pcoi input{width:15px;height:15px;accent-color:var(--blue);flex:none;margin:0}
+.pcoe{margin:8px 14px;font-size:13px;color:var(--soft)}
+.pcoclr{display:block;margin:4px 0 0;padding:8px 14px 4px;font-size:12.5px;color:var(--soft);border-top:1px solid var(--rule);width:100%;text-align:left}
+.pcoclr:hover{color:var(--ink)}
+/* The Source list under the box, floating over the table. */
+.psrcl{position:fixed;z-index:60;background:#fff;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.12),0 1px 3px rgba(0,0,0,.06);padding:5px 0;font-size:13.5px}
+.psrcl{max-width:min(320px,calc(100vw - 24px))}
+.psrco{padding:6px 14px;color:var(--ink);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.psrco:hover,.psrco.on{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+@media(max-width:760px){.pcop{width:min(260px,calc(100vw - 40px))}}

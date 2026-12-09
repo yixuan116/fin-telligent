@@ -15,9 +15,9 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const THIS_YEAR = new Date().getFullYear();
-const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", hide: "shsf-pipe-hide", colw: "shsf-pipe-colw", order: "shsf-pipe-order" };
+const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", cos: "shsf-pipe-cos", src: "shsf-pipe-src", colw: "shsf-pipe-colw", order: "shsf-pipe-order" };
 
-let admin = false, on = false, view = "table", filter = "all", hide = [], order = "newest", query = "";
+let admin = false, on = false, view = "table", filter = "all", pick = [], order = "newest", query = "";
 let P = { people: [], posts: [], columns: [], values: [], emails: [] }, panel = null;
 /* The one table row shown in full (all emails, all posts), or null. */
 let openRow = null;
@@ -29,10 +29,11 @@ try {
   on = localStorage.getItem(KEYS.on) === "1";
   view = localStorage.getItem(KEYS.view) === "org" ? "org" : "table";
   order = localStorage.getItem(KEYS.order) === "oldest" ? "oldest" : "newest";
-  const h = JSON.parse(localStorage.getItem(KEYS.hide) || "[]");
-  if (Array.isArray(h)) hide = h;
+  /* The companies picked in the dropdown; none picked means all. */
+  const h = JSON.parse(localStorage.getItem(KEYS.cos) || "[]");
+  if (Array.isArray(h)) pick = h.filter((x) => typeof x === "string");
 } catch (e) {}
-const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.hide, JSON.stringify(hide)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
+const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.cos, JSON.stringify(pick)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
 const shown = () => admin && on;
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -199,10 +200,10 @@ function draw() {
   if (!shown()) return;
   let pp = body.querySelector(".pp");
   if (!pp) {
-    /* The title scrolls away; the bar under it (search, view, + Add
-       person, and the view's own pills or chips) stays pinned. */
+    /* The title scrolls away. One line stays pinned: search, companies,
+       the view and + Add person. The table's own pills scroll with it. */
     body.innerHTML = `<div class="pp"><h1 class="pptitle">Sweet Spot</h1>
-      <div class="ppbar"><div class="ppbar1"><div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div><div class="pslot"></div></div><div class="pview"></div></div>`;
+      <div class="ppbar"><div class="ppbar1"><div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="pcos"><button type="button" class="pcob" data-pp="cos" aria-haspopup="true" aria-expanded="false"><span class="pcol-l">All companies</span><span class="pcav" aria-hidden="true"></span></button><div class="pcop" hidden><input type="text" class="pcoq" placeholder="Find a company" aria-label="Find a company" autocomplete="off" spellcheck="false"><div class="pcolist" role="group" aria-label="Companies"></div><button type="button" class="pcoclr" data-pp="cosclear">Clear</button></div></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div></div><div class="pslot"></div><div class="pview"></div></div>`;
     pp = body.querySelector(".pp");
     const inp = pp.querySelector(".psq");
     inp.value = query;
@@ -213,7 +214,16 @@ function draw() {
     const fit = () => pp.style.setProperty("--pbar-h", bar.getBoundingClientRect().height + "px");
     if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
     fit(); stuck();
+    const pop = pp.querySelector(".pcop");
+    pp.querySelector(".pcoq").addEventListener("input", coList);
+    pop.addEventListener("change", (e) => {
+      const k = e.target.dataset && e.target.dataset.co; if (k == null) return;
+      const set = new Set(pick); e.target.checked ? set.add(k) : set.delete(k); pick = [...set];
+      remember(); coLabel(); drawView();
+    });
+    pp.querySelector(".pcoq").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); coOpen(false); } });
   }
+  coLabel();
   pp.querySelectorAll("[data-pp=view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
   drawView();
 }
@@ -225,6 +235,32 @@ function drawView() {
   v.innerHTML = html;
   if (view === "org") requestAnimationFrame(edges); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
 }
+/* ---- the company dropdown: tick any number; none ticked means all ---- */
+function allCompanies() {
+  const m = new Map();
+  P.people.forEach((p) => { const k = norm(p.company); if (!m.has(k)) m.set(k, String(p.company || "").trim()); });
+  return [...m.entries()].sort((a, b) => (a[0] === "") - (b[0] === "") || a[0].localeCompare(b[0]));
+}
+const picked = (p) => !pick.length || pick.includes(norm(p.company));
+function coLabel() {
+  const l = body.querySelector(".pcol-l"); if (!l) return;
+  l.textContent = !pick.length ? "All companies" : pick.length === 1 ? "1 company" : `${pick.length} companies`;
+  body.querySelector(".pcob").classList.toggle("on", !!pick.length);
+}
+function coList() {
+  const box = body.querySelector(".pcolist"); if (!box) return;
+  const q = norm(body.querySelector(".pcoq").value), set = new Set(pick);
+  const list = allCompanies().filter(([k, n]) => !q || k.includes(q) || (!k && "no company".includes(q)));
+  box.innerHTML = list.length ? list.map(([k, n]) => `<label class="pcoi"><input type="checkbox" data-co="${esc(k)}"${set.has(k) ? " checked" : ""}><span>${esc(n || "No company")}</span></label>`).join("") : '<p class="pcoe">No company matches.</p>';
+}
+function coOpen(open) {
+  const pop = body.querySelector(".pcop"), btn = body.querySelector(".pcob"); if (!pop) return;
+  if (open === undefined) open = pop.hidden;
+  pop.hidden = !open; btn.setAttribute("aria-expanded", String(open));
+  if (open) { body.querySelector(".pcoq").value = ""; coList(); body.querySelector(".pcoq").focus(); }
+}
+document.addEventListener("pointerdown", (e) => { const w = body.querySelector(".pcos"); if (w && !w.contains(e.target) && !body.querySelector(".pcop").hidden) coOpen(false); }, true);
+
 /* A hairline under the bar only while it is pinned. */
 function stuck() {
   const bar = body.querySelector(".ppbar"); if (!bar) return;
@@ -254,7 +290,7 @@ function table() {
     if (!da || !db) return (!da) - (!db) || bySort(a, b);
     return (order === "oldest" ? da.localeCompare(db) : db.localeCompare(da)) || bySort(a, b);
   };
-  const ppl = P.people.filter((p) => (filter === "all" || p.role_type === filter) && matches(p)).sort(byDate);
+  const ppl = P.people.filter((p) => (filter === "all" || p.role_type === filter) && picked(p) && matches(p)).sort(byDate);
   /* One row per person. Emails and posts show their first entry, with a
      quiet +N for the rest; the open row shows them all (see setOpen). */
   const more = (n) => n > 1 ? `<span class="pn">+${n - 1}</span>` : "";
@@ -359,12 +395,17 @@ function emailEdit(pid, id) {
   host.classList.add("pemed");
   host.innerHTML = `<input class="pin pemi" placeholder="Email" aria-label="Email" spellcheck="false" autocomplete="off"><input class="pin psrc" placeholder="Source" aria-label="Source" autocomplete="off">`;
   const [a, b] = host.querySelectorAll("input");
-  a.value = e ? e.email : ""; b.value = e ? e.source : "";
+  /* A new entry starts with the source used last. */
+  let last = ""; try { last = localStorage.getItem(KEYS.src) || ""; } catch (x) {}
+  a.value = e ? e.email : ""; b.value = e ? e.source : last;
   a.focus();
+  const combo = sourceCombo(b);
   let done = false;
   const finish = async (keep) => {
     if (done) return; done = true;
+    combo.close();
     const email = a.value.trim(), source = b.value.trim();
+    if (keep && source) { try { localStorage.setItem(KEYS.src, source); } catch (x) {} }
     if (!keep || (e ? email === e.email && source === e.source : !email && !source)) { drawView(); return; }
     try {
       if (e) {
@@ -378,8 +419,57 @@ function emailEdit(pid, id) {
     } catch (err) { note(err.message); await load(true); return; }
     drawView();
   };
-  host.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); } });
+  host.addEventListener("keydown", (ev) => {
+    if (combo.key(ev)) return;
+    if (ev.key === "Enter") { ev.preventDefault(); finish(true); } else if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); finish(false); }
+  });
   host.addEventListener("focusout", (ev) => { if (!host.contains(ev.relatedTarget)) finish(true); });
+}
+/* Sources to offer: the three usual ones and every source already used,
+   most used first. */
+function sourceList() {
+  const n = new Map([["CareerShift", 0], ["Hunter", 0], ["Apollo", 0]]);
+  (P.emails || []).forEach((e) => {
+    const s = String(e.source || "").trim(); if (!s) return;
+    const k = [...n.keys()].find((x) => x.toLowerCase() === s.toLowerCase()) || s;
+    n.set(k, (n.get(k) || 0) + 1);
+  });
+  return [...n.entries()].map(([s, c], i) => [s, c, i]).sort((x, y) => y[1] - x[1] || x[2] - y[2]).map((x) => x[0]);
+}
+/* The Source box is a box you type in with a short list under it: click
+   or arrow + Enter to pick; anything else typed is kept as typed. The list
+   floats over the page, because table cells clip what spills out. */
+function sourceCombo(inp) {
+  let el = null, items = [], at = -1;
+  const close = () => { if (el) { el.remove(); el = null; } at = -1; };
+  const paint = () => {
+    const q = inp.value.trim().toLowerCase();
+    items = sourceList().filter((s) => !q || s.toLowerCase().includes(q)).filter((s) => s !== inp.value.trim()).slice(0, 8);
+    if (!items.length) { close(); return; }
+    if (!el) { el = document.createElement("div"); el.className = "psrcl"; el.setAttribute("role", "listbox"); document.body.appendChild(el);
+      el.addEventListener("pointerdown", (e) => e.preventDefault());
+      el.addEventListener("click", (e) => { const o = e.target.closest("[data-i]"); if (o) { inp.value = items[+o.dataset.i]; close(); inp.focus(); } }); }
+    if (at >= items.length) at = items.length - 1;
+    el.innerHTML = items.map((s, i) => `<div class="psrco${i === at ? " on" : ""}" role="option" data-i="${i}" aria-selected="${i === at}">${esc(s)}</div>`).join("");
+    const r = inp.getBoundingClientRect();
+    el.style.left = Math.round(r.left) + "px"; el.style.top = Math.round(r.bottom + 4) + "px"; el.style.minWidth = Math.max(160, Math.round(r.width)) + "px";
+  };
+  inp.addEventListener("focus", () => { at = -1; paint(); });
+  inp.addEventListener("click", () => { if (!el) paint(); });
+  inp.addEventListener("input", () => { at = -1; paint(); });
+  inp.addEventListener("blur", close);
+  main.addEventListener("scroll", close, { passive: true, once: true });
+  return {
+    close,
+    /* Arrow keys move, Enter picks, Escape shuts the list first. */
+    key(ev) {
+      if (ev.target !== inp) return false;
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { if (!el) { paint(); if (!el) return true; } at = ev.key === "ArrowDown" ? Math.min(items.length - 1, at + 1) : Math.max(-1, at - 1); paint(); ev.preventDefault(); return true; }
+      if (ev.key === "Enter" && el && at >= 0) { ev.preventDefault(); inp.value = items[at]; close(); return true; }
+      if (ev.key === "Escape" && el) { ev.preventDefault(); ev.stopPropagation(); close(); return true; }
+      return false;
+    }
+  };
 }
 async function delEmail(id) {
   const e = (P.emails || []).find((x) => x.id === id); if (!e) return;
@@ -472,13 +562,12 @@ function parents(members) {
   return par;
 }
 function org() {
-  const cos = companies(), hidden = new Set(hide);
-  const chips = cos.map(([k, n]) => `<button data-pp="co" data-co="${esc(k)}" aria-pressed="${!hidden.has(k)}">${esc(n || "No company")}</button>`).join("");
+  const cos = companies();
   const searching = !!query.trim();
   const face = (p) => `<button class="oc${searching && matches(p) ? " hit" : ""}" data-pp="open" data-id="${p.id}">${avatar(p, "md")}<span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}<span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span></button>`;
   /* A card in a tree can grow it: a boss above, or a peer beside. */
   const card = (p, par) => `<div class="ocw" data-node="${p.id}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${face(p)}<div class="ogrow"><button data-pp="boss" data-id="${p.id}">+ Boss</button><button data-pp="peer" data-id="${p.id}">+ Peer</button></div></div>`;
-  const trees = cos.filter(([k]) => !hidden.has(k)).map(([k, n]) => {
+  const trees = cos.filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
     const members = P.people.filter((p) => p.role_type !== "recruiter" && norm(p.company) === k);
     if (searching && !members.some(matches)) return "";
     const par = parents(members);
@@ -490,10 +579,9 @@ function org() {
     const roots = members.filter((p) => !par.has(p.id)).sort(bySort);
     return `<section class="otree"><h3>${esc(n || "No company")}</h3><div class="oin">${roots.map(node).join("")}</div></section>`;
   }).join("");
-  const shownCos = new Set(cos.map((c) => c[0]).filter((k) => !hidden.has(k)));
-  const recs = P.people.filter((p) => p.role_type === "recruiter" && (shownCos.has(norm(p.company)) || !cos.some((c) => c[0] === norm(p.company))) && matches(p)).sort(bySort);
+  const recs = P.people.filter((p) => p.role_type === "recruiter" && picked(p) && matches(p)).sort(bySort);
   const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(face).join("")}</div></section>` : "";
-  return [chips ? `<div class="pills" role="group" aria-label="Companies">${chips}</div>` : "", `<div class="otrees">${trees}</div>${lane}`];
+  return ["", `<div class="otrees">${trees}</div>${lane}`];
 }
 /* Lines are drawn after layout, from where the cards actually landed. */
 function edges() {
@@ -569,7 +657,8 @@ main.addEventListener("click", (ev) => {
     const a = b.dataset.pp, id = +b.dataset.id;
     if (a === "view") { view = b.dataset.v; remember(); if (view === "table") closePanel(); draw(); }
     else if (a === "filter") { filter = b.dataset.v; draw(); }
-    else if (a === "co") { const k = b.dataset.co, h = new Set(hide); h.has(k) ? h.delete(k) : h.add(k); hide = [...h]; remember(); draw(); }
+    else if (a === "cos") coOpen();
+    else if (a === "cosclear") { pick = []; remember(); coLabel(); coList(); drawView(); }
     else if (a === "add") addPerson();
     else if (a === "addpost") { if (view === "table") setOpen(id); addPost(id, {}, view === "table"); }
     else if (a === "addem") emailEdit(id, null);
