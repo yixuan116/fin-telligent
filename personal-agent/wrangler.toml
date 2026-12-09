@@ -28,8 +28,15 @@ binding = "PIPELINE_DB"
 database_name = "a-y-pipeline"
 database_id = "3cdfe27e-0865-4f83-841c-29cd01765177"
 
+# Train of Thought (admin only): its index only; drawings live in R2
+# (PHOTOS, under thought/). See thought/server/api.js.
+[[d1_databases]]
+binding = "THOUGHT_DB"
+database_name = "a-y-thought"
+database_id = "32287a9f-ed19-4c9e-98df-41d43f11abfd"
+
 [vars]
-ADMIN_INVITES = "yixuan,yixuan-mac"
+ADMIN_INVITES = "yixuan,yixuan-mac,yixuan-ipad"
 
 # Daily backup: every user's state to R2, kept 365 days (see worker.js).
 [[r2_buckets]]

@@ -12,6 +12,7 @@
  */
 
 import { pipeline, backupPipeline } from "./pipeline/server/api.js";
+import { thought, backupThought } from "./thought/server/api.js";
 
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
@@ -237,6 +238,7 @@ export default {
       const userId = await userFor(request, env);
       if (!userId) return json({ error: "no session" }, 401);
       if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) return pipeline(request, env, url);
+      if (url.pathname === "/api/thought" || url.pathname.startsWith("/api/thought/")) return thought(request, env, url, userId);
 
       if (url.pathname === "/api/state") {
         if (request.method === "GET") return getState(userId, env);
@@ -266,5 +268,6 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(backup(env));
     ctx.waitUntil(backupPipeline(env));
+    ctx.waitUntil(backupThought(env));
   }
 };

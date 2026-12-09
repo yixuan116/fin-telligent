@@ -1,0 +1,30 @@
+/* Train of Thought's own styles. Loaded after the page's stylesheet; it
+   reuses the page's tokens and changes none of its rules. */
+
+/* While it is open it owns the content area; the chat dock stays below. */
+.thought-canvas{display:none}
+body.thought-open .thought-canvas{display:block;position:relative;padding:0;overflow:hidden;min-height:0}
+body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
+.th-board{position:absolute;inset:0}
+
+/* Excalidraw in the page's fonts and palette. */
+.thought-canvas .excalidraw{
+  --ui-font:Jost,system-ui,sans-serif;
+  --color-primary:var(--blue);
+  --color-primary-darker:color-mix(in srgb,var(--blue) 85%,#000);
+  --color-primary-darkest:color-mix(in srgb,var(--blue) 70%,#000);
+  --color-primary-light:color-mix(in srgb,var(--blue) 14%,var(--paper));
+  --color-primary-hover:color-mix(in srgb,var(--blue) 85%,#000);
+  font-family:Jost,system-ui,sans-serif;
+}
+/* No library, help or hint copy. */
+.thought-canvas .excalidraw .default-sidebar-trigger,
+.thought-canvas .excalidraw .sidebar-trigger,
+.thought-canvas .excalidraw .help-icon,
+.thought-canvas .excalidraw .HintViewer,
+.thought-canvas .excalidraw .welcome-screen-center,
+.thought-canvas .excalidraw .welcome-screen-decor{display:none!important}
+
+/* "Saved": quiet, muted, then gone. */
+.th-saved{position:absolute;right:max(4vw,18px);bottom:14px;margin:0;font-size:12.5px;color:var(--soft);opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:5}
+.th-saved.on{opacity:.85;transition:opacity .2s ease}
