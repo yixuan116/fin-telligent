@@ -11,7 +11,7 @@ body.pipe-open .ticker{display:none!important}
 .pnote{margin:0 0 12px;font-size:13px;color:var(--f-coral)}
 .pnote[hidden]{display:none}
 .pp{max-width:1320px;margin:0 auto}
-.pphead{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap;margin-bottom:16px}
+.pp>.pptitle{margin:0 0 4px}
 .ppctl{display:flex;align-items:center;gap:12px;margin-left:auto}
 .ppadd{color:var(--blue);font-size:14px;min-height:34px;white-space:nowrap}
 .pills{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
@@ -83,7 +83,7 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 @media(max-width:760px){.pcr{display:none}}
 
 /* Search, shared by both views. */
-.psearch{position:relative;max-width:420px;margin:0 0 16px}
+.psearch{position:relative;flex:0 1 420px;min-width:0}
 .psq{width:100%;border:1px solid var(--rule);border-radius:999px;background:var(--paper);padding:8px 36px 8px 16px;font-size:14px;outline:none}
 .psq:focus{border-color:var(--blue)}
 .psx{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:26px;height:26px;color:var(--soft);font-size:17px;line-height:1}
@@ -151,3 +151,14 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .pt tr.open .pem .pent[data-em] .ptag{grid-column:1;justify-self:start;max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .pt tr.open .pem .pent[data-em] .pxx{grid-column:2;grid-row:1}
 .pxh .padc{min-height:0;line-height:inherit}
+
+/* The pinned bar: search, view, + Add person, then the view's pills or
+   chips, on the page colour. The table header pins right under it. */
+.ppbar{position:sticky;top:0;z-index:4;background:var(--bg);padding:12px 0 16px;transition:box-shadow .15s}
+.ppbar.stuck{box-shadow:inset 0 -1px 0 var(--edge)}
+.ppbar1{display:flex;align-items:center;gap:12px 20px;flex-wrap:wrap}
+.pslot{margin-top:14px}.pslot:empty{display:none}
+.pslot .pills,.pslot .ptools{margin-bottom:0}
+.pt thead th{top:var(--pbar-h,0px)}
+@media(min-width:761px){.pt thead th{padding-top:4px}}
+@media(max-width:760px){.psearch{flex:1 1 100%}.ppbar1 .ppctl{margin-left:0}}

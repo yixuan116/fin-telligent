@@ -199,13 +199,20 @@ function draw() {
   if (!shown()) return;
   let pp = body.querySelector(".pp");
   if (!pp) {
-    body.innerHTML = `<div class="pp"><div class="pphead"><h1>Sweet Spot</h1><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div>
-      <div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="pview"></div></div>`;
+    /* The title scrolls away; the bar under it (search, view, + Add
+       person, and the view's own pills or chips) stays pinned. */
+    body.innerHTML = `<div class="pp"><h1 class="pptitle">Sweet Spot</h1>
+      <div class="ppbar"><div class="ppbar1"><div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div><div class="pslot"></div></div><div class="pview"></div></div>`;
     pp = body.querySelector(".pp");
     const inp = pp.querySelector(".psq");
     inp.value = query;
     inp.addEventListener("input", () => { query = inp.value; drawView(); });
     inp.addEventListener("keydown", (e) => { if (e.key === "Escape" && inp.value) { e.preventDefault(); e.stopPropagation(); clearQuery(); } });
+    /* The table header pins right under the bar, at its height. */
+    const bar = pp.querySelector(".ppbar");
+    const fit = () => pp.style.setProperty("--pbar-h", bar.getBoundingClientRect().height + "px");
+    if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
+    fit(); stuck();
   }
   pp.querySelectorAll("[data-pp=view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
   drawView();
@@ -213,9 +220,17 @@ function draw() {
 function drawView() {
   const v = body.querySelector(".pview"); if (!v) return;
   body.querySelector(".psx").hidden = !query;
-  v.innerHTML = view === "org" ? org() : table();
+  const [tools, html] = view === "org" ? org() : table();
+  body.querySelector(".pslot").innerHTML = tools;
+  v.innerHTML = html;
   if (view === "org") requestAnimationFrame(edges); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
 }
+/* A hairline under the bar only while it is pinned. */
+function stuck() {
+  const bar = body.querySelector(".ppbar"); if (!bar) return;
+  bar.classList.toggle("stuck", main.scrollTop > 0 && bar.getBoundingClientRect().top - main.getBoundingClientRect().top < 1);
+}
+main.addEventListener("scroll", stuck, { passive: true });
 function clearQuery() { query = ""; const i = body.querySelector(".psq"); if (i) { i.value = ""; i.focus(); } drawView(); }
 /* Case-insensitive, on name, title, company, work emails and what they are hiring for. */
 function matches(p) {
@@ -271,7 +286,7 @@ function table() {
   const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
-  return `<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div><div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  return [`<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
 }
 
 /* ---- column widths: drag a header edge, double-click it to reset ----
@@ -478,7 +493,7 @@ function org() {
   const shownCos = new Set(cos.map((c) => c[0]).filter((k) => !hidden.has(k)));
   const recs = P.people.filter((p) => p.role_type === "recruiter" && (shownCos.has(norm(p.company)) || !cos.some((c) => c[0] === norm(p.company))) && matches(p)).sort(bySort);
   const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(face).join("")}</div></section>` : "";
-  return `${chips ? `<div class="pills" role="group" aria-label="Companies">${chips}</div>` : ""}<div class="otrees">${trees}</div>${lane}`;
+  return [chips ? `<div class="pills" role="group" aria-label="Companies">${chips}</div>` : "", `<div class="otrees">${trees}</div>${lane}`];
 }
 /* Lines are drawn after layout, from where the cards actually landed. */
 function edges() {
