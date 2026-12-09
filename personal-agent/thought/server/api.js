@@ -272,6 +272,11 @@ export async function thought(request, env, url, userId) {
       const { scene } = await readScene(env, page.r2_key);
       return json({ page: pageOut(page), scene });
     }
+    /* Only the version, for devices checking every few seconds. */
+    if (parts.length === 3 && parts[2] === "version" && m === "GET") {
+      const page = await livePage(env, userId, id);
+      return page ? json({ updated_at: page.updated_at }) : json({ error: "not found" }, 404);
+    }
     if (parts.length === 3 && parts[2] === "scene" && m === "PUT") {
       const raw = await request.text();
       if (raw.length > MAX_SCENE_BYTES) return json({ error: "This page is too large to save." }, 413);

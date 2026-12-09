@@ -27,6 +27,8 @@ const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 2000;
+const PULL_EVERY = 5000;
+const NORMAL_FONT = 2;   // Excalidraw's "Normal" family; new text uses it, old text keeps its own
 const store = {
   get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
@@ -227,7 +229,7 @@ function mount(scene) {
   const initialData = {
     elements: scene.elements || [],
     files: scene.files || {},
-    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: false },
+    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: false, currentItemFontFamily: NORMAL_FONT },
     scrollToContent: true
   };
   /* Menu: only the drawing's own items. No library, collaboration,
@@ -282,7 +284,7 @@ function show(scene) {
   const fresh = Object.values(scene.files || {});
   knownFiles = new Set(Object.keys(scene.files || {}));
   if (fresh.length) xapi.addFiles(fresh);
-  xapi.updateScene({ elements: scene.elements || [], appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper() } });
+  xapi.updateScene({ elements: scene.elements || [], appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT } });
   if (xapi.history && xapi.history.clear) xapi.history.clear();
   const els = xapi.getSceneElements();
   if (els.length) xapi.scrollToContent(els, { fitToContent: false });
@@ -296,7 +298,7 @@ function onChange(elements, appState) {
   /* A pencil switches Excalidraw to pen mode, where a finger only pans.
      Fingers draw here too, so pen mode is turned straight back off. */
   if (appState && appState.penMode && xapi) setTimeout(() => xapi && xapi.updateScene({ appState: { penMode: false } }), 0);
-  if (!ready || switching) return;   /* a drawing being loaded is not a change */
+  if (!ready || switching || applying) return;   /* a drawing being loaded is not a change */
   const v = sceneVersion();
   if (v === seenVersion) return;
   seenVersion = v;
@@ -372,6 +374,51 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("focus", refresh);
 window.addEventListener("pagehide", flush);
 window.addEventListener("online", () => { if (dirty) schedule(0); else refresh(); });
+
+/* ---- pulling another device's strokes, every few seconds ----
+   While the tab is open and the page is visible, ask only for the open
+   page's version; when the server's is newer, fetch the drawing and merge
+   it in by element, the higher version winning (the server's own rule), so
+   strokes not yet sent from here stay. Never in the middle of a stroke or
+   while text is being typed: it waits until the pen or finger lifts. */
+let applying = false, pulling = false, pullWaiting = null;
+const downPointers = new Set();
+board.addEventListener("pointerdown", (e) => downPointers.add(e.pointerId), true);
+const lift = (e) => { downPointers.delete(e.pointerId); if (!downPointers.size && pullWaiting) { const w = pullWaiting; pullWaiting = null; setTimeout(() => applyPull(w), 60); } };
+window.addEventListener("pointerup", lift, true);
+window.addEventListener("pointercancel", lift, true);
+const busy = () => {
+  if (downPointers.size) return true;
+  const a = xapi && xapi.getAppState();
+  return !!(a && (a.draggingElement || a.editingElement || a.resizingElement || a.multiElement || a.isResizing || a.isRotating || a.selectedElementsAreBeingDragged));
+};
+async function pull() {
+  if (!shown() || document.hidden || !xapi || !cur || !ready || switching || refreshing || saving || pulling) return;
+  pulling = true;
+  const pid = cur.id;
+  try {
+    const v = await api("GET", `/pages/${pid}/version`);
+    if (!cur || cur.id !== pid || !(v.updated_at > base)) return;
+    const got = await api("GET", `/pages/${pid}`);
+    if (!cur || cur.id !== pid || !got.scene) return;
+    applyPull({ pid, scene: got.scene, at: got.page.updated_at });
+  } catch (e) {} finally { pulling = false; }
+}
+function applyPull(w) {
+  if (!xapi || !cur || cur.id !== w.pid || switching) return;
+  if (busy()) { pullWaiting = w; return; }
+  const fresh = Object.values(w.scene.files || {}).filter((f) => !knownFiles.has(f.id));
+  if (fresh.length) { xapi.addFiles(fresh); fresh.forEach((f) => knownFiles.add(f.id)); }
+  const merged = mergeLocal(xapi.getSceneElementsIncludingDeleted(), w.scene.elements);
+  applying = true;
+  try { xapi.updateScene({ elements: merged }); } finally { applying = false; }
+  base = Math.max(base, w.at);
+  /* What this device had unsent stays unsent; otherwise it matches the server. */
+  seenVersion = sceneVersion();
+  if (!dirty) { sentVersion = seenVersion; local(cacheKey(), { ...snapshot(), dirty: false, base, at: Date.now() }); }
+  else copy();
+}
+setInterval(pull, PULL_EVERY);
 
 /* ---- the list of topics and pages ---- */
 let shut = new Set();
