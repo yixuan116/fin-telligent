@@ -14,7 +14,8 @@ and is a single `index.html` with its HTML, CSS and JS inline; no build step.
 - `pii-redaction/` — PII redaction benchmark scatter, cost or speed against leak rate. Everything on screen comes from its own `data.json`, which it fetches, so it needs a local server rather than `file://`; the page edits that config and copies it back out, so a new run is a data change rather than a code change.
 - `scripts/` + `data/` — the daily Nimble price refresh feeding the Shopping Cart; run from the repo root.
 
-The repo is English only, templates included.
+The repo is English only, templates included. One exception: user-facing UI
+copy may be in Chinese; code, comments and commit messages stay English.
 
 ## Browser testing
 
