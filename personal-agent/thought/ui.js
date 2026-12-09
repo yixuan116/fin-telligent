@@ -25,6 +25,7 @@ const KEY_ON = "shsf-thought";
 const KEY_PAGE = "shsf-thought-page";     // last open page on this device: "<user>:<page>"
 const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
+const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 2000;
 const PULL_EVERY = 5000;
@@ -35,6 +36,7 @@ const store = {
 };
 
 let admin = false, on = store.get(KEY_ON) === "1";
+let penOn = store.get(KEY_PEN) === "1";
 const remember = () => store.set(KEY_ON, on ? "1" : "0");
 
 /* ---- its own content area, in the page's canvas slot ---- */
@@ -250,7 +252,7 @@ function mount(scene) {
   const initialData = {
     elements: scene.elements || [],
     files: scene.files || {},
-    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: false, currentItemFontFamily: NORMAL_FONT },
+    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: penOn, penDetected: penOn, currentItemFontFamily: NORMAL_FONT },
     scrollToContent: true
   };
   /* Menu: only the drawing's own items. No library, collaboration,
@@ -318,9 +320,10 @@ function show(scene) {
 let copyTimer = null;
 function onChange(elements, appState) {
   if (tools) tools.sync(appState);
-  /* A pencil switches Excalidraw to pen mode, where a finger only pans.
-     Fingers draw here too, so pen mode is turned straight back off. */
-  if (appState && appState.penMode && xapi) setTimeout(() => xapi && xapi.updateScene({ appState: { penMode: false } }), 0);
+  /* A pencil switches Excalidraw to pen mode: only the pen draws, and fingers
+     and palms pan and pinch-zoom. Mouse drawing is untouched. Remembered on
+     this device, so the next visit starts in pen mode. */
+  if (appState && appState.penMode && !penOn) { penOn = true; store.set(KEY_PEN, "1"); }
   if (!ready || switching || applying) return;   /* a drawing being loaded is not a change */
   const v = sceneVersion();
   if (v === seenVersion) return;
