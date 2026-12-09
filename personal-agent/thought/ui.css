@@ -66,6 +66,35 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .thought-canvas .excalidraw .welcome-screen-center,
 .thought-canvas .excalidraw .welcome-screen-decor{display:none!important}
 
+/* Excalidraw's own top tool bar gives way to ours (toolbar.js); its
+   properties panel, zoom and undo/redo stay as they are. On a phone its
+   tools sit in .App-top-bar, with lock and hand beside them. */
+.thought-canvas .excalidraw .shapes-section,
+.thought-canvas .excalidraw .App-top-bar{display:none!important}
+
+/* Our toolbar: a white card, hairline border, soft corners, the page's greys. */
+.th-tools{position:absolute;left:0;top:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px 4px 2px;box-sizing:border-box;background:var(--paper);border:1px solid var(--edge);border-radius:10px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 18px rgba(0,0,0,.06);color:var(--ink);touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.th-tools.th-dragging{box-shadow:0 2px 4px rgba(0,0,0,.06),0 12px 28px rgba(0,0,0,.12)}
+.th-grip{width:16px;align-self:stretch;min-height:28px;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;border-radius:6px;opacity:.6}
+.th-grip::before{content:"";width:8px;height:16px;background:radial-gradient(circle,var(--soft) 1.2px,transparent 1.5px) 0 0/4px 5.33px}
+.th-grip:hover{opacity:.9}
+.th-dragging .th-grip{cursor:grabbing;opacity:1}
+.th-tool{position:relative;width:36px;height:36px;min-height:36px;padding:0;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;color:var(--ink)}
+.th-tool svg{width:16px;height:16px}
+.th-tool:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.th-tool.th-active{background:color-mix(in srgb,var(--blue) 14%,var(--paper));color:var(--blue)}
+.th-key{position:absolute;right:3px;bottom:1px;font-size:9px;line-height:1;color:var(--soft);opacity:.8}
+.th-div{width:1px;align-self:stretch;margin:6px 4px;background:var(--edge)}
+.th-menu{position:absolute;z-index:6;min-width:200px;padding:6px;background:var(--paper);border:1px solid var(--edge);border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.1)}
+.th-menu[hidden]{display:none}
+.th-mi{display:flex;align-items:center;gap:10px;width:100%;min-height:34px;padding:6px 8px;border-radius:7px;color:var(--ink);font-size:13.5px;text-align:left}
+.th-mi svg{width:16px;height:16px;flex:none}
+.th-mi:hover{background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.th-mi.th-active{background:color-mix(in srgb,var(--blue) 14%,var(--paper));color:var(--blue)}
+.th-mt{flex:1}
+.th-ms{color:var(--soft);font-size:12px}
+@media(max-width:760px){.th-key{display:none}}
+
 /* "Saved": quiet, muted, then gone. */
 .th-saved{position:absolute;right:max(4vw,18px);bottom:14px;margin:0;font-size:12.5px;color:var(--soft);opacity:0;transition:opacity .6s ease;pointer-events:none;z-index:5}
 .th-saved.on{opacity:.85;transition:opacity .2s ease}

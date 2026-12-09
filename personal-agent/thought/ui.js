@@ -128,8 +128,8 @@ let libp = null;
 function lib() {
   if (libp) return libp;
   window.EXCALIDRAW_ASSET_PATH = new URL(VENDOR, location.href).href;
-  const load = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = VENDOR + src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
-  libp = load("react.production.min.js").then(() => load("react-dom.production.min.js")).then(() => load("excalidraw.production.min.js"));
+  const load = (src) => new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = () => rej(new Error("Could not load " + src)); document.head.appendChild(s); });
+  libp = load(VENDOR + "react.production.min.js").then(() => load(VENDOR + "react-dom.production.min.js")).then(() => load(VENDOR + "excalidraw.production.min.js")).then(() => load("thought/toolbar.js"));
   libp.catch(() => { libp = null; });
   return libp;
 }
@@ -139,6 +139,7 @@ let me = null;          // { userId }
 let tree = { topics: [], pages: [] };
 let cur = null;         // the open page { id, topic_id, title }
 let xapi = null;        // Excalidraw's handle
+let tools = null;       // our toolbar (toolbar.js), in place of Excalidraw's top bar
 let base = 0;           // the server version of the open page this device last had
 let sentVersion = -1;   // scene version the server has from us
 let seenVersion = -1;   // scene version last copied to this device
@@ -241,11 +242,12 @@ function mount(scene) {
   const app = h(X.Excalidraw, {
     initialData,
     langCode: "en",
-    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; xapi.setActiveTool({ type: "freedraw" }); settle(); }, 0); },
+    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; xapi.setActiveTool({ type: "freedraw" }); if (tools) tools.sync(xapi.getAppState()); settle(); }, 0); },
     onChange,
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
   window.ReactDOM.createRoot(board).render(app);
+  if (!tools) tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi });
 }
 /* The drawing just loaded is not a change. */
 function settle() {
@@ -295,6 +297,7 @@ function show(scene) {
 /* ---- saving ---- */
 let copyTimer = null;
 function onChange(elements, appState) {
+  if (tools) tools.sync(appState);
   /* A pencil switches Excalidraw to pen mode, where a finger only pans.
      Fingers draw here too, so pen mode is turned straight back off. */
   if (appState && appState.penMode && xapi) setTimeout(() => xapi && xapi.updateScene({ appState: { penMode: false } }), 0);
