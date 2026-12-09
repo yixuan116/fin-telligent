@@ -5,13 +5,27 @@
 .thought-canvas{display:none}
 body.thought-open .thought-canvas{display:block;position:relative;padding:0;overflow:hidden;min-height:0}
 body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
-.th-board{position:absolute;inset:0 0 0 var(--th-w)}
+.th-board{position:absolute;inset:var(--th-top,0px) 0 0 var(--th-w)}
 .thought-canvas{--th-w:216px;--th-rail:40px}
+
+/* The banner: the Calendar ticker's slot, height and light blue, standing
+   still. Built like the ticker (13px line, 9px above and below, the theme
+   line's serif italic) so the two are the same height. */
+.th-banner{position:absolute;left:0;right:0;top:0;z-index:11;display:block;text-align:center;padding:9px 48px;background:var(--tick-bg);color:var(--tick-ink);font-size:13px;letter-spacing:.02em;white-space:nowrap;overflow:hidden}
+.th-btext{font:italic 500 16px/1 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--tick-ink);overflow:hidden;text-overflow:ellipsis}
+.th-bfold,.th-bshow{color:var(--tick-ink);display:flex;align-items:center;justify-content:center;padding:0}
+.th-bfold{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:30px;height:28px;min-height:0;border-radius:7px;opacity:.45}
+.th-bfold:hover,.th-bshow:hover{opacity:.8}
+.th-bfold::before,.th-bshow::before{content:"";width:6px;height:6px;border-left:1.4px solid currentColor;border-top:1.4px solid currentColor;transform:translateY(2px) rotate(45deg)}
+.th-bshow{display:none;position:absolute;top:0;right:10px;z-index:11;width:48px;height:16px;min-height:0;background:var(--tick-bg);border-radius:0 0 8px 8px;opacity:.6}
+.th-bshow::before{transform:translateY(-2px) rotate(225deg)}
+.thought-canvas.th-nobanner .th-banner{display:none}
+.thought-canvas.th-nobanner .th-bshow{display:flex}
 
 /* Topics and pages: a slim list on the left. Folded away, a narrow rail
    keeps the one button that brings it back; on a phone it is a drawer. */
-.th-list{position:absolute;left:0;top:0;bottom:0;width:var(--th-w);box-sizing:border-box;overflow:auto;padding:10px 8px 24px 12px;border-right:1px solid var(--edge);background:var(--bg);z-index:10;font-size:14px}
-.th-rail{display:none;position:absolute;left:0;top:0;bottom:0;width:var(--th-rail);box-sizing:border-box;border-right:1px solid var(--edge);background:var(--bg);z-index:9;justify-content:center;padding-top:10px}
+.th-list{position:absolute;left:0;top:var(--th-top,0px);bottom:0;width:var(--th-w);box-sizing:border-box;overflow:auto;padding:10px 8px 24px 12px;border-right:1px solid var(--edge);background:var(--bg);z-index:10;font-size:14px}
+.th-rail{display:none;position:absolute;left:0;top:var(--th-top,0px);bottom:0;width:var(--th-rail);box-sizing:border-box;border-right:1px solid var(--edge);background:var(--bg);z-index:9;justify-content:center;padding-top:10px}
 .thought-canvas.th-folded{--th-w:var(--th-rail)}
 .thought-canvas.th-folded .th-list{display:none}
 .thought-canvas.th-folded .th-rail{display:flex}
@@ -19,7 +33,6 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .th-open:hover,.th-fold:hover{background:var(--wash);color:var(--ink)}
 .th-open span::before{content:"\203A"}
 .th-fold span::before{content:"\2039"}
-.th-motto{margin:2px 0 8px 6px;font:italic 400 13.5px/1.4 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--soft);letter-spacing:.04em}
 .th-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
 .th-add,.th-addp{color:var(--soft);font-size:13px;padding:4px 6px;border-radius:7px;text-align:left}
 .th-add:hover,.th-addp:hover{color:var(--blue);background:var(--wash)}

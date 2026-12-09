@@ -42,10 +42,30 @@ const main = document.createElement("main");
 main.className = "canvas thought-canvas";
 main.id = "thought-canvas";
 main.setAttribute("aria-label", "Train of Thought");
-main.innerHTML = `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
+main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext" lang="zh">手写不丢失，想法不迷路</span><button type="button" class="th-bfold" aria-label="Hide the banner" aria-expanded="true"></button></div>`
+  + `<button type="button" class="th-bshow" aria-label="Show the banner" aria-expanded="false"></button>`
+  + `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
   + `<nav class="th-list" aria-label="Topics and pages"></nav>`
   + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`;
 $("#canvas").after(main);
+/* ---- the banner: in the ticker's place, folded or open as last left on this device ---- */
+const KEY_BANNER = "shsf-thought-banner";
+const banner = $(".th-banner", main);
+function setBanner(open, keep) {
+  main.classList.toggle("th-nobanner", !open);
+  if (keep) store.set(KEY_BANNER, open ? "1" : "0");
+  fitBanner();
+}
+/* Everything below starts where the banner ends. */
+function fitBanner() {
+  const v = main.classList.contains("th-nobanner") ? "0px" : banner.offsetHeight + "px";
+  if (main.style.getPropertyValue("--th-top") !== v) main.style.setProperty("--th-top", v);
+}
+/* A frame later, so moving the canvas is never part of this observer's own round. */
+new ResizeObserver(() => requestAnimationFrame(fitBanner)).observe(banner);
+$(".th-bfold", main).addEventListener("click", () => setBanner(false, true));
+$(".th-bshow", main).addEventListener("click", () => setBanner(true, true));
+setBanner(store.get(KEY_BANNER) !== "0", false);
 const board = $(".th-board", main), savedEl = $(".th-saved", main), listEl = $(".th-list", main), openBtn = $(".th-open", main);
 
 /* ---- the tab ----
@@ -455,7 +475,7 @@ function renderList() {
   const title = (kind, x) => renaming && renaming.kind === kind && renaming.id === x.id
     ? `<span class="th-edit"><input class="th-name" value="${esc(x.title)}" aria-label="Title" maxlength="200"><button type="button" class="th-del" data-del="${kind}:${x.id}">Delete</button></span>`
     : null;
-  listEl.innerHTML = `<p class="th-motto" lang="zh">手写不丢失，想法不迷路</p><div class="th-lhead"><button type="button" class="th-add" data-add-topic>+ Topic</button><button type="button" class="th-fold" aria-label="Hide pages"><span></span></button></div>`
+  listEl.innerHTML = `<div class="th-lhead"><button type="button" class="th-add" data-add-topic>+ Topic</button><button type="button" class="th-fold" aria-label="Hide pages"><span></span></button></div>`
     + `<ul class="th-topics">${tree.topics.map((t) => {
       const open = !shut.has(t.id), ps = pagesOf(t.id);
       return `<li class="th-topic${open ? " th-open-topic" : ""}">`
