@@ -437,6 +437,15 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .tk .dd{font-style:normal;font-size:12px;color:var(--soft);white-space:nowrap}
 .donel{margin-top:22px}.donel .dn{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--rule);font-size:15px}.donel .dn b{color:var(--blue);font-weight:500}
 .tk .x{color:var(--soft);opacity:0;font-size:18px;width:28px;height:28px}.tk:hover .x{opacity:1}
+/* A list split by agent: each a group with its own bar, folding shut. */
+.agrp{border-top:1px solid var(--edge);margin-top:26px;padding-top:4px}
+.agh{display:flex;align-items:baseline;gap:12px;width:100%;text-align:left;padding:12px 0 2px;min-height:44px}
+.agh .agn{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;color:var(--ink)}
+.agh .agc{font-size:13px;color:var(--soft);margin-left:auto;white-space:nowrap}
+.agh .agv{width:8px;height:8px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
+.agrp.agshut .agv{transform:rotate(-45deg)}
+.tasks .agrp .prog{margin:8px 0 0}
+.agb h4:first-child{margin-top:20px}
 .addtk{border:0;border-bottom:1px solid var(--rule);background:none;font-size:15px;padding:10px 0;width:100%;outline:none;margin-top:18px}
 .dock.drag{box-shadow:inset 0 0 0 2px var(--blue)}
 .day .n{font-size:14px;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;margin:-3px 0 0 -4px}
@@ -1353,6 +1362,9 @@ let tgroup='section',tsort='newest',tfirst='todo';
 try{const g=localStorage.getItem(TGROUP);if(g==='status'||g==='section')tgroup=g;
  const o=localStorage.getItem(TSORT);if(o==='oldest'||o==='newest')tsort=o;
  const f=localStorage.getItem(TFIRST);if(f==='done'||f==='todo')tfirst=f}catch(e){}
+/* Which agent groups are shut, per device: {"canvas|index": true}. */
+const TSHUT='shsf-tagent-shut';
+let tshut={};try{const x=JSON.parse(localStorage.getItem(TSHUT)||'{}');if(x&&typeof x==='object'&&!Array.isArray(x))tshut=x}catch(e){}
 const setTaskView=(k,v)=>{
  if(k==='g'){if(v===tgroup)return;tgroup=v;try{localStorage.setItem(TGROUP,v)}catch(e){}}
  else if(k==='f'){if(v===tfirst)return;tfirst=v;try{localStorage.setItem(TFIRST,v)}catch(e){}}
@@ -1381,20 +1393,34 @@ function taskOrder(list){
 function renderTasks(c){
  const L=S.tasks[c.id]=S.tasks[c.id]||[],n=L.length,d=L.filter(t=>t.done).length;
  const line=t=>`<label class="tk${t.done?' done':''}"><input type="checkbox" data-tk="${t.id}" ${t.done?'checked':''}><span>${esc(t.text)}</span>${t.done&&t.doneAt?`<em class="dd">${fromKey(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</em>`:''}<button class="x" data-rmtk="${t.id}" aria-label="Remove">×</button></label>`;
- const todo=['To do',taskSort(L.filter(t=>!t.done))],fin=['Done',taskSort(L.filter(t=>t.done))];
- const blocks=tgroup==='status'
-  ? (tfirst==='done'?[fin,todo]:[todo,fin])
-    .filter(([,list])=>list.length).map(([g,list])=>`<h4>${g}</h4>${list.map(line).join('')}`).join('')
-  : [...new Set(L.map(t=>t.group||''))]
-    .map(g=>`${g?`<h4>${esc(g)}</h4>`:''}${taskOrder(L.filter(t=>(t.group||'')===g)).map(line).join('')}`).join('');
+ /* One list's sections (or To do / Done), with the toggles applied. */
+ const blocksOf=L=>{
+  const todo=['To do',taskSort(L.filter(t=>!t.done))],fin=['Done',taskSort(L.filter(t=>t.done))];
+  return tgroup==='status'
+   ? (tfirst==='done'?[fin,todo]:[todo,fin])
+     .filter(([,list])=>list.length).map(([g,list])=>`<h4>${g}</h4>${list.map(line).join('')}`).join('')
+   : [...new Set(L.map(t=>t.group||''))]
+     .map(g=>`${g?`<h4>${esc(g)}</h4>`:''}${taskOrder(L.filter(t=>(t.group||'')===g)).map(line).join('')}`).join('');
+ };
+ /* A canvas that names agents is read one agent at a time. A task with no
+    agent (or one no longer listed) belongs to the first; a canvas with no
+    agents reads as one list, as it always has. */
+ const ags=Array.isArray(c.agents)&&c.agents.length?c.agents:null;
+ const pct=(a,b)=>b?Math.round(a/b*100):0;
+ const blocks=!ags?blocksOf(L)+'<input class="addtk" id="addtk" placeholder="+ Task">'
+  :ags.map((a,i)=>{
+   const M=L.filter(t=>(ags.includes(t.agent)?t.agent:ags[0])===a),md=M.filter(t=>t.done).length,shut=!!tshut[c.id+'|'+i];
+   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(a)}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span></button>
+    <div class="prog"><i style="width:${pct(md,M.length)}%"></i></div>
+    ${shut?'':`<div class="agb">${blocksOf(M)}<input class="addtk" data-agent="${i}" placeholder="+ Task"></div>`}</section>`;
+  }).join('');
  $('#canvas').innerHTML=`<div class="tasks"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done</p>
  <div class="tsw">
   <div class="seg" role="group" aria-label="Group by"><button data-tg="section" aria-pressed="${tgroup==='section'}">Section</button><button data-tg="status" aria-pressed="${tgroup==='status'}">Status</button></div>
   <div class="seg" role="group" aria-label="What comes first"><button data-tf="todo" aria-pressed="${tfirst==='todo'}">To do first</button><button data-tf="done" aria-pressed="${tfirst==='done'}">Done first</button></div>
   <div class="seg" role="group" aria-label="Sort by"><button data-ts="newest" aria-pressed="${tsort==='newest'}">Newest</button><button data-ts="oldest" aria-pressed="${tsort==='oldest'}">Oldest</button></div>
  </div>
- ${blocks}
- <input class="addtk" id="addtk" placeholder="+ Task"></div>`;
+ ${blocks}</div>`;
 }
 /* ---- a page you write on ----
    Blocks in a list: a kind, some text, sometimes a picture. That is the
@@ -2042,7 +2068,13 @@ $('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-tg],
  ev.preventDefault();ev.stopPropagation();
  setTaskView(b.dataset.tg?'g':b.dataset.tf?'f':'s',b.dataset.tg||b.dataset.tf||b.dataset.ts)},true);
 $('#canvas').addEventListener('click',ev=>{const x=ev.target.closest('[data-rmtk]');if(!x)return;ev.preventDefault();ev.stopPropagation();S.tasks[S.active]=(S.tasks[S.active]||[]).filter(t=>t.id!==+x.dataset.rmtk);save();render()},true);
-$('#canvas').addEventListener('keydown',ev=>{if(ev.target.id!=='addtk'||ev.key!=='Enter')return;const v=ev.target.value.trim();if(!v)return;(S.tasks[S.active]=S.tasks[S.active]||[]).push({id:nid(),group:'',text:v.slice(0,160),done:false});save();render();$('#addtk').focus()},true);
+$('#canvas').addEventListener('keydown',ev=>{const inp=ev.target;if(!inp.classList||!inp.classList.contains('addtk')||ev.key!=='Enter')return;const v=inp.value.trim();if(!v)return;
+ /* Typed into an agent's group, the task is that agent's; the first group's need no mark. */
+ const ai=inp.dataset.agent,c=S.canvases.find(x=>x.id===S.active),ag=ai!=null&&+ai>0&&c&&Array.isArray(c.agents)?c.agents[+ai]:null;
+ const t={id:nid(),group:'',text:v.slice(0,160),done:false};if(ag)t.agent=ag;
+ (S.tasks[S.active]=S.tasks[S.active]||[]).push(t);save();render();const f=ai!=null?document.querySelector(`.addtk[data-agent="${ai}"]`):$('#addtk');if(f)f.focus()},true);
+$('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-agt]');if(!b)return;ev.preventDefault();ev.stopPropagation();
+ const k=S.active+'|'+b.dataset.agt;if(tshut[k])delete tshut[k];else tshut[k]=true;try{localStorage.setItem(TSHUT,JSON.stringify(tshut))}catch(e){}render()},true);
 /* ---- photos ----
    The phone shrinks the picture before it leaves: a day's photo is a
    record, not a print, so 1280px of JPEG is plenty and it fits in the
