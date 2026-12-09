@@ -10,18 +10,29 @@
  * undo brings the hand-drawn stroke back.
  */
 (() => {
-const HOLD_MS = 450;     // still this long before lifting
-const STILL_PX = 4;      // moving less than this (screen px) counts as still
+const HOLD_MS = 500;     // held this long within STILL_PX of one spot
+const STILL_PX = 6;      // CSS px: jitter and pressure changes inside this are still a hold
+const TAIL_PX = 8;       // scene px: the cluster a hold leaves at the end of the stroke
 
 /** What a stroke is close to: null, or { kind: "line" | "ellipse" | "rectangle", ... } in scene coordinates. */
 function classify(el) {
-  const P = (el.points || []).map(([x, y]) => [el.x + x, el.y + y]);
+  let P = (el.points || []).map(([x, y]) => [el.x + x, el.y + y]);
+  /* The hold leaves a cluster of tiny moves at the end (the "blob"):
+     everything within TAIL_PX of the last point is one point. */
+  const n = P.length - 1;
+  let e = n;
+  while (e > 1 && Math.hypot(P[e - 1][0] - P[n][0], P[e - 1][1] - P[n][1]) <= TAIL_PX) e--;
+  P = P.slice(0, e + 1);
   if (P.length < 5) return null;
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, len = 0;
-  P.forEach(([x, y], i) => {
+  P.forEach(([x, y]) => {
     minx = Math.min(minx, x); miny = Math.min(miny, y); maxx = Math.max(maxx, x); maxy = Math.max(maxy, y);
-    if (i) len += Math.hypot(x - P[i - 1][0], y - P[i - 1][1]);
   });
+  /* Path length, with wobble under 2 px left out. */
+  for (let i = 1, q = P[0]; i < P.length; i++) {
+    const step = Math.hypot(P[i][0] - q[0], P[i][1] - q[1]);
+    if (step >= 2 || i === P.length - 1) { len += step; q = P[i]; }
+  }
   const w = maxx - minx, h = maxy - miny, big = Math.max(w, h);
   if (Math.hypot(w, h) < 16) return null;
   const [ax, ay] = P[0], [bx, by] = P[P.length - 1], d = Math.hypot(bx - ax, by - ay);
@@ -57,21 +68,30 @@ function classify(el) {
 }
 
 function attach({ board, api }) {
-  let s = null;   // the stroke being watched
+  /* The stroke being watched. Real pens and fingers keep sending tiny moves
+     and pressure changes while held, so a hold is the pointer staying
+     within STILL_PX of one spot for HOLD_MS, whatever else it reports. The
+     timer marks the hold while the pen is still down; lifting applies it.
+     Moving on past STILL_PX after a hold (a pause mid-writing) unmarks it. */
+  let s = null;
+  const arm = () => { clearTimeout(s.timer); const me = s; s.timer = setTimeout(() => { if (s === me) s.held = true; }, HOLD_MS); };
   board.addEventListener("pointerdown", (e) => {
     const x = api();
-    if (!x || !e.isPrimary || s) { s = null; return; }
+    if (s) { clearTimeout(s.timer); s = null; }
+    if (!x || !e.isPrimary) return;
     if (x.getAppState().activeTool.type !== "freedraw") return;
-    s = { id: e.pointerId, ax: e.clientX, ay: e.clientY, at: performance.now(), before: new Set(x.getSceneElementsIncludingDeleted().map((el) => el.id)) };
+    s = { id: e.pointerId, ax: e.clientX, ay: e.clientY, held: false, timer: null, before: new Set(x.getSceneElementsIncludingDeleted().map((el) => el.id)) };
+    arm();
   }, true);
   window.addEventListener("pointermove", (e) => {
     if (!s) return;
-    if (e.pointerId !== s.id) { if (e.buttons) s = null; return; }   // a second finger: a gesture, not a stroke
-    if (Math.hypot(e.clientX - s.ax, e.clientY - s.ay) > STILL_PX) { s.ax = e.clientX; s.ay = e.clientY; s.at = performance.now(); }
+    if (e.pointerId !== s.id) { if (e.buttons) { clearTimeout(s.timer); s = null; } return; }   // a second finger: a gesture, not a stroke
+    if (Math.hypot(e.clientX - s.ax, e.clientY - s.ay) > STILL_PX) { s.ax = e.clientX; s.ay = e.clientY; s.held = false; arm(); }
   }, true);
   const lift = (e) => {
     if (!s || e.pointerId !== s.id) return;
-    const held = e.type === "pointerup" && performance.now() - s.at >= HOLD_MS, before = s.before;
+    clearTimeout(s.timer);
+    const held = s.held, before = s.before;
     s = null;
     /* After the editor has finished the stroke itself. */
     if (held) setTimeout(() => shape(before), 40);
