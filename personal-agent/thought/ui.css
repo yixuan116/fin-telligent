@@ -5,7 +5,48 @@
 .thought-canvas{display:none}
 body.thought-open .thought-canvas{display:block;position:relative;padding:0;overflow:hidden;min-height:0}
 body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
-.th-board{position:absolute;inset:0}
+.th-board{position:absolute;inset:0 0 0 var(--th-w)}
+.thought-canvas{--th-w:216px;--th-rail:40px}
+
+/* Topics and pages: a slim list on the left. Folded away, a narrow rail
+   keeps the one button that brings it back; on a phone it is a drawer. */
+.th-list{position:absolute;left:0;top:0;bottom:0;width:var(--th-w);box-sizing:border-box;overflow:auto;padding:10px 8px 24px 12px;border-right:1px solid var(--edge);background:var(--bg);z-index:10;font-size:14px}
+.th-rail{display:none;position:absolute;left:0;top:0;bottom:0;width:var(--th-rail);box-sizing:border-box;border-right:1px solid var(--edge);background:var(--bg);z-index:9;justify-content:center;padding-top:10px}
+.thought-canvas.th-folded{--th-w:var(--th-rail)}
+.thought-canvas.th-folded .th-list{display:none}
+.thought-canvas.th-folded .th-rail{display:flex}
+.th-open,.th-fold{width:30px;height:30px;border-radius:8px;color:var(--soft);display:inline-flex;align-items:center;justify-content:center;font-size:18px;line-height:1}
+.th-open:hover,.th-fold:hover{background:var(--wash);color:var(--ink)}
+.th-open span::before{content:"\203A"}
+.th-fold span::before{content:"\2039"}
+.th-lhead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+.th-add,.th-addp{color:var(--soft);font-size:13px;padding:4px 6px;border-radius:7px;text-align:left}
+.th-add:hover,.th-addp:hover{color:var(--blue);background:var(--wash)}
+.th-topics,.th-pages{list-style:none;margin:0;padding:0}
+.th-topic{margin-top:6px}
+.th-trow{display:flex;align-items:center;gap:2px;min-height:32px}
+.th-caret{width:22px;height:28px;flex:none;color:var(--soft);border-radius:6px;display:inline-flex;align-items:center;justify-content:center}
+.th-caret::before{content:"";width:6px;height:6px;border-right:1.4px solid currentColor;border-bottom:1.4px solid currentColor;transform:rotate(-45deg);transition:transform .15s ease}
+.th-caret[aria-expanded=true]::before{transform:rotate(45deg) translate(-1px,-1px)}
+.th-tname,.th-page{flex:1;min-width:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 6px;border-radius:7px;color:var(--ink)}
+.th-tname{font-weight:500}
+.th-tname:hover,.th-page:hover{background:var(--wash)}
+.th-pages{padding-left:22px}
+.th-pages li{display:flex}
+.th-page{color:var(--soft);font-size:13.5px;min-height:30px}
+.th-page.th-on{color:var(--blue);background:var(--wash)}
+.th-edit{flex:1;min-width:0;display:flex;align-items:center;gap:4px}
+.th-name{flex:1;min-width:0;font:inherit;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:7px;padding:4px 6px}
+.th-name:focus{outline:none;border-color:var(--blue)}
+.th-del{flex:none;color:var(--f-coral);font-size:12px;padding:3px 6px;border-radius:7px;white-space:nowrap}
+.th-del:hover,.th-del.sure{background:color-mix(in srgb,var(--f-coral) 12%,transparent)}
+
+@media(max-width:760px){
+  .thought-canvas,.thought-canvas.th-folded{--th-w:var(--th-rail)}
+  .thought-canvas .th-rail,.thought-canvas.th-folded .th-rail{display:flex}
+  .thought-canvas .th-list{display:none;width:min(280px,84vw);box-shadow:8px 0 32px rgba(0,0,0,.12)}
+  .thought-canvas.th-drawer .th-list{display:block}
+}
 
 /* Excalidraw in the page's fonts and palette. */
 .thought-canvas .excalidraw{

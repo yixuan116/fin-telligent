@@ -1,36 +1,50 @@
 /**
- * Train of Thought, front end: one hand-drawn page, admin only.
+ * Train of Thought, front end: hand-drawn pages in topics, admin only.
  *
  * Adds its tab to the tab bar and draws into a content area of its own
  * beside the page's #canvas; the chat dock below is untouched. It talks
  * only to /api/thought/*. Excalidraw (MIT, vendored in ./vendor) is loaded
  * the first time the tab opens, so nobody else's page grows.
  *
+ * A slim list on the left holds the topics, each with its pages. One page
+ * is open at a time, in one Excalidraw that is handed the next page's
+ * drawing when another page is chosen.
+ *
  * Strokes are never lost: every change is copied to this device
- * (IndexedDB) before it is sent, sent about 2 seconds after the last one,
- * and retried until the server has it. The server is the record: coming
- * back to the tab first sends what is unsent, then loads anything newer.
- * A device's copy is only ever sent to the account it was made for, and
- * only if it holds unsent work; it never seeds an account.
+ * (IndexedDB, one record per account and page) before it is sent, sent
+ * about 2 seconds after the last one, and retried until the server has it.
+ * The server is the record: coming back to the tab first sends what is
+ * unsent, for every page, then loads anything newer. A device's copy is
+ * only ever sent to the account it was made for, and only if it holds
+ * unsent work; it never seeds an account.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
+const esc = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const KEY_ON = "shsf-thought";
+const KEY_PAGE = "shsf-thought-page";     // last open page on this device: "<user>:<page>"
+const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
+const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 2000;
+const store = {
+  get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} }
+};
 
-let admin = false, on = false;
-try { on = localStorage.getItem(KEY_ON) === "1"; } catch (e) {}
-const remember = () => { try { localStorage.setItem(KEY_ON, on ? "1" : "0"); } catch (e) {} };
+let admin = false, on = store.get(KEY_ON) === "1";
+const remember = () => store.set(KEY_ON, on ? "1" : "0");
 
 /* ---- its own content area, in the page's canvas slot ---- */
 const main = document.createElement("main");
 main.className = "canvas thought-canvas";
 main.id = "thought-canvas";
 main.setAttribute("aria-label", "Train of Thought");
-main.innerHTML = `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`;
+main.innerHTML = `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
+  + `<nav class="th-list" aria-label="Topics and pages"></nav>`
+  + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`;
 $("#canvas").after(main);
-const board = $(".th-board", main), savedEl = $(".th-saved", main);
+const board = $(".th-board", main), savedEl = $(".th-saved", main), listEl = $(".th-list", main), openBtn = $(".th-open", main);
 
 /* ---- the tab ----
    It carries a data-id so that whatever closes on a click of a canvas tab
@@ -95,6 +109,17 @@ async function local(key, value) {
     });
   } catch (e) { return undefined; }
 }
+/** Every record of this account: [key, value] pairs. */
+async function localAll(userId) {
+  try {
+    const d = await idb();
+    return await new Promise((res, rej) => {
+      const out = [], q = d.transaction("pages", "readonly").objectStore("pages").openCursor();
+      q.onsuccess = () => { const c = q.result; if (!c) return res(out); if (String(c.key).startsWith(userId + ":")) out.push([c.key, c.value]); c.continue(); };
+      q.onerror = () => rej(q.error);
+    });
+  } catch (e) { return []; }
+}
 
 /* ---- loading the drawing library, once ---- */
 let libp = null;
@@ -107,20 +132,24 @@ function lib() {
   return libp;
 }
 
-/* ---- the page ---- */
-let me = null;          // { userId, page }
+/* ---- state ---- */
+let me = null;          // { userId }
+let tree = { topics: [], pages: [] };
+let cur = null;         // the open page { id, topic_id, title }
 let xapi = null;        // Excalidraw's handle
-let base = 0;           // the server version this device last had
+let base = 0;           // the server version of the open page this device last had
 let sentVersion = -1;   // scene version the server has from us
 let seenVersion = -1;   // scene version last copied to this device
-let dirty = false, saving = false, timer = null, retry = null, backoff = 3000, ready = false;
+let dirty = false, saving = false, timer = null, retry = null, backoff = 3000, ready = false, switching = false;
 let knownFiles = new Set();
-const cacheKey = () => me && `${me.userId}:${me.page.id}`;
+const keyOf = (pageId) => `${me.userId}:${pageId}`;
+const cacheKey = () => me && cur && keyOf(cur.id);
 const sceneVersion = () => xapi ? window.ExcalidrawLib.getSceneVersion(xapi.getSceneElementsIncludingDeleted()) : -1;
 const paper = () => {
   const c = getComputedStyle(document.body).backgroundColor, m = c.match(/\d+/g);
   return m ? "#" + m.slice(0, 3).map((x) => (+x).toString(16).padStart(2, "0")).join("") : "#ffffff";
 };
+const pageById = (id) => tree.pages.find((p) => p.id === id);
 
 let starting = null;
 function start() {
@@ -128,37 +157,68 @@ function start() {
   if (starting) return;
   starting = (async () => {
     try {
-      const [, home] = await Promise.all([lib(), api("GET", "")]);
-      me = home;
-      /* Unsent work from this device for this account goes up first. */
-      const cached = await local(cacheKey());
-      if (cached && cached.dirty) {
-        try { await api("PUT", `/pages/${me.page.id}/scene`, { elements: cached.elements, appState: cached.appState, files: cached.files }); await local(cacheKey(), { ...cached, dirty: false }); }
-        catch (e) { /* kept on the device; it goes up with the next save */ }
-      }
-      const got = await api("GET", `/pages/${me.page.id}`);
-      base = got.page.updated_at;
-      let scene = got.scene;
-      const stillUnsent = (await local(cacheKey()) || {}).dirty;
-      if (stillUnsent) {
-        /* The server could not be reached: draw from the server's copy and
-           this device's unsent strokes together, and keep trying. */
-        scene = { ...scene, elements: mergeLocal(scene.elements, cached.elements), files: { ...(scene.files || {}), ...(cached.files || {}) } };
-        dirty = true;
-      }
-      mount(scene);
-      if (dirty) schedule(0);
+      const [, t] = await Promise.all([lib(), api("GET", "/tree")]);
+      me = { userId: t.userId }; tree = t;
+      const last = store.get(KEY_PAGE) || "";
+      const want = last.startsWith(me.userId + ":") ? Number(last.slice(me.userId.length + 1)) : null;
+      cur = pageById(want) || tree.pages[0];
+      store.set(KEY_PAGE, keyOf(cur.id));
+      openTopic(cur.topic_id);
+      renderList();
+      const got = await loadScene(cur.id);
+      mount(got.scene);
+      pushPending();
     } catch (e) {
       starting = null;
       showSaved(e.status === 404 ? "" : "Offline. Drawing is kept on this device.", true);
     }
   })();
 }
+
+/** A page's drawing: its unsent strokes on this device go up first; if
+    the server cannot be reached they are drawn in with the server's copy
+    and kept for the next save. */
+async function loadScene(pageId) {
+  const key = keyOf(pageId);
+  const cached = await local(key);
+  if (cached && cached.dirty) {
+    try { await api("PUT", `/pages/${pageId}/scene`, { elements: cached.elements, appState: cached.appState, files: cached.files }); await local(key, { ...cached, dirty: false }); }
+    catch (e) { /* kept on the device; it goes up with the next save */ }
+  }
+  let scene, got = null;
+  try { got = await api("GET", `/pages/${pageId}`); scene = got.scene; base = got.page.updated_at; }
+  catch (e) {
+    if (e.status === 404) throw e;
+    /* Offline: this device's last copy of the page, if it has one. */
+    scene = cached ? { elements: cached.elements, appState: cached.appState, files: cached.files } : { elements: [], appState: {}, files: {} };
+    base = cached ? cached.base || 0 : 0;
+    dirty = !!(cached && cached.dirty);
+    return { scene };
+  }
+  const stillUnsent = (await local(key) || {}).dirty;
+  dirty = !!stillUnsent;
+  if (stillUnsent) scene = { ...scene, elements: mergeLocal(scene.elements, cached.elements), files: { ...(scene.files || {}), ...(cached.files || {}) } };
+  return { scene };
+}
 /* The same rule as the server's: per element, the higher version. */
 function mergeLocal(a, b) {
   const m = new Map((a || []).map((e) => [e.id, e]));
   (b || []).forEach((e) => { const c = m.get(e.id); if (!c || (e.version || 0) >= (c.version || 0)) m.set(e.id, e); });
   return [...m.values()];
+}
+/** Unsent work for pages other than the open one goes up too. */
+let pushing = false;
+async function pushPending() {
+  if (!me || pushing) return;
+  pushing = true;
+  try {
+    for (const [key, rec] of await localAll(me.userId)) {
+      if (!rec || !rec.dirty || (cur && key === cacheKey())) continue;
+      const pageId = Number(String(key).slice(me.userId.length + 1));
+      try { await api("PUT", `/pages/${pageId}/scene`, { elements: rec.elements, appState: rec.appState, files: rec.files }); await local(key, { ...rec, dirty: false }); }
+      catch (e) { if (e.status === 404) await local(key, { ...rec, dirty: false, gone: true }); }
+    }
+  } finally { pushing = false; }
 }
 
 function mount(scene) {
@@ -179,12 +239,55 @@ function mount(scene) {
   const app = h(X.Excalidraw, {
     initialData,
     langCode: "en",
-    name: me.page.title,
-    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; xapi.setActiveTool({ type: "freedraw" }); seenVersion = sceneVersion(); sentVersion = dirty ? -1 : seenVersion; ready = true; }, 0); },
+    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; xapi.setActiveTool({ type: "freedraw" }); settle(); }, 0); },
     onChange,
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
   window.ReactDOM.createRoot(board).render(app);
+}
+/* The drawing just loaded is not a change. */
+function settle() {
+  seenVersion = sceneVersion(); sentVersion = dirty ? -1 : seenVersion; ready = true;
+  if (dirty) schedule(0);
+}
+
+/* ---- another page ---- */
+const idle = () => new Promise((res) => { const w = () => (saving ? setTimeout(w, 50) : res()); w(); });
+async function openPage(pageId) {
+  if (!xapi || switching || (cur && pageId === cur.id)) return;
+  const next = pageById(pageId);
+  if (!next) return;
+  switching = true; ready = false;
+  clearTimeout(timer); timer = null; clearTimeout(retry); clearTimeout(copyTimer);
+  try {
+    await idle();
+    /* What this page still has unsent goes up now; if it cannot, it stays
+       on this device and goes up from there later. */
+    if (dirty) { await copy(); await save(); clearTimeout(retry); }
+    dirty = false;
+    let got;
+    try { got = await loadScene(pageId); }
+    catch (e) { if (e.status === 404) { await reloadTree(); return; } throw e; }
+    cur = next; store.set(KEY_PAGE, keyOf(cur.id));
+    openTopic(cur.topic_id); renderList();
+    show(got.scene);
+  } catch (e) {
+    showSaved("Could not open that page. Try again.", true);
+  } finally {
+    switching = false;
+    if (!ready) setTimeout(settle, 0);
+  }
+}
+function show(scene) {
+  const fresh = Object.values(scene.files || {});
+  knownFiles = new Set(Object.keys(scene.files || {}));
+  if (fresh.length) xapi.addFiles(fresh);
+  xapi.updateScene({ elements: scene.elements || [], appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper() } });
+  if (xapi.history && xapi.history.clear) xapi.history.clear();
+  const els = xapi.getSceneElements();
+  if (els.length) xapi.scrollToContent(els, { fitToContent: false });
+  else xapi.updateScene({ appState: { scrollX: 0, scrollY: 0 } });
+  setTimeout(settle, 0);
 }
 
 /* ---- saving ---- */
@@ -193,7 +296,7 @@ function onChange(elements, appState) {
   /* A pencil switches Excalidraw to pen mode, where a finger only pans.
      Fingers draw here too, so pen mode is turned straight back off. */
   if (appState && appState.penMode && xapi) setTimeout(() => xapi && xapi.updateScene({ appState: { penMode: false } }), 0);
-  if (!ready) return;   /* the scene being loaded is not a change */
+  if (!ready || switching) return;   /* a drawing being loaded is not a change */
   const v = sceneVersion();
   if (v === seenVersion) return;
   seenVersion = v;
@@ -202,34 +305,38 @@ function onChange(elements, appState) {
   clearTimeout(copyTimer); copyTimer = setTimeout(copy, 300);
   schedule(SAVE_AFTER);
 }
+/* The page's own pictures only: the editor keeps every page's it has seen. */
 function snapshot() {
-  const s = xapi.getAppState();
-  return { elements: xapi.getSceneElementsIncludingDeleted(), appState: { viewBackgroundColor: s.viewBackgroundColor }, files: xapi.getFiles() };
+  const s = xapi.getAppState(), elements = xapi.getSceneElementsIncludingDeleted(), all = xapi.getFiles(), files = {};
+  elements.forEach((e) => { if (e.fileId && all[e.fileId]) files[e.fileId] = all[e.fileId]; });
+  return { elements, appState: { viewBackgroundColor: s.viewBackgroundColor }, files };
 }
-async function copy() { if (xapi && me && dirty) await local(cacheKey(), { ...snapshot(), dirty: true, base, at: Date.now() }); }
-function schedule(ms) { clearTimeout(timer); timer = setTimeout(save, ms); }
+async function copy() { if (xapi && cur && dirty) await local(cacheKey(), { ...snapshot(), dirty: true, base, at: Date.now() }); }
+function schedule(ms) { clearTimeout(timer); timer = setTimeout(() => { timer = null; save(); }, ms); }
 
 async function save() {
-  if (!xapi || !me || !dirty) return;
+  if (!xapi || !cur || !dirty) return;
   if (saving) { schedule(500); return; }
   saving = true; clearTimeout(retry);
-  const v = sceneVersion(), snap = snapshot();
-  await local(cacheKey(), { ...snap, dirty: true, base, at: Date.now() });
+  const pid = cur.id, key = cacheKey(), v = sceneVersion(), snap = snapshot();
+  await local(key, { ...snap, dirty: true, base, at: Date.now() });
   /* Pictures go up once; after that the server only needs their ids. */
   const files = {}; Object.entries(snap.files || {}).forEach(([k, f]) => { if (!knownFiles.has(k)) files[k] = f; });
   try {
-    const r = await api("PUT", `/pages/${me.page.id}/scene`, { elements: snap.elements, appState: snap.appState, files, known_files: [...knownFiles] });
+    const r = await api("PUT", `/pages/${pid}/scene`, { elements: snap.elements, appState: snap.appState, files, known_files: [...knownFiles] });
+    if (!cur || cur.id !== pid) { await local(key, { ...snap, dirty: false, base: r.updated_at, at: Date.now() }); return; }
     Object.keys(files).forEach((k) => knownFiles.add(k));
     base = r.updated_at; sentVersion = v; backoff = 3000;
     if (r.scene) take(r.scene, v);
-    if (sceneVersion() === v) { dirty = false; await local(cacheKey(), { ...snapshot(), dirty: false, base, at: Date.now() }); }
+    if (sceneVersion() === v) { dirty = false; await local(key, { ...snapshot(), dirty: false, base, at: Date.now() }); }
     showSaved("Saved");
   } catch (e) {
+    if (e.status === 404) { dirty = false; await local(key, { ...snap, dirty: false, gone: true, at: Date.now() }); reloadTree(); return; }
     /* Kept on this device; try again, a little later each time. */
     showSaved(e.status === 413 ? e.message : "Not saved yet. Kept on this device.", true);
-    retry = setTimeout(save, backoff); backoff = Math.min(backoff * 2, 60000);
+    if (!switching) { retry = setTimeout(save, backoff); backoff = Math.min(backoff * 2, 60000); }
   } finally { saving = false; }
-  if (dirty && !timer) schedule(SAVE_AFTER);
+  if (dirty && !timer && !switching) schedule(SAVE_AFTER);
 }
 /* Bring in what the server has, unless this device drew since asking. */
 function take(scene, askedAt) {
@@ -241,19 +348,21 @@ function take(scene, askedAt) {
   sentVersion = seenVersion = sceneVersion();
 }
 /* Leaving: send now rather than in two seconds. */
-function flush() { if (dirty) { clearTimeout(timer); copy(); save(); } }
+function flush() { if (dirty && !switching) { clearTimeout(timer); timer = null; copy(); save(); } }
 
 /* ---- coming back: send what is unsent, then load anything newer ---- */
 let refreshing = false;
 async function refresh() {
-  if (!shown() || !xapi || !me || refreshing) return;
+  if (!shown() || !xapi || !cur || refreshing || switching) return;
   refreshing = true;
   try {
-    if (dirty) { clearTimeout(timer); await save(); }
-    if (dirty) return;   /* could not send: keep what is here, the retry goes on */
-    const v = sceneVersion();
-    const got = await api("GET", `/pages/${me.page.id}?since=${base}`);
-    if (got.fresh || !got.scene) return;
+    if (dirty) { clearTimeout(timer); timer = null; await save(); }
+    await pushPending();
+    await reloadTree();
+    if (dirty || switching) return;   /* could not send: keep what is here, the retry goes on */
+    const v = sceneVersion(), pid = cur.id;
+    const got = await api("GET", `/pages/${pid}?since=${base}`);
+    if (got.fresh || !got.scene || !cur || cur.id !== pid) return;
     base = got.page.updated_at;
     take(got.scene, v);
     await local(cacheKey(), { ...snapshot(), dirty: false, base, at: Date.now() });
@@ -263,6 +372,131 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) flush
 window.addEventListener("focus", refresh);
 window.addEventListener("pagehide", flush);
 window.addEventListener("online", () => { if (dirty) schedule(0); else refresh(); });
+
+/* ---- the list of topics and pages ---- */
+let shut = new Set();
+try { shut = new Set(JSON.parse(store.get(KEY_SHUT) || "[]")); } catch (e) {}
+const saveShut = () => store.set(KEY_SHUT, JSON.stringify([...shut]));
+function openTopic(id) { if (shut.delete(id)) saveShut(); }
+let renaming = null;     // { kind: "topic" | "page", id }
+
+/* The server has the list; the open page follows it if it went away. */
+async function reloadTree() {
+  try {
+    const t = await api("GET", "/tree");
+    tree = { topics: t.topics, pages: t.pages };
+    if (cur && !pageById(cur.id)) {
+      dirty = false; clearTimeout(timer); timer = null; clearTimeout(retry);
+      const same = tree.pages.find((p) => p.topic_id === cur.topic_id) || tree.pages[0];
+      const was = cur; cur = null;
+      if (same) { await openPageFrom(was, same.id); return; }
+    } else if (cur) cur = pageById(cur.id);
+    if (!renaming) renderList();
+  } catch (e) {}
+}
+/* Open a page when the one that was open is gone (nothing left to save). */
+async function openPageFrom(was, pageId) {
+  cur = { ...was, id: -1 };
+  await openPage(pageId);
+}
+
+function renderList() {
+  const pagesOf = (tid) => tree.pages.filter((p) => p.topic_id === tid);
+  const title = (kind, x) => renaming && renaming.kind === kind && renaming.id === x.id
+    ? `<span class="th-edit"><input class="th-name" value="${esc(x.title)}" aria-label="Title" maxlength="200"><button type="button" class="th-del" data-del="${kind}:${x.id}">Delete</button></span>`
+    : null;
+  listEl.innerHTML = `<div class="th-lhead"><button type="button" class="th-add" data-add-topic>+ Topic</button><button type="button" class="th-fold" aria-label="Hide pages"><span></span></button></div>`
+    + `<ul class="th-topics">${tree.topics.map((t) => {
+      const open = !shut.has(t.id), ps = pagesOf(t.id);
+      return `<li class="th-topic${open ? " th-open-topic" : ""}">`
+        + `<div class="th-trow"><button type="button" class="th-caret" data-caret="${t.id}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(t.title)}"></button>`
+        + (title("topic", t) || `<button type="button" class="th-tname" data-rename="topic:${t.id}">${esc(t.title)}</button>`) + `</div>`
+        + (open ? `<ul class="th-pages">${ps.map((p) => `<li>${title("page", p) || `<button type="button" class="th-page${cur && p.id === cur.id ? " th-on" : ""}" data-page="${p.id}"${cur && p.id === cur.id ? ' aria-current="page"' : ""}>${esc(p.title)}</button>`}</li>`).join("")}`
+          + `<li><button type="button" class="th-addp" data-add-page="${t.id}">+ Page</button></li></ul>` : "")
+        + `</li>`;
+    }).join("")}</ul>`;
+  const inp = $(".th-name", listEl);
+  if (inp) { inp.focus(); inp.select(); }
+}
+
+async function commitRename(inp) {
+  if (!renaming) return;
+  const { kind, id } = renaming, x = kind === "topic" ? tree.topics.find((t) => t.id === id) : pageById(id);
+  renaming = null;
+  const v = inp.value.replace(/\s+/g, " ").trim() || "Untitled";
+  if (x && v !== x.title) {
+    x.title = v;
+    renderList();
+    try { await api("PATCH", `/${kind === "topic" ? "topics" : "pages"}/${id}`, { title: v }); }
+    catch (e) { await reloadTree(); }
+  } else renderList();
+}
+async function remove(kind, id) {
+  renaming = null;
+  const hitsOpen = cur && (kind === "page" ? cur.id === id : cur.topic_id === id);
+  if (hitsOpen) { dirty = false; clearTimeout(timer); timer = null; clearTimeout(retry); await idle(); }
+  try { await api("DELETE", `/${kind === "topic" ? "topics" : "pages"}/${id}`); }
+  catch (e) { if (e.status !== 404) { showSaved("Not deleted. Try again.", true); renderList(); return; } }
+  await reloadTree();
+}
+
+/* Press Delete keeps the title box focused, so it is not taken as a save. */
+listEl.addEventListener("pointerdown", (e) => { if (e.target.closest(".th-del")) e.preventDefault(); });
+listEl.addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    if (!del.classList.contains("sure")) { del.classList.add("sure"); del.textContent = "Confirm delete"; return; }
+    const [kind, id] = del.dataset.del.split(":");
+    await remove(kind, Number(id));
+    return;
+  }
+  if (e.target.closest(".th-edit")) return;
+  if (e.target.closest(".th-fold")) { setList(false); return; }
+  if (e.target.closest("[data-add-topic]")) {
+    try { const r = await api("POST", "/topics"); tree.topics.push(r.topic); openTopic(r.topic.id); renderList(); } catch (err) { showSaved("Not added. Try again.", true); }
+    return;
+  }
+  const addp = e.target.closest("[data-add-page]");
+  if (addp) {
+    try { const r = await api("POST", `/topics/${addp.dataset.addPage}/pages`); tree.pages.push(r.page); renderList(); await openPage(r.page.id); closeDrawer(); }
+    catch (err) { showSaved("Not added. Try again.", true); }
+    return;
+  }
+  const caret = e.target.closest("[data-caret]");
+  if (caret) { const id = Number(caret.dataset.caret); shut.has(id) ? shut.delete(id) : shut.add(id); saveShut(); renderList(); return; }
+  const rn = e.target.closest("[data-rename]");
+  if (rn) { const [kind, id] = rn.dataset.rename.split(":"); renaming = { kind, id: Number(id) }; renderList(); return; }
+  const pg = e.target.closest("[data-page]");
+  if (pg) {
+    const id = Number(pg.dataset.page);
+    /* The open page's title renames; any other page opens. */
+    if (cur && id === cur.id) { renaming = { kind: "page", id }; renderList(); return; }
+    await openPage(id); closeDrawer();
+  }
+});
+listEl.addEventListener("keydown", (e) => {
+  const inp = e.target.closest(".th-name");
+  if (!inp) return;
+  if (e.key === "Enter") { e.preventDefault(); commitRename(inp); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); renaming = null; renderList(); }
+});
+listEl.addEventListener("focusout", (e) => {
+  const inp = e.target.closest(".th-name");
+  if (inp && renaming && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".th-del"))) commitRename(inp);
+});
+
+/* ---- folding the list away; on a phone it is a drawer ---- */
+const phone = window.matchMedia("(max-width:760px)");
+function setList(open) {
+  if (phone.matches) { main.classList.toggle("th-drawer", open); }
+  else { main.classList.toggle("th-folded", !open); store.set(KEY_LIST, open ? "1" : "0"); }
+  openBtn.setAttribute("aria-expanded", String(open));
+  window.dispatchEvent(new Event("resize"));
+}
+function closeDrawer() { if (phone.matches && main.classList.contains("th-drawer")) setList(false); }
+main.classList.toggle("th-folded", store.get(KEY_LIST) === "0");
+openBtn.addEventListener("click", () => setList(true));
+board.addEventListener("pointerdown", closeDrawer);
 
 /* ---- "Saved", quietly ---- */
 let savedTimer = null;

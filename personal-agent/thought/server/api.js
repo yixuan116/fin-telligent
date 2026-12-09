@@ -1,5 +1,5 @@
 /**
- * Train of Thought, server side: hand-drawn pages, admin only.
+ * Train of Thought, server side: hand-drawn pages in topics, admin only.
  *
  * worker.js routes /api/thought/* here with the signed-in user's id and
  * runs backupThought in the daily cron; nothing else of the app is touched.
@@ -55,22 +55,44 @@ async function isAdmin(request, env) {
 /* ---- the index ---- */
 const pageOut = (p) => p && { id: p.id, topic_id: p.topic_id, title: p.title, created_at: p.created_at, updated_at: p.updated_at };
 
-/** The first live topic and its first live page, made on first use. */
-async function home(env, userId) {
+const topicOut = (t) => t && { id: t.id, title: t.title, created_at: t.created_at, updated_at: t.updated_at };
+const cleanTitle = (v) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, 200) || "Untitled";
+
+async function newPage(env, userId, topicId) {
   const now = Date.now();
-  let topic = await db(env).prepare("SELECT * FROM topics WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1").bind(userId).first();
-  if (!topic) {
-    topic = await db(env).prepare("INSERT INTO topics (user_id, title, created_at, updated_at) VALUES (?1, 'Untitled', ?2, ?2) RETURNING *").bind(userId, now).first();
-  }
-  let page = await db(env).prepare("SELECT * FROM pages WHERE user_id = ?1 AND topic_id = ?2 AND deleted_at IS NULL ORDER BY id LIMIT 1").bind(userId, topic.id).first();
-  if (!page) {
-    page = await db(env).prepare("INSERT INTO pages (user_id, topic_id, title, created_at, updated_at) VALUES (?1, ?2, 'Untitled', ?3, ?3) RETURNING *").bind(userId, topic.id, now).first();
-    page = await db(env).prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2 RETURNING *").bind(`thought/${userId}/${page.id}.json`, page.id).first();
-  }
+  const p = await db(env).prepare("INSERT INTO pages (user_id, topic_id, title, created_at, updated_at) VALUES (?1, ?2, 'Untitled', ?3, ?3) RETURNING *").bind(userId, topicId, now).first();
+  return db(env).prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2 RETURNING *").bind(`thought/${userId}/${p.id}.json`, p.id).first();
+}
+const newTopic = (env, userId) =>
+  db(env).prepare("INSERT INTO topics (user_id, title, created_at, updated_at) VALUES (?1, 'Untitled', ?2, ?2) RETURNING *").bind(userId, Date.now()).first();
+
+/** There is always a page to draw on: if none is left, one "Untitled"
+    page in the first topic (or in a new "Untitled" topic). */
+async function ensurePage(env, userId) {
+  const any = await db(env).prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY t.id, p.id LIMIT 1").bind(userId).first();
+  if (any) return any;
+  const topic = await db(env).prepare("SELECT * FROM topics WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1").bind(userId).first() || await newTopic(env, userId);
+  return newPage(env, userId, topic.id);
+}
+/** The first page to draw on and its topic, made on first use. */
+async function home(env, userId) {
+  const page = await ensurePage(env, userId);
+  const topic = await db(env).prepare("SELECT * FROM topics WHERE id = ?1").bind(page.topic_id).first();
   return { topic: { id: topic.id, title: topic.title }, page: pageOut(page) };
 }
+/** Every live topic and page, oldest first, so new ones land at the bottom. */
+async function tree(env, userId) {
+  await ensurePage(env, userId);
+  const [t, p] = await db(env).batch([
+    db(env).prepare("SELECT * FROM topics WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY id").bind(userId),
+    db(env).prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY p.id").bind(userId)
+  ]);
+  return { topics: t.results.map(topicOut), pages: p.results.map(pageOut) };
+}
+const liveTopic = (env, userId, id) =>
+  db(env).prepare("SELECT * FROM topics WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL").bind(id, userId).first();
 const livePage = (env, userId, id) =>
-  db(env).prepare("SELECT * FROM pages WHERE id = ?1 AND user_id = ?2 AND deleted_at IS NULL").bind(id, userId).first();
+  db(env).prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND t.deleted_at IS NULL").bind(id, userId).first();
 
 /* ---- the scene ---- */
 const emptyScene = () => ({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} });
@@ -134,9 +156,41 @@ async function saveScene(env, userId, id, body) {
   return { status: 409, body: { error: "busy, try again" } };
 }
 
-/* ---- daily backup of the index, its own file: thought/daily/YYYY-MM-DD.json ----
-   Scenes stay where they are in R2. */
+/* ---- daily backup ----
+   The index goes to BACKUPS as its own file, thought/daily/YYYY-MM-DD.json.
+   Drawings: every scene under thought/ in PHOTOS that changed since the
+   last run is copied to BACKUPS under thought/YYYY-MM-DD/, so each day
+   holds the drawings as they were that day. PHOTOS is only ever read.
+   Both are kept 365 days; old copies are removed from BACKUPS only. */
 const KEEP_DAYS = 365;
+const SCENES_MARK = "thought/scenes-last-run.json";
+const DAY_DIR = /^thought\/(\d{4}-\d{2}-\d{2})\//;
+
+async function backupScenes(env, day) {
+  const startedAt = Date.now();
+  const mark = await env.BACKUPS.get(SCENES_MARK);
+  let since = 0;
+  if (mark) { try { since = Number(JSON.parse(await mark.text()).startedAt) || 0; } catch (e) { since = 0; } }
+  let copied = 0, seen = 0, cursor;
+  do {
+    const list = await env.PHOTOS.list({ prefix: "thought/", cursor });
+    for (const o of list.objects) {
+      seen++;
+      if (new Date(o.uploaded).getTime() < since) continue;
+      const obj = await env.PHOTOS.get(o.key);
+      if (!obj) continue;
+      await env.BACKUPS.put(`thought/${day}/${o.key.slice("thought/".length)}`, await obj.arrayBuffer(), {
+        httpMetadata: { contentType: "application/json" }
+      });
+      copied++;
+    }
+    cursor = list.truncated ? list.cursor : undefined;
+  } while (cursor);
+  /* Only a run that finished moves the mark, so a failed one is redone. */
+  await env.BACKUPS.put(SCENES_MARK, JSON.stringify({ startedAt, day, copied }), { httpMetadata: { contentType: "application/json" } });
+  return { copied, seen };
+}
+
 export async function backupThought(env) {
   const [topics, pages] = await db(env).batch([
     db(env).prepare("SELECT * FROM topics ORDER BY id"),
@@ -147,15 +201,20 @@ export async function backupThought(env) {
   await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results }), {
     httpMetadata: { contentType: "application/json" }
   });
+  const scenes = await backupScenes(env, day);
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
   let cursor;
   do {
-    const list = await env.BACKUPS.list({ prefix: "thought/daily/", cursor });
-    const old = list.objects.map((o) => o.key).filter((k) => k.slice(14, 24) < cutoff);
+    const list = await env.BACKUPS.list({ prefix: "thought/", cursor });
+    const old = list.objects.map((o) => o.key).filter((k) => {
+      if (k.startsWith("thought/daily/")) return k.slice(14, 24) < cutoff;
+      const m = k.match(DAY_DIR);
+      return !!m && m[1] < cutoff;
+    });
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, topics: topics.results.length, pages: pages.results.length };
+  return { key, topics: topics.results.length, pages: pages.results.length, scenes };
 }
 
 /** /api/thought... : to anyone but an admin session it does not exist. */
@@ -166,6 +225,41 @@ export async function thought(request, env, url, userId) {
   if (!parts.length && m === "GET") return json({ userId, ...(await home(env, userId)) });
   if (parts[0] === "access" && parts.length === 1 && m === "GET") return json({ admin: true });
   if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupThought(env));
+  if (parts[0] === "tree" && parts.length === 1 && m === "GET") return json({ userId, ...(await tree(env, userId)) });
+  const body = async () => { try { const b = await request.json(); return b && typeof b === "object" ? b : {}; } catch (e) { return {}; } };
+  if (parts[0] === "topics") {
+    if (parts.length === 1 && m === "POST") return json({ topic: topicOut(await newTopic(env, userId)) });
+    const id = Number(parts[1]);
+    const topic = Number.isInteger(id) && await liveTopic(env, userId, id);
+    if (!topic) return json({ error: "not found" }, 404);
+    if (parts.length === 2 && m === "PATCH") {
+      const t = await db(env).prepare("UPDATE topics SET title = ?1, updated_at = ?2 WHERE id = ?3 RETURNING *").bind(cleanTitle((await body()).title), Date.now(), id).first();
+      return json({ topic: topicOut(t) });
+    }
+    /* Soft: the topic and its pages are marked deleted; their drawings stay in R2. */
+    if (parts.length === 2 && m === "DELETE") {
+      const now = Date.now();
+      await db(env).batch([
+        db(env).prepare("UPDATE pages SET deleted_at = ?1 WHERE topic_id = ?2 AND user_id = ?3 AND deleted_at IS NULL").bind(now, id, userId),
+        db(env).prepare("UPDATE topics SET deleted_at = ?1 WHERE id = ?2 AND user_id = ?3").bind(now, id, userId)
+      ]);
+      return json({ ok: true });
+    }
+    if (parts.length === 3 && parts[2] === "pages" && m === "POST") return json({ page: pageOut(await newPage(env, userId, id)) });
+    return json({ error: "not found" }, 404);
+  }
+  if (parts[0] === "pages" && parts.length === 2 && (m === "PATCH" || m === "DELETE")) {
+    const id = Number(parts[1]);
+    const page = Number.isInteger(id) && await livePage(env, userId, id);
+    if (!page) return json({ error: "not found" }, 404);
+    /* A new title is not a new drawing: updated_at stays the scene's version. */
+    if (m === "PATCH") {
+      const p = await db(env).prepare("UPDATE pages SET title = ?1 WHERE id = ?2 RETURNING *").bind(cleanTitle((await body()).title), id).first();
+      return json({ page: pageOut(p) });
+    }
+    await db(env).prepare("UPDATE pages SET deleted_at = ?1 WHERE id = ?2 AND user_id = ?3").bind(Date.now(), id, userId).run();
+    return json({ ok: true });
+  }
   if (parts[0] === "pages" && parts.length >= 2) {
     const id = Number(parts[1]);
     if (!Number.isInteger(id)) return json({ error: "not found" }, 404);

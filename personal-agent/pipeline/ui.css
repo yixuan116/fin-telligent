@@ -1,11 +1,11 @@
 /* Pipeline's own styles. Loaded after the page's stylesheet; it reuses the
    page's tokens and its .seg, .panel, .pf and h1 styles, and changes none. */
 
-/* While Pipeline is open it owns the content area and the ticker steps aside. */
+/* While Pipeline is open it owns the content area. (The ticker's hide rule
+   is the page's own: it shows on the Calendar tab only.) */
 .pipe-canvas{display:none}
 body.pipe-open .pipe-canvas{display:block}
 body.pipe-open #canvas{display:none}
-body.pipe-open .ticker{display:none!important}
 /* One more tab: tabs keep their width and the bar scrolls. */
 #tabs .tab{flex-shrink:0}
 .pnote{margin:0 0 12px;font-size:13px;color:var(--f-coral)}

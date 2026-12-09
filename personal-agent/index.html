@@ -58,6 +58,11 @@ button{cursor:pointer;background:none;border:0;padding:0}
 :focus-visible{outline:1.5px solid var(--blue);outline-offset:3px}
 .app{height:100dvh;display:grid;grid-template-rows:auto auto 1fr auto auto}
 .ticker{overflow:hidden;background:var(--tick-bg);color:var(--tick-ink);font-size:13px;letter-spacing:.02em;white-space:nowrap}
+/* The ticker belongs to the Calendar tab: one rule hides it on every other
+   tab, Sweet Spot and Train of Thought included (render sets data-tab). It
+   folds to nothing rather than leaving the layout, so the grid keeps its
+   rows and the content below still takes the full height. */
+body:is(:not([data-tab=calendar]),.pipe-open,.thought-open) .ticker{display:block!important;height:0;visibility:hidden}
 .track{display:inline-flex;padding:9px 0;animation:roll var(--dur,40s) linear infinite}
 .grp{display:inline-flex;gap:44px;padding-right:44px;min-width:100vw;justify-content:space-around}
 .track.still{animation:none;display:flex;justify-content:center;width:100%}.track.still .grp{min-width:0;padding:0}
@@ -1819,6 +1824,7 @@ else if(narrow.addListener)narrow.addListener(()=>render());
 function render(){
  applySettings();renderTabs();renderTicker();
  const c=S.canvases.find(c=>c.id===S.active)||S.canvases[0];
+ document.body.dataset.tab=c.type||'';
  c.type==='calendar'
   ?(viewMode==='week'?renderWeek():viewMode==='day'?renderDay():viewMode==='year'?renderYear():renderCal())
   :c.type==='tasks'?renderTasks(c):c.type==='mind'?renderMind(c):renderPage(c);
