@@ -818,6 +818,14 @@ document.body.classList.toggle('nochat',!CHAT_LIVE);
 /* How tall the conversation is, and whether it is folded away: both are
    facts about this screen, not about the account, so they stay here. */
 const DOCKH='shsf-dockh',DOCKC='shsf-dockc';
+/* A tab that takes the conversation over (Train of Thought) keeps its own
+   size and fold, so resizing the dock there never changes it here. Once,
+   the size saved while both shared one place moves to that tab: it was
+   most likely set there, and this dock starts again from its default. */
+const DOCKSUF='-thought';
+try{if(!localStorage.getItem('shsf-dock-split')){
+ for(const k of [DOCKH,DOCKC]){const v=localStorage.getItem(k);if(v!=null&&localStorage.getItem(k+DOCKSUF)==null)localStorage.setItem(k+DOCKSUF,v);localStorage.removeItem(k)}
+ localStorage.setItem('shsf-dock-split','1')}}catch(e){}
 let dockH=0,dockDown=false;
 try{dockH=+localStorage.getItem(DOCKH)||0;dockDown=localStorage.getItem(DOCKC)==='1'}catch(e){}
 const dockLimits=()=>({min:120,max:Math.max(200,Math.round(innerHeight*.7))});
@@ -830,7 +838,10 @@ function applyDock(){
  d.classList.toggle('down',dockDown);
  if(g)g.setAttribute('aria-expanded',String(!dockDown));
 }
-const rememberDock=()=>{try{localStorage.setItem(DOCKH,String(dockH));localStorage.setItem(DOCKC,dockDown?'1':'0')}catch(e){}};
+const dockSuf=()=>{const h=window.paChatTab;return h&&h.active()?DOCKSUF:''};
+const rememberDock=()=>{const x=dockSuf();try{localStorage.setItem(DOCKH+x,String(dockH));localStorage.setItem(DOCKC+x,dockDown?'1':'0')}catch(e){}};
+/* Called by that tab when it opens and closes: the dock takes that tab's own size. */
+window.paDockSwap=()=>{const x=dockSuf();try{dockH=+localStorage.getItem(DOCKH+x)||0;dockDown=localStorage.getItem(DOCKC+x)==='1'}catch(e){dockH=0;dockDown=false}applyDock()};
 
 const CACHE='shsf-proto';
 let S;

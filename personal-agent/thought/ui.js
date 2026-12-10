@@ -1060,6 +1060,8 @@ async function sendChat(text) {
 /* The dock follows the tab: this page's conversation while it is open,
    the page's own conversation, exactly as it was, once it closes. */
 function dockMode() {
+  /* The dock's size and fold: this tab's own here, the page's own elsewhere. */
+  if (typeof window.paDockSwap === "function") window.paDockSwap();
   const q = document.getElementById("q");
   if (q) {
     if (placeholder == null) placeholder = q.getAttribute("placeholder") || "";
