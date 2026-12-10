@@ -151,3 +151,9 @@ body.thought-open #msgs{min-height:0;overscroll-behavior:contain;padding-bottom:
  body.thought-open #dock.open:not(.down){height:var(--dockh,clamp(190px,45dvh,420px))}
  body.thought-open #dock.open:not(.down) #msgs{max-height:none}
 }
+
+/* The AI layer's toggle, last in the toolbar: "AI", struck through and grey while hidden on this device. */
+.th-ai .th-ait{font:500 12px/1 Jost,system-ui,sans-serif;letter-spacing:.03em;position:relative}
+.th-ai.th-off{color:var(--soft)}
+.th-ai.th-off .th-ait::after{content:"";position:absolute;left:-3px;right:-3px;top:50%;height:1.3px;background:currentColor;transform:rotate(-30deg)}
+.m.th-ans .th-n{color:var(--soft)}

@@ -52,3 +52,24 @@ CREATE TABLE IF NOT EXISTS page_chats (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS page_chats_page ON page_chats (page_id, id);
+
+-- What a page says, in words, for search later: written by tidying the page
+-- from the chat. source is 'manual' when the person confirmed or corrected
+-- the reading, 'agent' when an English-only reading was written directly.
+-- One row per tidy run; the latest row is the page's text.
+CREATE TABLE IF NOT EXISTS page_transcripts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  page_id    INTEGER NOT NULL REFERENCES pages(id),
+  text       TEXT NOT NULL,
+  source     TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_transcripts_page ON page_transcripts (page_id, id);
+
+-- A reading with Chinese in it, waiting in the chat for "确认" or a
+-- corrected text before anything is written to the page. One per page.
+CREATE TABLE IF NOT EXISTS page_tidy_pending (
+  page_id    INTEGER PRIMARY KEY REFERENCES pages(id),
+  reading    TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);

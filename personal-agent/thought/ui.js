@@ -36,6 +36,16 @@
  * page as a PNG and its typed text, and the answer comes from the same
  * reader. Each page keeps its own conversation on the server, shown when
  * the page opens and picked up from other sessions by the 5-second check.
+ *
+ * Tidy: asking the chat to tidy the page writes what the server read
+ * (after "确认" when it holds Chinese) as new elements to the right of
+ * everything on the page: Normal-font text, and boxes and arrows for a
+ * simple diagram. They are the page's AI layer (customData.ai, and the run
+ * in customData.tidyRun); a new run replaces the last, one undo takes a
+ * run away, and nothing of the person's own is moved or covered. The AI
+ * layer can be hidden on this device from the toolbar: hidden elements are
+ * kept aside here and still saved, so hiding never deletes and other
+ * sessions keep them.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -45,6 +55,7 @@ const KEY_PAGE = "shsf-thought-page";     // last open page on this device: "<us
 const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
+const KEY_AI = "shsf-thought-ai";         // "0": the AI layer is hidden on this device
 const SUMMARY_AFTER = 3 * 60 * 1000;      // quiet time after the last change, and the least time between reads
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 1000;
@@ -148,7 +159,7 @@ function setOn(v) {
 async function api(method, path, data) {
   const r = await fetch("/api/thought" + path, { method, cache: "no-store", headers: data ? { "content-type": "application/json" } : {}, body: data ? JSON.stringify(data) : undefined });
   const b = await r.json().catch(() => ({}));
-  if (!r.ok) { const err = new Error(b.error || "The server did not take that."); err.status = r.status; throw err; }
+  if (!r.ok) { const err = new Error(b.error || "The server did not take that."); err.status = r.status; err.quota = !!b.quota; throw err; }
   return b;
 }
 
@@ -294,6 +305,26 @@ const paper = () => {
 };
 const pageById = (id) => tree.pages.find((p) => p.id === id);
 
+/* ---- the AI layer: what tidying wrote; hidden on this device only ---- */
+const isAI = (e) => !!(e && e.customData && e.customData.ai);
+let aiShown = store.get(KEY_AI) !== "0";
+const aiHidden = new Map();   // id -> element, while the layer is hidden: kept here, still saved
+function keepHidden(e) { const c = aiHidden.get(e.id); if (!c || (e.version || 0) >= (c.version || 0)) aiHidden.set(e.id, e); }
+/** What the editor shows: everything, or everything but the AI layer, which is kept aside. */
+function visibleOnly(els) {
+  if (aiShown) return els || [];
+  const out = [];
+  (els || []).forEach((e) => (isAI(e) ? keepHidden(e) : out.push(e)));
+  return out;
+}
+/** Every element of the page, the hidden AI layer included: what is saved. */
+function allElements() {
+  const ed = xapi.getSceneElementsIncludingDeleted();
+  if (!aiHidden.size) return ed;
+  const ids = new Set(ed.map((e) => e.id));
+  return [...ed, ...[...aiHidden.values()].filter((e) => !ids.has(e.id))];
+}
+
 let starting = null;
 function start() {
   if (xapi) { refresh(); return; }
@@ -371,7 +402,7 @@ function mount(scene) {
   const inline = {};
   Object.entries(scene.files || {}).forEach(([k, f]) => { if (f && !isRef(f) && f.dataURL) { inline[k] = f; loaded.add(k); } });
   const initialData = {
-    elements: scene.elements || [],
+    elements: visibleOnly(scene.elements),
     files: inline,
     appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: penOn, penDetected: penOn, currentItemFontFamily: NORMAL_FONT },
     scrollToContent: true
@@ -390,7 +421,7 @@ function mount(scene) {
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
   window.ReactDOM.createRoot(board).render(app);
-  if (!tools) { tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi }); window.ThoughtAutoShape.attach({ board, api: () => xapi }); }
+  if (!tools) { tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi }); window.ThoughtAutoShape.attach({ board, api: () => xapi }); aiButton(); }
 }
 /* The drawing just loaded is not a change. */
 function settle() {
@@ -433,7 +464,8 @@ async function openPage(pageId) {
 function show(scene) {
   knownFiles = new Set(Object.keys(scene.files || {}));
   addSceneFiles(scene.files);
-  xapi.updateScene({ elements: scene.elements || [], appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT } });
+  aiHidden.clear();
+  xapi.updateScene({ elements: visibleOnly(scene.elements), appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT } });
   if (xapi.history && xapi.history.clear) xapi.history.clear();
   const els = xapi.getSceneElements();
   if (els.length) xapi.scrollToContent(els, { fitToContent: false });
@@ -450,6 +482,8 @@ function onChange(elements, appState) {
      this device, so the next visit starts in pen mode. */
   if (appState && appState.penMode && !penOn) { penOn = true; store.set(KEY_PEN, "1"); }
   if (!ready || switching || applying) return;   /* a drawing being loaded is not a change */
+  /* Hidden here, but an undo brought some of the AI layer back: aside again. */
+  if (!aiShown && elements && elements.some(isAI)) { setTimeout(() => setAi(false, true), 0); return; }
   const v = sceneVersion();
   if (v === seenVersion) return;
   seenVersion = v;
@@ -463,7 +497,7 @@ function onChange(elements, appState) {
    A stored picture is its reference; one not stored yet stays as data on
    this device until refify sends it. */
 function snapshot() {
-  const s = xapi.getAppState(), elements = xapi.getSceneElementsIncludingDeleted(), all = xapi.getFiles(), files = {};
+  const s = xapi.getAppState(), elements = allElements(), all = xapi.getFiles(), files = {};
   elements.forEach((e) => { if (!e.fileId) return; const r = refs.get(e.fileId); if (r) files[e.fileId] = r; else if (all[e.fileId]) files[e.fileId] = all[e.fileId]; });
   return { elements, appState: { viewBackgroundColor: s.viewBackgroundColor }, files };
 }
@@ -500,7 +534,7 @@ function take(scene, askedAt) {
   if (!xapi) return;
   if (askedAt != null && sceneVersion() !== askedAt) return;
   addSceneFiles(scene.files); Object.keys(scene.files || {}).forEach((k) => knownFiles.add(k));
-  xapi.updateScene({ elements: scene.elements || [], appState: scene.appState && scene.appState.viewBackgroundColor ? { viewBackgroundColor: scene.appState.viewBackgroundColor } : undefined });
+  xapi.updateScene({ elements: visibleOnly(scene.elements), appState: scene.appState && scene.appState.viewBackgroundColor ? { viewBackgroundColor: scene.appState.viewBackgroundColor } : undefined });
   sentVersion = seenVersion = sceneVersion();
 }
 /* Leaving: send now rather than in a second. */
@@ -567,7 +601,7 @@ function applyPull(w) {
   if (!xapi || !cur || cur.id !== w.pid || switching) return;
   if (busy()) { pullWaiting = w; return; }
   addSceneFiles(w.scene.files); Object.keys(w.scene.files || {}).forEach((k) => knownFiles.add(k));
-  const merged = mergeLocal(xapi.getSceneElementsIncludingDeleted(), w.scene.elements);
+  const merged = mergeLocal(xapi.getSceneElementsIncludingDeleted(), visibleOnly(w.scene.elements));
   applying = true;
   try { xapi.updateScene({ elements: merged }); } finally { applying = false; }
   base = Math.max(base, w.at);
@@ -733,7 +767,7 @@ function pageCapture() {
   return { all, files, version: window.ExcalidrawLib.getSceneVersion(all), bg: xapi.getAppState().viewBackgroundColor };
 }
 async function exportPng(cap) {
-  const elements = cap.all.filter((e) => !e.isDeleted);
+  const elements = cap.all.filter((e) => !e.isDeleted && !isAI(e));
   const blob = await window.ExcalidrawLib.exportToBlob({
     elements, files: cap.files, mimeType: "image/png", maxWidthOrHeight: 1600, exportPadding: 24,
     appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false }
@@ -742,7 +776,8 @@ async function exportPng(cap) {
 }
 /** What the reader gets: the version, the typed text, and a PNG unless the page is empty. */
 async function pageBody(cap) {
-  const live = cap.all.filter((e) => !e.isDeleted);
+  /* The person's own page: the AI layer's tidy copy is not read again. */
+  const live = cap.all.filter((e) => !e.isDeleted && !isAI(e));
   const texts = live.filter((e) => e.type === "text").map((e) => e.originalText || e.text || "").filter(Boolean);
   const body = { scene_version: cap.version, texts };
   if (live.length) body.image = await exportPng(cap); else body.empty = true;
@@ -765,7 +800,11 @@ async function summarize(pid, cap) {
   try {
     let r;
     try { r = await api("POST", `/pages/${pid}/summary`, await pageBody(cap)); }
-    catch (e) { if (e.status === 429) return; throw e; }
+    catch (e) {
+      if (e.quota) { quotaNote = { pid, zh: chatZh(pid) }; if (cur && cur.id === pid && shown()) renderChat(); return; }
+      if (e.status === 429) return;
+      throw e;
+    }
     summaries.set(pid, r.summary);
     if (!cur || cur.id !== pid || (xapi && sceneVersion() === cap.version)) i.changed = false;
     retitle(pid, r.page);
@@ -794,6 +833,7 @@ const chats = new Map();       // page id -> turns [{ id, role, text, created_at
 const chatSeen = new Map();    // page id -> last turn id this session has
 const waiting = new Map();     // page id -> { text, failed } : a message not answered (yet)
 let asking = false, lastAsk = 0, placeholder = null;
+let quotaNote = null;          // { pid, zh }: the background summary found the free allowance used up
 const msgsEl = () => document.getElementById("msgs");
 async function loadChat(pid) {
   try {
@@ -848,7 +888,7 @@ function formatAnswer(text) {
     let m;
     if (!t) { endPara(); endList(); continue; }   /* a blank line ends a block; a heading waits for its content */
     if ((m = t.match(/^[-*•·]\s+(.*)$/))) item(inline(m[1]));
-    else if ((m = t.match(/^(\d{1,3})(?:[.)]\s+|、\s*)(.*)$/))) item(inline(m[2]));
+    else if ((m = t.match(/^(\d{1,3})(?:[.)]\s+|、\s*)(.*)$/))) item(`<span class="th-n">${m[1]}.</span> ${inline(m[2])}`);   /* a numbered item keeps its number */
     else if ((m = t.match(LABELLED))) { heading(m[1]); para.push(run(m[2])); }
     else if ((m = t.match(/^#{1,6}\s+(.*?)\s*#*$/))) heading(m[1]);
     else if ((m = t.match(/^\*\*([^*]{1,40})\*\*[:：]?$/))) heading(m[1]);
@@ -887,7 +927,8 @@ function renderChat(toEnd) {
   const samePage = pid === shownPid, was = el.scrollTop, end = atEnd(el);
   const fresh = samePage && last > shownLast ? turns.find((t) => t.id > shownLast && t.role === "assistant") : null;
   el.innerHTML = turns.map(turnOf).join("")
-    + (w ? turnHtml("me th-turn", esc(w.text)) + (w.failed ? turnHtml("ai th-fail", esc(w.failed)) : turnHtml("ai wait", "Reading…")) : "");
+    + (w ? turnHtml("me th-turn", esc(w.text)) + (w.failed ? turnHtml("ai th-fail", esc(w.failed)) : turnHtml("ai wait", "Reading…")) : "")
+    + (quotaNote && quotaNote.pid === pid && !(w && w.failed === quotaText(quotaNote.zh)) ? turnHtml("ai th-fail th-quota", esc(quotaText(quotaNote.zh))) : "");
   el.appendChild(pill);
   shownPid = pid; shownLast = last;
   queueMicrotask(() => notePlace(el));
@@ -945,11 +986,14 @@ async function sendChat(text) {
     if (!xapi || !cur || cur.id !== pid) throw new Error("left the page");
     const r = await api("POST", `/pages/${pid}/chat`, { text, ...(await pageBody(pageCapture())) });
     waiting.delete(pid);
+    if (quotaNote && quotaNote.pid === pid) quotaNote = null;
     addTurns(pid, r.turns);
     if (r.summary) summaries.set(pid, r.summary);
     retitle(pid, r.page);
+    if (r.tidy && xapi && cur && cur.id === pid) await applyTidy(r.tidy);
   } catch (e) {
-    waiting.set(pid, { text, failed: "Not answered. Your message is back in the box to send again." });
+    /* The free daily allowance used up is said plainly, in the message's language; anything else stays short. */
+    waiting.set(pid, { text, failed: e.quota ? quotaText(/[\u3400-\u9fff]/.test(text)) : "Not answered. Your message is back in the box to send again." });
     if (cur && cur.id === pid) back();
   } finally {
     asking = false;
@@ -970,6 +1014,112 @@ function dockMode() {
   else { shownPid = null; setPill(null); if (typeof window.renderMsgs === "function") window.renderMsgs(); }
 }
 window.paChatTab = { active: () => shown(), render: renderChat, send: sendChat };
+
+/* ---- the free daily allowance, said plainly ---- */
+const quotaText = (zh) => zh ? "今天的免费额度用完了，明天恢复" : "Today's free allowance is used up. It comes back tomorrow.";
+/* The language I last wrote in on this page, else this device's. */
+function chatZh(pid) {
+  const mine = (chats.get(pid) || []).filter((t) => t.role === "user").pop();
+  return mine ? /[\u3400-\u9fff]/.test(mine.text) : /^zh/i.test(navigator.language || "");
+}
+
+/* ---- the AI layer's toggle, at the end of our toolbar ---- */
+let aiBtn = null;
+function aiButton() {
+  const bar = main.querySelector(".th-tools");
+  if (!bar || aiBtn) return;
+  const div = document.createElement("span");
+  div.className = "th-div";
+  aiBtn = document.createElement("button");
+  aiBtn.type = "button"; aiBtn.className = "th-tool th-ai"; aiBtn.dataset.ai = "";
+  aiBtn.innerHTML = `<span class="th-ait">AI</span>`;
+  aiBtn.addEventListener("click", () => setAi(!aiShown));
+  bar.append(div, aiBtn);
+  syncAiBtn();
+  if (tools && tools.place) tools.place();
+}
+function syncAiBtn() {
+  if (!aiBtn) return;
+  const t = aiShown ? "Hide the AI layer" : "Show the AI layer";
+  aiBtn.classList.toggle("th-off", !aiShown);
+  aiBtn.setAttribute("aria-pressed", String(aiShown));
+  aiBtn.title = t; aiBtn.setAttribute("aria-label", t);
+}
+/** Show or hide the AI layer on this device. Hiding keeps the elements aside, still saved; nothing is deleted. */
+function setAi(v, quiet) {
+  if (!quiet) { aiShown = v; store.set(KEY_AI, v ? "1" : "0"); syncAiBtn(); }
+  if (!xapi) return;
+  const ed = xapi.getSceneElementsIncludingDeleted();
+  let next;
+  if (!aiShown) next = visibleOnly(ed);
+  else { next = mergeLocal(ed, [...aiHidden.values()]); aiHidden.clear(); }
+  applying = true;
+  try { xapi.updateScene({ elements: next }); } finally { applying = false; }
+  seenVersion = sceneVersion();
+  if (!dirty) sentVersion = seenVersion;
+}
+
+/* ---- writing a tidy run onto the page ----
+   To the right of everything the person drew, top-aligned with it, so
+   nothing of theirs is moved, changed or covered. Text lines in the Normal
+   font, one element per line; a simple diagram below them as boxes in a
+   row joined by arrows. The run before it on this page is removed in the
+   same step, and that step is one entry in the undo history. */
+const TIDY_GAP = 120, TIDY_FS = 20;
+const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+function labelW(t, fs) {
+  const g = labelW.g || (labelW.g = document.createElement("canvas").getContext("2d"));
+  g.font = `${fs}px Helvetica, Arial, sans-serif`;
+  return g.measureText(t || "").width;
+}
+async function applyTidy(t) {
+  const X = window.ExcalidrawLib;
+  if (!xapi || !X || !t || !Array.isArray(t.lines)) return;
+  if (!aiShown) setAi(true);
+  /* The step before, on record, so one undo goes back exactly there. */
+  xapi.updateScene({ elements: xapi.getSceneElementsIncludingDeleted(), commitToHistory: true });
+  await frame();
+  const ed = xapi.getSceneElementsIncludingDeleted();
+  const mine = ed.filter((e) => !e.isDeleted && !isAI(e));
+  let x0 = 0, y0 = 0;
+  if (mine.length) { const [minX, minY, maxX] = X.getCommonBounds(mine); x0 = Math.ceil(maxX) + TIDY_GAP; y0 = Math.floor(minY); }
+  const fs = TIDY_FS, step = Math.round(fs * 1.25 * 1.3), run = String(t.run || `tidy-${Date.now()}`);
+  const skel = [];
+  let y = y0;
+  t.lines.forEach((text, i) => {
+    if (String(text).trim()) skel.push({ type: "text", id: `${run}-l${i}`, x: x0, y, text: String(text), fontSize: fs, fontFamily: NORMAL_FONT, strokeColor: "#1e1e1e" });
+    y += step;
+  });
+  const boxes = Array.isArray(t.boxes) ? t.boxes : [], arrows = Array.isArray(t.arrows) ? t.arrows : [];
+  if (boxes.length) {
+    if (t.lines.length) y += fs;
+    const H = 64, at = {};
+    let bx = x0;
+    boxes.forEach((b) => {
+      const w = Math.max(140, Math.ceil(labelW(b.label, fs)) + 48);
+      skel.push({ type: "rectangle", id: `${run}-b-${b.id}`, x: bx, y, width: w, height: H, roundness: { type: 3 }, strokeColor: "#1e1e1e",
+        ...(b.label ? { label: { text: b.label, fontSize: fs, fontFamily: NORMAL_FONT } } : {}) });
+      at[b.id] = { x: bx, w }; bx += w + 110;
+    });
+    arrows.forEach((a, i) => {
+      const f = at[a.from], to = at[a.to];
+      if (!f || !to) return;
+      const fwd = to.x > f.x, sx = fwd ? f.x + f.w : f.x, ex = fwd ? to.x : to.x + to.w;
+      skel.push({ type: "arrow", id: `${run}-a${i}`, x: sx, y: y + H / 2, width: ex - sx, height: 0, strokeColor: "#1e1e1e",
+        start: { id: `${run}-b-${a.from}` }, end: { id: `${run}-b-${a.to}` },
+        ...(a.label ? { label: { text: a.label, fontSize: 16, fontFamily: NORMAL_FONT } } : {}) });
+    });
+  }
+  if (!skel.length) return;
+  const made = X.convertToExcalidrawElements(skel, { regenerateIds: false })
+    .map((e) => ({ ...e, customData: { ...(e.customData || {}), ai: true, tidyRun: run } }));
+  /* The page's previous run goes in the same step. */
+  const next = ed.map((e) => (isAI(e) && !e.isDeleted ? X.newElementWith(e, { isDeleted: true }) : e));
+  xapi.updateScene({ elements: [...next, ...made], commitToHistory: true });
+  await frame();
+  const live = xapi.getSceneElements().filter((e) => e.customData && e.customData.tidyRun === run);
+  if (live.length) xapi.scrollToContent(live, { fitToContent: false, animate: true });
+}
 
 /* ---- paper notes by photo: each picked picture becomes a page ----
    No capture attribute, so iPad and iPhone offer both the camera and the

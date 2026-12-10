@@ -89,3 +89,43 @@ export async function askPage(env, { image, texts, summary, history, question })
   if (!text) throw new Error("The model gave no answer.");
   return text;
 }
+
+const TIDY = `You transcribe one page of someone's handwritten notes so it can be written out neatly beside the handwriting. You get a picture of the page.
+
+Reply with JSON only, in this shape:
+{"lines": [{"text": "...", "unreadable": false}], "boxes": [{"id": "b1", "label": "..."}], "arrows": [{"from": "b1", "to": "b2", "label": ""}]}
+
+Rules:
+- lines: the handwritten text, one entry per written line, in reading order (top to bottom, left to right). Copy the words exactly as written, in the language they are written in; never translate, correct, complete or summarize.
+- Only handwriting. Typed text on the page (listed with the picture) is not handwriting: leave it out. Drawings that are not writing (faces, doodles, scribbles, loose strokes and dots) are not lines either; never turn a shape into letters.
+- If a line or part of a line cannot be read with confidence, do not guess: give {"text": "", "unreadable": true} for a whole line, or put [?] where an unreadable word stands.
+- boxes and arrows: only for a simple diagram that is actually drawn (boxes or circles joined by arrows). Each box once, with the words written in it as its label; each arrow from one box id to another, with any words written on it as its label. Text that belongs to a box or an arrow goes there, not in lines.
+- No diagram: "boxes": [] and "arrows": []. Nothing written: "lines": [].
+- Invent nothing.`;
+
+/** The page's handwriting, transcribed: lines in reading order, and any simple diagram. */
+export async function readTidy(env, { image, texts }) {
+  const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
+  const r = await env.AI.run(MODEL, {
+    messages: [
+      { role: "system", content: TIDY },
+      { role: "user", content: [
+        { type: "text", text: typed ? `Typed text on the page (not handwriting, leave it out):\n${typed}` : "There is no typed text on this page." },
+        { type: "image_url", image_url: { url: image } }
+      ] }
+    ],
+    response_format: { type: "json_object" },
+    reasoning_effort: "low",
+    temperature: 0.1,
+    max_tokens: 2000
+  });
+  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
+  const content = msg ? msg.content : r && r.response;
+  return firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content));
+}
+
+/** The account's free daily Workers AI allowance is used up (error 3036, "daily free allocation"). */
+export function isQuota(e) {
+  const s = String((e && (e.message || e)) || "") + " " + String((e && e.code) || "");
+  return /\b3036\b|\b4006\b|daily free allocation|used up your daily|neurons? (?:limit|allocation)/i.test(s);
+}

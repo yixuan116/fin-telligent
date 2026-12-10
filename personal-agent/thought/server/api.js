@@ -33,9 +33,21 @@
  * answer are stored together, only once the answer exists, so a failure
  * stores nothing. Asking for a summary answers from page_summaries when it
  * was made from this very drawing, and otherwise reads the page again.
+ *
+ * Tidy: asking the chat to tidy the page ("整理一下", "tidy up") reads the
+ * handwriting as lines in reading order plus any simple diagram. A reading
+ * with any Chinese in it waits in page_tidy_pending and is listed in the
+ * chat: "确认" writes it as read, any other reply is the corrected text and
+ * is written exactly. An English-only reading is written directly. The
+ * answer carries what to write; the page that asked adds it to the drawing
+ * as its AI layer. What was written is kept in page_transcripts: manual
+ * when confirmed or corrected, agent when written directly.
+ *
+ * When the account's free daily Workers AI allowance is used up, any
+ * reading answers 429 with quota: true, so the page can say so plainly.
  */
 
-import { readPage, askPage } from "./reader.js";
+import { readPage, askPage, readTidy, isQuota } from "./reader.js";
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
@@ -243,7 +255,10 @@ async function summarize(env, userId, id, request) {
   if (wait > 0) return json({ summary: summaryOut(have), page: pageOut(page), skipped: "recent", retry_in: wait }, 429);
   let s;
   try { s = empty ? cleanSummary(null) : cleanSummary(await readPage(env, { image: b.image, texts: (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000)) })); }
-  catch (e) { return json({ error: "Could not read this page right now.", summary: summaryOut(have) }, 502); }
+  catch (e) {
+    if (isQuota(e)) return json({ error: QUOTA_EN, quota: true, summary: summaryOut(have) }, 429);
+    return json({ error: "Could not read this page right now.", summary: summaryOut(have) }, 502);
+  }
   const { row, named } = await storeSummary(env, page, s, version);
   return json({ summary: summaryOut(row), page: pageOut(named) });
 }
@@ -279,6 +294,112 @@ function summaryAnswer(s, zh) {
   return [L[0] + (s.title || "-"), L[1], ...s.points.map((p) => "- " + p), ...(s.tags.length ? [L[2] + s.tags.join(" · ")] : [])].join("\n");
 }
 
+/* ---- tidying the page ---- */
+const QUOTA_ZH = "今天的免费额度用完了，明天恢复", QUOTA_EN = "Today's free allowance is used up. It comes back tomorrow.";
+const ASKS_TIDY = /整理|tidy|clean\s*(?:this|it|the page)?\s*up|clean ?up/i;
+const CONFIRM = /^(?:确认|確認|confirm|confirmed)$/i;
+const CANCEL = /^(?:取消|cancel)$/i;
+const bare = (t) => t.replace(/[\s。．.!！~～"“”'‘’]+/g, "");
+const MAX_LINES = 80, MAX_BOXES = 24;
+/** Only the shape we write: lines (unreadable ones kept as unreadable), boxes with labels, arrows between known boxes. */
+function cleanReading(o) {
+  o = o && typeof o === "object" ? o : {};
+  const lines = [];
+  for (const l of (Array.isArray(o.lines) ? o.lines : []).slice(0, MAX_LINES)) {
+    const text = line(typeof l === "string" ? l : l && l.text, 500);
+    /* Marked unreadable: shown as unreadable, whatever guess came with it. A blank line is no line. */
+    if (l && typeof l === "object" && l.unreadable === true) lines.push({ text: "", unreadable: true });
+    else if (text) lines.push({ text, unreadable: false });
+  }
+  const boxes = [], ids = new Set();
+  for (const b of (Array.isArray(o.boxes) ? o.boxes : []).slice(0, MAX_BOXES)) {
+    const id = line(b && b.id, 20);
+    if (!id || ids.has(id)) continue;
+    ids.add(id); boxes.push({ id, label: line(b.label, 200) });
+  }
+  const arrows = (Array.isArray(o.arrows) ? o.arrows : []).slice(0, MAX_BOXES * 2)
+    .filter((a) => a && ids.has(line(a.from, 20)) && ids.has(line(a.to, 20)) && line(a.from, 20) !== line(a.to, 20))
+    .map((a) => ({ from: line(a.from, 20), to: line(a.to, 20), label: line(a.label, 200) }));
+  if (lines.every((l) => l.unreadable)) lines.length = 0;   /* nothing at all could be read */
+  return { lines, boxes, arrows };
+}
+const readingZh = (r) => [...r.lines.map((l) => l.text), ...r.boxes.map((b) => b.label), ...r.arrows.map((a) => a.label)].some(isZh);
+const hasContent = (r) => r.lines.length || r.boxes.length;
+/** The reading as numbered lines, for the chat and for the page's transcript. */
+function readingList(r, zh) {
+  const u = zh ? "（看不清）" : "(unreadable)";
+  const label = (id) => (r.boxes.find((b) => b.id === id) || {}).label || id;
+  return [
+    ...r.lines.map((l) => (l.unreadable ? u : l.text)),
+    ...r.boxes.map((b) => (zh ? "框：" : "Box: ") + (b.label || "-")),
+    ...r.arrows.map((a) => (zh ? "箭头：" : "Arrow: ") + `${label(a.from)} → ${label(a.to)}${a.label ? (zh ? `（${a.label}）` : ` (${a.label})`) : ""}`)
+  ];
+}
+const numbered = (items) => items.map((t, i) => `${i + 1}. ${t}`).join("\n");
+/** What goes onto the page: unreadable lines say so, never a guess. */
+function toWrite(r, zh, run) {
+  return { run, lines: r.lines.map((l) => (l.unreadable ? (zh ? "[看不清]" : "[unreadable]") : l.text)), boxes: r.boxes, arrows: r.arrows };
+}
+async function storeTranscript(env, pageId, text, source) {
+  await db(env).prepare("INSERT INTO page_transcripts (page_id, text, source, created_at) VALUES (?1, ?2, ?3, ?4)").bind(pageId, text, source, Date.now()).run();
+}
+const pendingOf = async (env, pageId) => {
+  const r = await db(env).prepare("SELECT * FROM page_tidy_pending WHERE page_id = ?1").bind(pageId).first();
+  if (!r) return null;
+  try { return cleanReading(JSON.parse(r.reading)); } catch (e) { return null; }
+};
+const dropPending = (env, pageId) => db(env).prepare("DELETE FROM page_tidy_pending WHERE page_id = ?1").bind(pageId).run();
+/** A corrected text as lines, each exactly as typed. Line breaks split it;
+    so does numbering like the reading's own ("1. … 2. …", 1, 2, 3 in order),
+    since the chat box is one line. Nothing else is changed. */
+function correctedLines(text) {
+  const t = String(text).replace(/\r/g, "");
+  let lines = t.split("\n");
+  if (lines.length === 1) {
+    const marks = [];
+    const re = /(?:^|\s)(\d{1,2})[.、．]\s*/g;
+    let m, want = 1;
+    while ((m = re.exec(t))) if (Number(m[1]) === want) { marks.push({ at: m.index + (m[0].length - m[0].trimStart().length), end: re.lastIndex }); want++; }
+    if (marks.length >= 2 && marks[0].at === 0) lines = marks.map((k, i) => t.slice(k.end, i + 1 < marks.length ? marks[i + 1].at : t.length).trim());
+  }
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines;
+}
+/** A tidy request, or a reply to a reading that waits: what to say, and what to write (if anything). */
+async function tidyTurn(env, page, b, question, zh) {
+  const id = page.id, run = `tidy-${id}-${Date.now().toString(36)}`;
+  if (ASKS_TIDY.test(question) && question.length <= 80) {
+    if (b.empty === true) return { answer: zh ? "这一页还是空的，没有可以整理的内容。" : "This page is empty, so there is nothing to tidy yet." };
+    const typed = (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000));
+    const r = cleanReading(await readTidy(env, { image: b.image, texts: typed }));
+    /* Typed text is already text: a line that only repeats it is not handwriting. */
+    const known = new Set(typed.map((t) => t.toLowerCase()));
+    r.lines = r.lines.filter((l) => l.unreadable || !known.has(l.text.toLowerCase()));
+    if (!hasContent(r)) return { answer: zh ? "这一页上没有能读出的手写内容，所以没有写入任何东西。" : "I could not read any handwriting on this page, so nothing was written." };
+    if (readingZh(r)) {
+      await db(env).prepare("INSERT INTO page_tidy_pending (page_id, reading, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(page_id) DO UPDATE SET reading = excluded.reading, created_at = excluded.created_at")
+        .bind(id, JSON.stringify(r), Date.now()).run();
+      return { answer: `我读到的是：\n${numbered(readingList(r, true))}\n\n回复“确认”按原样写入；或直接回复改正后的文字，我会一字不改地写入（多行可写成“1. … 2. …”）。回复“取消”则不写入。` };
+    }
+    await dropPending(env, id);
+    await storeTranscript(env, id, readingList(r, false).join("\n"), "agent");
+    return { answer: `${zh ? "已写入这一页：" : "Written to the page:"}\n${numbered(readingList(r, zh))}`, tidy: toWrite(r, false, run) };
+  }
+  const pending = await pendingOf(env, id);
+  if (!pending || ASKS_SUMMARY.test(question)) return null;
+  if (CANCEL.test(bare(question))) { await dropPending(env, id); return { answer: zh ? "好的，没有写入。" : "OK, nothing was written." }; }
+  if (CONFIRM.test(bare(question))) {
+    await dropPending(env, id);
+    await storeTranscript(env, id, readingList(pending, true).join("\n"), "manual");
+    return { answer: `已写入这一页：\n${numbered(readingList(pending, true))}`, tidy: toWrite(pending, true, run) };
+  }
+  /* Anything else answers the reading: the corrected text, written exactly as typed. */
+  const lines = correctedLines(question);
+  await dropPending(env, id);
+  await storeTranscript(env, id, lines.join("\n"), "manual");
+  return { answer: `${zh ? "已按你的文字写入：" : "Written as you typed it:"}\n${numbered(lines)}`, tidy: { run, lines, boxes: [], arrows: [] } };
+}
+
 async function chat(env, userId, id, request) {
   const page = await livePage(env, userId, id);
   if (!page) return json({ error: "not found" }, 404);
@@ -296,9 +417,11 @@ async function chat(env, userId, id, request) {
   const texts = (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000));
   const zh = isZh(question);
   const have = await latestSummary(env, id);
-  let answer, summary = null, named = page;
+  let answer, summary = null, named = page, tidy = null;
   try {
-    if (ASKS_SUMMARY.test(question)) {
+    const t = await tidyTurn(env, page, b, question, zh);
+    if (t) { answer = t.answer; tidy = t.tidy || null; }
+    else if (ASKS_SUMMARY.test(question)) {
       /* The stored summary when it was made from this very drawing; otherwise read the page now. */
       if (have && have.scene_version === version) summary = summaryOut(have);
       else {
@@ -316,14 +439,17 @@ async function chat(env, userId, id, request) {
         history: await chatTurns(env, id, HISTORY_TURNS)
       });
     }
-  } catch (e) { return json({ error: "Could not read this page right now." }, 502); }
+  } catch (e) {
+    if (isQuota(e)) return json({ error: zh ? QUOTA_ZH : QUOTA_EN, quota: true }, 429);
+    return json({ error: "Could not read this page right now." }, 502);
+  }
   const now = Date.now();
   const ins = "INSERT INTO page_chats (page_id, role, text, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING *";
   const [q, a] = await db(env).batch([
     db(env).prepare(ins).bind(id, "user", question, now),
     db(env).prepare(ins).bind(id, "assistant", String(answer).slice(0, MAX_ANSWER), now)
   ]);
-  return json({ turns: [chatOut(q.results[0]), chatOut(a.results[0])], summary, page: pageOut(named) });
+  return json({ turns: [chatOut(q.results[0]), chatOut(a.results[0])], summary, page: pageOut(named), tidy });
 }
 
 /* ---- daily backup ----
@@ -362,15 +488,17 @@ async function backupScenes(env, day) {
 }
 
 export async function backupThought(env) {
-  const [topics, pages, summaries, chats] = await db(env).batch([
+  const [topics, pages, summaries, chats, transcripts, pending] = await db(env).batch([
     db(env).prepare("SELECT * FROM topics ORDER BY id"),
     db(env).prepare("SELECT * FROM pages ORDER BY id"),
     db(env).prepare("SELECT * FROM page_summaries ORDER BY page_id"),
-    db(env).prepare("SELECT * FROM page_chats ORDER BY id")
+    db(env).prepare("SELECT * FROM page_chats ORDER BY id"),
+    db(env).prepare("SELECT * FROM page_transcripts ORDER BY id"),
+    db(env).prepare("SELECT * FROM page_tidy_pending ORDER BY page_id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `thought/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results, page_summaries: summaries.results, page_chats: chats.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results, page_summaries: summaries.results, page_chats: chats.results, page_transcripts: transcripts.results, page_tidy_pending: pending.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const scenes = await backupScenes(env, day);
@@ -386,7 +514,7 @@ export async function backupThought(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, topics: topics.results.length, pages: pages.results.length, summaries: summaries.results.length, chats: chats.results.length, scenes };
+  return { key, topics: topics.results.length, pages: pages.results.length, summaries: summaries.results.length, chats: chats.results.length, transcripts: transcripts.results.length, pending: pending.results.length, scenes };
 }
 
 /** /api/thought... : to a session from any other link it does not exist. */
