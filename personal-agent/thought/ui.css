@@ -123,6 +123,32 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .th-retry{color:var(--blue);font-size:12.5px;padding:2px 6px;border-radius:7px;text-decoration:underline}
 .th-retry:hover{background:var(--wash)}
 
-/* Its turns in the page's chat dock: line breaks kept as written; a failure is one quiet line. */
+/* Its turns in the page's chat dock: my question as typed; a failure is one quiet line. */
 .m.th-turn{white-space:pre-wrap;overflow-wrap:anywhere}
 .m.th-fail{color:var(--soft);font-size:13px}
+/* An answer's simple formatting: lists, bold, short headings, in the dock's own type and greys. */
+.m.th-ans{overflow-wrap:anywhere}
+.m.th-ans p{margin:0 0 .45em}
+.m.th-ans ul,.m.th-ans ol{margin:.1em 0 .55em;padding-left:1.35em}
+.m.th-ans li{margin:.12em 0}
+.m.th-ans li::marker{color:var(--soft)}
+.m.th-ans .th-h{font-weight:500;margin:.55em 0 .15em}
+.m.th-ans>:first-child{margin-top:0}
+.m.th-ans>:last-child{margin-bottom:0}
+.m.th-ans strong{font-weight:500}
+/* "New reply": shown only while scrolled up when an answer arrives; it rides the bottom of the conversation. */
+.th-newpill{position:sticky;bottom:4px;align-self:center;flex:none;z-index:1;font:400 12.5px Jost,system-ui,sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:999px;padding:3px 12px;min-height:26px;box-shadow:0 1px 6px rgba(0,0,0,.06);cursor:pointer}
+.th-newpill:hover{border-color:var(--soft)}
+.th-newpill[hidden]{display:none}
+
+/* While this tab has the dock, the dock keeps the size it was given and
+   the conversation fits it: the middle row may shrink to nothing and
+   scrolls, so no answer pushes the input out or hides under it. */
+body.thought-open #dock{grid-template-rows:auto minmax(0,1fr) auto}
+body.thought-open #msgs{min-height:0;overscroll-behavior:contain;padding-bottom:2px}
+/* On a phone the open dock has one size too, the one set by dragging,
+   rather than growing with every answer. */
+@media(max-width:760px){
+ body.thought-open #dock.open:not(.down){height:var(--dockh,clamp(190px,45dvh,420px))}
+ body.thought-open #dock.open:not(.down) #msgs{max-height:none}
+}

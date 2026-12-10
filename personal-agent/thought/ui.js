@@ -797,10 +797,12 @@ let asking = false, lastAsk = 0, placeholder = null;
 const msgsEl = () => document.getElementById("msgs");
 async function loadChat(pid) {
   try {
+    const first = !chats.has(pid);
     const r = await api("GET", `/pages/${pid}/chat`);
     chats.set(pid, r.turns);
     chatSeen.set(pid, r.turns.length ? r.turns[r.turns.length - 1].id : 0);
-    if (cur && cur.id === pid) renderChat();
+    /* A page's history arriving for the first time opens at its end; later turns (another session's) are new replies. */
+    if (cur && cur.id === pid) renderChat(first);
   } catch (e) {}
 }
 function addTurns(pid, turns) {
@@ -809,15 +811,80 @@ function addTurns(pid, turns) {
   chats.set(pid, all);
   if (all.length) chatSeen.set(pid, Math.max(chatSeen.get(pid) || 0, all[all.length - 1].id));
 }
-const turnHtml = (cls, text) => `<div class="m ${cls}">${esc(text)}</div>`;
-function renderChat() {
+/* An answer's simple formatting, as the page shows it: bullet and
+   numbered lists, bold, line breaks and short headings ("要点", "Key
+   points:"). Everything is escaped first; nothing else becomes markup. */
+const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "$1").replace(/\*\*/g, "");
+function formatAnswer(text) {
+  const out = [];
+  let para = [], list = null;
+  const endPara = () => { if (para.length) out.push(`<p>${para.join("<br>")}</p>`); para = []; };
+  const endList = () => { if (list) out.push(`<${list.tag}${list.start > 1 ? ` start="${list.start}"` : ""}>${list.items.join("")}</${list.tag}>`); list = null; };
+  const item = (tag, html, start) => {
+    endPara();
+    if (!list || list.tag !== tag) { endList(); list = { tag, start: start || 1, items: [] }; }
+    list.items.push(`<li>${html}</li>`);
+  };
+  const heading = (t) => { endPara(); endList(); out.push(`<p class="th-h">${inline(t)}</p>`); };
+  for (const raw of String(text || "").replace(/\r/g, "").split("\n")) {
+    const t = raw.trim();
+    let m;
+    if (!t) { endPara(); endList(); continue; }
+    if ((m = t.match(/^[-*•·]\s+(.*)$/))) item("ul", inline(m[1]));
+    else if ((m = t.match(/^(\d{1,3})(?:[.)]\s+|、\s*)(.*)$/))) item("ol", inline(m[2]), Number(m[1]));
+    else if ((m = t.match(/^#{1,6}\s+(.*?)\s*#*$/))) heading(m[1]);
+    else if ((m = t.match(/^\*\*([^*]{1,40})\*\*[:：]?$/))) heading(m[1]);
+    else if ((m = t.match(/^([^:：]{1,24})[:：]$/))) heading(m[1]);
+    else { endList(); para.push(inline(t)); }
+  }
+  endPara(); endList();
+  return out.join("");
+}
+const turnHtml = (cls, html, id) => `<div class="m ${cls}"${id != null ? ` data-turn="${id}"` : ""}>${html}</div>`;
+const turnOf = (t) => t.role === "user" ? turnHtml("me th-turn", esc(t.text), t.id) : turnHtml("ai th-ans", formatAnswer(t.text), t.id);
+
+/* Scrolling: the conversation scrolls inside the dock, which keeps the
+   size it was given. A new answer is shown from its start, unless the
+   conversation was scrolled up to read older turns: then the view stays
+   where it is and a small "New reply" pill jumps to it. */
+const NEAR_END = 24;
+let shownPid = null, shownLast = 0, pillFor = null;
+const pill = document.createElement("button");
+pill.type = "button"; pill.className = "th-newpill"; pill.textContent = "New reply"; pill.hidden = true;
+const atEnd = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_END;
+function toTurn(el, id) {
+  const n = el.querySelector(`[data-turn="${id}"]`);
+  if (n) el.scrollTop += n.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+}
+function setPill(id) { pillFor = id; pill.hidden = id == null; }
+pill.addEventListener("click", () => { const el = msgsEl(); const id = pillFor; setPill(null); if (el && id != null) toTurn(el, id); });
+function renderChat(toEnd) {
   const el = msgsEl();
   if (!el || !shown()) return;
   const pid = cur && cur.id, w = pid != null && waiting.get(pid);
-  el.innerHTML = (pid != null ? (chats.get(pid) || []).slice(-30) : []).map((t) => turnHtml(t.role === "user" ? "me th-turn" : "ai th-turn", t.text)).join("")
-    + (w ? turnHtml("me th-turn", w.text) + (w.failed ? turnHtml("ai th-fail", w.failed) : turnHtml("ai wait", "Reading…")) : "");
-  el.scrollTop = 1e9;
+  const turns = pid != null ? (chats.get(pid) || []).slice(-30) : [];
+  const last = turns.length ? turns[turns.length - 1].id : 0;
+  const samePage = pid === shownPid, was = el.scrollTop, end = atEnd(el);
+  const fresh = samePage && last > shownLast ? turns.find((t) => t.id > shownLast && t.role === "assistant") : null;
+  el.innerHTML = turns.map(turnOf).join("")
+    + (w ? turnHtml("me th-turn", esc(w.text)) + (w.failed ? turnHtml("ai th-fail", esc(w.failed)) : turnHtml("ai wait", "Reading…")) : "");
+  el.appendChild(pill);
+  shownPid = pid; shownLast = last;
+  if (!samePage || toEnd) { setPill(null); el.scrollTop = el.scrollHeight; return; }
+  if (fresh) {
+    if (end && pillFor == null) toTurn(el, fresh.id);
+    else { el.scrollTop = was; if (pillFor == null) setPill(fresh.id); }
+    return;
+  }
+  el.scrollTop = end && pillFor == null ? el.scrollHeight : was;
 }
+/* The pill goes once its reply has been reached. */
+document.addEventListener("scroll", (e) => {
+  const el = e.target;
+  if (!shown() || pillFor == null || !el || el.id !== "msgs") return;
+  const n = el.querySelector(`[data-turn="${pillFor}"]`);
+  if (atEnd(el) || (n && n.getBoundingClientRect().top < el.getBoundingClientRect().bottom - 16)) setPill(null);
+}, true);
 async function sendChat(text) {
   const q = document.getElementById("q");
   const back = () => { if (q && !q.value.trim()) q.value = text; };
@@ -825,7 +892,7 @@ async function sendChat(text) {
   const pid = cur.id;
   asking = true;
   waiting.set(pid, { text });
-  renderChat();
+  renderChat(true);
   try {
     const gap = lastAsk + CHAT_GAP - Date.now();
     if (gap > 0) await new Promise((r) => setTimeout(r, gap));
@@ -852,8 +919,8 @@ function dockMode() {
     if (placeholder == null) placeholder = q.getAttribute("placeholder") || "";
     q.setAttribute("placeholder", shown() ? "Ask about this page" : placeholder);
   }
-  if (shown()) renderChat();
-  else if (typeof window.renderMsgs === "function") window.renderMsgs();
+  if (shown()) renderChat(true);
+  else { shownPid = null; setPill(null); if (typeof window.renderMsgs === "function") window.renderMsgs(); }
 }
 window.paChatTab = { active: () => shown(), render: renderChat, send: sendChat };
 
