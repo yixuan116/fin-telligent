@@ -17,6 +17,12 @@
  * unsent, for every page, then loads anything newer. A device's copy is
  * only ever sent to the account it was made for, and only if it holds
  * unsent work; it never seeds an account.
+ *
+ * Pictures never travel inside a scene. "+ Photo" under a topic turns each
+ * picked photo into a page of its own; it and Excalidraw's image tool both
+ * resize here (long edge at most 2000 px, JPEG about 0.85), store the
+ * picture under thought/img/ and keep only a reference in the scene. The
+ * page fetches the picture by that reference when it opens.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -48,7 +54,8 @@ main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext"><spa
   + `<button type="button" class="th-bshow" aria-label="Show the banner" aria-expanded="false"></button>`
   + `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
   + `<nav class="th-list" aria-label="Topics and pages"></nav>`
-  + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`;
+  + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`
+  + `<div class="th-up" role="status" aria-live="polite"></div><input type="file" class="th-pick" accept="image/*" multiple hidden>`;
 $("#canvas").after(main);
 /* ---- the banner: in the ticker's place, folded or open as last left on this device ---- */
 const KEY_BANNER = "shsf-thought-banner";
@@ -170,6 +177,88 @@ function lib() {
   return libp;
 }
 
+/* ---- pictures: resized here, kept in R2, referenced from the scene ---- */
+const IMG_EDGE = 2000, IMG_QUALITY = 0.85;
+const FILE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+const refs = new Map();       // file id -> { id, mimeType, created, ref }: what the scene keeps
+const loaded = new Set();     // file ids the editor has the picture for
+const fetching = new Set();
+const isRef = (f) => !!(f && typeof f.ref === "string");
+const newFileId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).replace(/[^A-Za-z0-9]/g, "");
+/** A picture (file or data URL) as a JPEG, long edge at most 2000 px, on white. */
+async function toJpeg(src) {
+  const url = typeof src === "string" ? src : URL.createObjectURL(src);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w0 = img.naturalWidth, h0 = img.naturalHeight;
+    if (!w0 || !h0) throw new Error("empty");
+    const k = Math.min(1, IMG_EDGE / Math.max(w0, h0));
+    const width = Math.max(1, Math.round(w0 * k)), height = Math.max(1, Math.round(h0 * k));
+    const c = document.createElement("canvas");
+    c.width = width; c.height = height;
+    const g = c.getContext("2d");
+    g.fillStyle = "#ffffff"; g.fillRect(0, 0, width, height);
+    g.drawImage(img, 0, 0, width, height);
+    const blob = await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("encode"))), "image/jpeg", IMG_QUALITY));
+    c.width = c.height = 0;
+    return { blob, width, height };
+  } finally { if (typeof src !== "string") URL.revokeObjectURL(url); }
+}
+async function uploadImg(fileId, blob) {
+  const r = await fetch(`/api/thought/img/${fileId}`, { method: "PUT", cache: "no-store", headers: { "content-type": "image/jpeg" }, body: blob });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) { const err = new Error(b.error || "Not uploaded."); err.status = r.status; throw err; }
+  refs.set(fileId, b.file);
+  return b.file;
+}
+const dataURLOf = (blob) => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(fr.error); fr.readAsDataURL(blob); });
+/** A scene's pictures into the editor: inline ones (older pages) as they
+    are, referenced ones fetched by their id. */
+function addSceneFiles(files) {
+  const inline = [];
+  Object.values(files || {}).forEach((f) => {
+    if (!f || !f.id) return;
+    if (isRef(f)) { refs.set(f.id, f); if (!loaded.has(f.id)) fetchImg(f); }
+    else if (f.dataURL && !loaded.has(f.id)) { inline.push(f); loaded.add(f.id); }
+  });
+  if (inline.length && xapi) xapi.addFiles(inline);
+}
+async function fetchImg(f) {
+  if (fetching.has(f.id) || !xapi) return;
+  fetching.add(f.id);
+  try {
+    const r = await fetch(`/api/thought/img/${f.id}`);
+    if (!r.ok) return;
+    const dataURL = await dataURLOf(await r.blob());
+    if (!xapi) return;
+    xapi.addFiles([{ id: f.id, mimeType: "image/jpeg", created: f.created || Date.now(), dataURL }]);
+    loaded.add(f.id);
+  } catch (e) { /* tried again the next time the page's pictures come in */ }
+  finally { fetching.delete(f.id); }
+}
+/** What goes to the server: references only. A picture still held here as
+    data (the image tool's, or one drawn offline) is resized and stored
+    first; a network failure throws, so the save is retried. */
+async function refify(files) {
+  const out = {}, list = Object.entries(files || {});
+  const todo = list.filter(([k, f]) => !isRef(f) && !refs.has(k) && f && f.dataURL && FILE_ID.test(k)).length;
+  let n = 0;
+  for (const [k, f] of list) {
+    if (isRef(f)) { out[k] = f; continue; }
+    if (refs.has(k)) { out[k] = refs.get(k); continue; }
+    if (!f || !f.dataURL || !FILE_ID.test(k)) continue;
+    n++;
+    showSaved(todo > 1 ? `Uploading ${n} of ${todo}` : "Uploading picture", true);
+    let jpeg;
+    try { jpeg = await toJpeg(f.dataURL); } catch (e) { continue; }   /* not a picture this browser can read */
+    try { out[k] = await uploadImg(k, jpeg.blob); }
+    catch (e) { if (e.status === 400 || e.status === 413) continue; throw e; }
+  }
+  return out;
+}
+
 /* ---- state ---- */
 let me = null;          // { userId }
 let tree = { topics: [], pages: [] };
@@ -221,7 +310,7 @@ async function loadScene(pageId) {
   const key = keyOf(pageId);
   const cached = await local(key);
   if (cached && cached.dirty) {
-    try { await api("PUT", `/pages/${pageId}/scene`, { elements: cached.elements, appState: cached.appState, files: cached.files }); await local(key, { ...cached, dirty: false }); }
+    try { await api("PUT", `/pages/${pageId}/scene`, { elements: cached.elements, appState: cached.appState, files: await refify(cached.files) }); await local(key, { ...cached, dirty: false }); }
     catch (e) { /* kept on the device; it goes up with the next save */ }
   }
   let scene, got = null;
@@ -254,7 +343,7 @@ async function pushPending() {
     for (const [key, rec] of await localAll(me.userId)) {
       if (!rec || !rec.dirty || (cur && key === cacheKey())) continue;
       const pageId = Number(String(key).slice(me.userId.length + 1));
-      try { await api("PUT", `/pages/${pageId}/scene`, { elements: rec.elements, appState: rec.appState, files: rec.files }); await local(key, { ...rec, dirty: false }); }
+      try { await api("PUT", `/pages/${pageId}/scene`, { elements: rec.elements, appState: rec.appState, files: await refify(rec.files) }); await local(key, { ...rec, dirty: false }); }
       catch (e) { if (e.status === 404) await local(key, { ...rec, dirty: false, gone: true }); }
     }
   } finally { pushing = false; }
@@ -263,9 +352,11 @@ async function pushPending() {
 function mount(scene) {
   const X = window.ExcalidrawLib, h = window.React.createElement;
   knownFiles = new Set(Object.keys(scene.files || {}));
+  const inline = {};
+  Object.entries(scene.files || {}).forEach(([k, f]) => { if (f && !isRef(f) && f.dataURL) { inline[k] = f; loaded.add(k); } });
   const initialData = {
     elements: scene.elements || [],
-    files: scene.files || {},
+    files: inline,
     appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: penOn, penDetected: penOn, currentItemFontFamily: NORMAL_FONT },
     scrollToContent: true
   };
@@ -278,7 +369,7 @@ function mount(scene) {
   const app = h(X.Excalidraw, {
     initialData,
     langCode: "en",
-    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; xapi.setActiveTool({ type: "freedraw" }); if (tools) tools.sync(xapi.getAppState()); settle(); }, 0); },
+    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; addSceneFiles(scene.files); xapi.setActiveTool({ type: "freedraw" }); if (tools) tools.sync(xapi.getAppState()); settle(); }, 0); },
     onChange,
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
@@ -319,9 +410,8 @@ async function openPage(pageId) {
   }
 }
 function show(scene) {
-  const fresh = Object.values(scene.files || {});
   knownFiles = new Set(Object.keys(scene.files || {}));
-  if (fresh.length) xapi.addFiles(fresh);
+  addSceneFiles(scene.files);
   xapi.updateScene({ elements: scene.elements || [], appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT } });
   if (xapi.history && xapi.history.clear) xapi.history.clear();
   const els = xapi.getSceneElements();
@@ -347,10 +437,12 @@ function onChange(elements, appState) {
   clearTimeout(copyTimer); copyTimer = setTimeout(copy, 300);
   schedule(SAVE_AFTER);
 }
-/* The page's own pictures only: the editor keeps every page's it has seen. */
+/* The page's own pictures only: the editor keeps every page's it has seen.
+   A stored picture is its reference; one not stored yet stays as data on
+   this device until refify sends it. */
 function snapshot() {
   const s = xapi.getAppState(), elements = xapi.getSceneElementsIncludingDeleted(), all = xapi.getFiles(), files = {};
-  elements.forEach((e) => { if (e.fileId && all[e.fileId]) files[e.fileId] = all[e.fileId]; });
+  elements.forEach((e) => { if (!e.fileId) return; const r = refs.get(e.fileId); if (r) files[e.fileId] = r; else if (all[e.fileId]) files[e.fileId] = all[e.fileId]; });
   return { elements, appState: { viewBackgroundColor: s.viewBackgroundColor }, files };
 }
 async function copy() { if (xapi && cur && dirty) await local(cacheKey(), { ...snapshot(), dirty: true, base, at: Date.now() }); }
@@ -362,9 +454,10 @@ async function save() {
   saving = true; clearTimeout(retry);
   const pid = cur.id, key = cacheKey(), v = sceneVersion(), snap = snapshot();
   await local(key, { ...snap, dirty: true, base, at: Date.now() });
-  /* Pictures go up once; after that the server only needs their ids. */
-  const files = {}; Object.entries(snap.files || {}).forEach(([k, f]) => { if (!knownFiles.has(k)) files[k] = f; });
+  /* Pictures go up once, as references; after that the server only needs their ids. */
+  const fresh = {}; Object.entries(snap.files || {}).forEach(([k, f]) => { if (!knownFiles.has(k)) fresh[k] = f; });
   try {
+    const files = await refify(fresh);
     const r = await api("PUT", `/pages/${pid}/scene`, { elements: snap.elements, appState: snap.appState, files, known_files: [...knownFiles] });
     if (!cur || cur.id !== pid) { await local(key, { ...snap, dirty: false, base: r.updated_at, at: Date.now() }); return; }
     Object.keys(files).forEach((k) => knownFiles.add(k));
@@ -384,8 +477,7 @@ async function save() {
 function take(scene, askedAt) {
   if (!xapi) return;
   if (askedAt != null && sceneVersion() !== askedAt) return;
-  const fresh = Object.values(scene.files || {}).filter((f) => !knownFiles.has(f.id));
-  if (fresh.length) { xapi.addFiles(fresh); fresh.forEach((f) => knownFiles.add(f.id)); }
+  addSceneFiles(scene.files); Object.keys(scene.files || {}).forEach((k) => knownFiles.add(k));
   xapi.updateScene({ elements: scene.elements || [], appState: scene.appState && scene.appState.viewBackgroundColor ? { viewBackgroundColor: scene.appState.viewBackgroundColor } : undefined });
   sentVersion = seenVersion = sceneVersion();
 }
@@ -451,8 +543,7 @@ async function pull() {
 function applyPull(w) {
   if (!xapi || !cur || cur.id !== w.pid || switching) return;
   if (busy()) { pullWaiting = w; return; }
-  const fresh = Object.values(w.scene.files || {}).filter((f) => !knownFiles.has(f.id));
-  if (fresh.length) { xapi.addFiles(fresh); fresh.forEach((f) => knownFiles.add(f.id)); }
+  addSceneFiles(w.scene.files); Object.keys(w.scene.files || {}).forEach((k) => knownFiles.add(k));
   const merged = mergeLocal(xapi.getSceneElementsIncludingDeleted(), w.scene.elements);
   applying = true;
   try { xapi.updateScene({ elements: merged }); } finally { applying = false; }
@@ -517,7 +608,7 @@ function renderList() {
         + `<div class="th-trow"><button type="button" class="th-caret" data-caret="${t.id}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(t.title)}"></button>`
         + (title("topic", t) || `<button type="button" class="th-tname" data-rename="topic:${t.id}">${esc(t.title)}</button>`) + `</div>`
         + (open ? `<ul class="th-pages">${ps.map((p) => `<li>${title("page", p) || `<button type="button" class="th-page${cur && p.id === cur.id ? " th-on" : ""}" data-page="${p.id}"${cur && p.id === cur.id ? ' aria-current="page"' : ""}>${esc(p.title)}</button>`}</li>`).join("")}`
-          + `<li><button type="button" class="th-addp" data-add-page="${t.id}">+ Page</button></li></ul>` : "")
+          + `<li class="th-addrow"><button type="button" class="th-addp" data-add-page="${t.id}">+ Page</button><button type="button" class="th-addp" data-add-photo="${t.id}">+ Photo</button></li></ul>` : "")
         + `</li>`;
     }).join("")}</ul>`;
   const inp = $(".th-name", listEl);
@@ -567,6 +658,8 @@ listEl.addEventListener("click", async (e) => {
     catch (err) { showSaved("Not added. Try again.", true); }
     return;
   }
+  const addph = e.target.closest("[data-add-photo]");
+  if (addph) { pickTopic = Number(addph.dataset.addPhoto); pick.value = ""; pick.click(); return; }
   const caret = e.target.closest("[data-caret]");
   if (caret) { const id = Number(caret.dataset.caret); shut.has(id) ? shut.delete(id) : shut.add(id); saveShut(); renderList(); return; }
   const rn = e.target.closest("[data-rename]");
@@ -589,6 +682,88 @@ listEl.addEventListener("focusout", (e) => {
   const inp = e.target.closest(".th-name");
   if (inp && renaming && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".th-del"))) commitRename(inp);
 });
+
+/* ---- paper notes by photo: each picked picture becomes a page ----
+   No capture attribute, so iPad and iPhone offer both the camera and the
+   photo library. One at a time: resize, store the picture, make an
+   "Untitled" page in that topic, put the picture on it, locked, at its
+   own aspect and fitted to this view. A failure keeps the others and
+   leaves a retry for that one; a retry picks up where it stopped. */
+const pick = $(".th-pick", main), upEl = $(".th-up", main);
+let pickTopic = null, upQueue = [], upFailed = [], upTotal = 0, upDone = 0, upRunning = false;
+pick.addEventListener("change", () => {
+  const files = [...(pick.files || [])];
+  pick.value = "";
+  if (!files.length || pickTopic == null) return;
+  enqueue(files.map((file, i) => ({ topicId: pickTopic, file, name: file.name || `Photo ${i + 1}` })));
+});
+function enqueue(items) {
+  upQueue.push(...items); upTotal += items.length;
+  renderUp();
+  if (!upRunning) drain();
+}
+async function drain() {
+  upRunning = true;
+  let first = null;
+  while (upQueue.length) {
+    const it = upQueue.shift();
+    renderUp();
+    try { const page = await photoPage(it); if (!first) first = page; upFailed = upFailed.filter((x) => x !== it); }
+    catch (e) { it.error = e.message; if (!upFailed.includes(it)) upFailed.push(it); }
+    upDone++;
+  }
+  upRunning = false; upTotal = upDone = 0;
+  renderUp();
+  if (first && xapi) { await openPage(first.id); closeDrawer(); }
+}
+function renderUp() {
+  const line = upRunning && upTotal ? `<p class="th-upline">Uploading ${Math.min(upDone + 1, upTotal)} of ${upTotal}</p>` : "";
+  const fails = upFailed.map((it, i) => `<p class="th-upfail">${esc(it.name)} did not upload. <button type="button" class="th-retry" data-retry="${i}">Retry</button></p>`).join("");
+  upEl.innerHTML = line + fails;
+  upEl.classList.toggle("on", !!(line || fails));
+}
+upEl.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-retry]");
+  if (!b) return;
+  const it = upFailed[Number(b.dataset.retry)];
+  if (!it || upQueue.includes(it)) return;
+  upFailed = upFailed.filter((x) => x !== it);
+  enqueue([it]);
+});
+async function photoPage(it) {
+  if (!it.blob) {
+    let j;
+    try { j = await toJpeg(it.file); } catch (e) { throw new Error("This picture could not be read."); }
+    Object.assign(it, { blob: j.blob, width: j.width, height: j.height, fileId: newFileId() });
+  }
+  if (!it.ref) it.ref = await uploadImg(it.fileId, it.blob);
+  if (!it.page) {
+    const r = await api("POST", `/topics/${it.topicId}/pages`);
+    it.page = r.page;
+    if (!pageById(r.page.id)) tree.pages.push(r.page);
+    openTopic(it.topicId);
+    if (!renaming) renderList();
+  }
+  await api("PUT", `/pages/${it.page.id}/scene`, { elements: [photoElement(it)], appState: {}, files: { [it.fileId]: it.ref } });
+  return it.page;
+}
+/* The picture as an image element: its natural aspect, fitted to this view
+   with a margin, centred on the page's origin, locked. */
+function photoElement(it) {
+  const vw = board.clientWidth || 800, vh = board.clientHeight || 600;
+  const k = Math.min((vw * 0.9) / it.width, (vh * 0.9) / it.height);
+  const width = Math.round(it.width * k), height = Math.round(it.height * k);
+  const rnd = () => Math.floor(Math.random() * 2 ** 31);
+  const raw = {
+    id: newFileId().slice(0, 20), type: "image", x: -width / 2, y: -height / 2, width, height, angle: 0,
+    strokeColor: "transparent", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 1, strokeStyle: "solid",
+    roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: rnd(), version: 1, versionNonce: rnd(),
+    isDeleted: false, boundElements: null, updated: Date.now(), link: null, locked: true,
+    status: "saved", fileId: it.fileId, scale: [1, 1]
+  };
+  const X = window.ExcalidrawLib;
+  return X && X.restoreElements ? X.restoreElements([raw], null)[0] : raw;
+}
 
 /* ---- folding the list away; on a phone it is a drawer ---- */
 const phone = window.matchMedia("(max-width:760px)");

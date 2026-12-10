@@ -15,10 +15,19 @@
  * the same page both keep their strokes, and an erase (an element marked
  * deleted at a higher version) travels like any other edit. The write is
  * conditional on the object not having changed underneath it.
+ *
+ * Pictures (photos of paper notes, and anything from the image tool) are
+ * never inside a scene: each is one JPEG in R2 under
+ * thought/img/<user>/<file id>.jpg, resized in the browser before it comes
+ * up, and the scene's files map keeps only a reference to it ({ id,
+ * mimeType, created, ref }). The page fetches the picture by that id.
  */
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
+const MAX_IMG_BYTES = 8 * 1024 * 1024;
+const FILE_ID = /^[A-Za-z0-9_-]{1,100}$/;
+const imgKey = (userId, fileId) => `thought/img/${userId}/${fileId}.jpg`;
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -135,6 +144,17 @@ export function mergeElements(have, incoming) {
   const seen = new Set(order);
   return [...order.map((id) => out.get(id)), ...[...out.values()].filter((e) => !seen.has(e.id))];
 }
+/* A picture's entry in the files map: a reference, never its bytes.
+   Entries from before pictures moved to R2 (with their data inline) are
+   kept as they are, so old pages still show theirs. */
+const fileEntry = (f) => (f && typeof f.ref === "string"
+  ? { id: f.id, mimeType: f.mimeType || "image/jpeg", created: f.created || Date.now(), ref: f.ref }
+  : f);
+const cleanFiles = (files) => {
+  const o = {};
+  if (files && typeof files === "object") for (const [k, f] of Object.entries(files)) o[k] = fileEntry(f);
+  return o;
+};
 /* Only what belongs to the drawing; the viewer's own scroll and zoom stay on each device. */
 const keepState = (a) => {
   const o = {};
@@ -152,7 +172,7 @@ async function saveScene(env, userId, id, body) {
       type: "excalidraw", version: 2, source: "a-y-thought",
       elements: mergeElements(scene.elements, body.elements),
       appState: { ...keepState(scene.appState), ...keepState(body.appState) },
-      files: { ...(scene.files || {}), ...(body.files && typeof body.files === "object" ? body.files : {}) }
+      files: { ...(scene.files || {}), ...cleanFiles(body.files) }
     };
     const blob = JSON.stringify(next);
     if (blob.length > MAX_SCENE_BYTES) return { status: 413, body: { error: "This page is too large to save." } };
@@ -197,7 +217,7 @@ async function backupScenes(env, day) {
       const obj = await env.PHOTOS.get(o.key);
       if (!obj) continue;
       await env.BACKUPS.put(`thought/${day}/${o.key.slice("thought/".length)}`, await obj.arrayBuffer(), {
-        httpMetadata: { contentType: "application/json" }
+        httpMetadata: { contentType: (obj.httpMetadata && obj.httpMetadata.contentType) || "application/json" }
       });
       copied++;
     }
@@ -243,6 +263,25 @@ export async function thought(request, env, url, userId) {
   if (parts[0] === "access" && parts.length === 1 && m === "GET") return json({ admin: true });
   if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupThought(env));
   if (parts[0] === "tree" && parts.length === 1 && m === "GET") return json({ userId, ...(await tree(env, userId)) });
+  /* Pictures: PUT the resized JPEG under its file id, GET it back. The
+     id is the scene's, so sending the same picture again overwrites it
+     with itself. */
+  if (parts[0] === "img" && parts.length === 2 && FILE_ID.test(parts[1])) {
+    const key = imgKey(userId, parts[1]);
+    if (m === "PUT") {
+      const bytes = await request.arrayBuffer();
+      if (bytes.byteLength > MAX_IMG_BYTES) return json({ error: "That picture is too large." }, 413);
+      const b = new Uint8Array(bytes, 0, Math.min(3, bytes.byteLength));
+      if (b.length < 3 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return json({ error: "Pictures go up as JPEG." }, 400);
+      await env.PHOTOS.put(key, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+      return json({ file: { id: parts[1], mimeType: "image/jpeg", created: Date.now(), ref: key } });
+    }
+    if (m === "GET") {
+      const obj = await env.PHOTOS.get(key);
+      if (!obj) return json({ error: "not found" }, 404);
+      return new Response(obj.body, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=31536000, immutable", etag: obj.httpEtag } });
+    }
+  }
   const body = async () => { try { const b = await request.json(); return b && typeof b === "object" ? b : {}; } catch (e) { return {}; } };
   if (parts[0] === "topics") {
     if (parts.length === 1 && m === "POST") return json({ topic: topicOut(await newTopic(env, userId)) });
