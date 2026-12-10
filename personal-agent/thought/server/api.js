@@ -55,6 +55,21 @@ async function mayUse(request, env) {
 }
 
 /* ---- the index ---- */
+/** A short version of this account's topic and page list, deleted ones
+    included: changes when one is added, renamed or deleted. Titles count,
+    because a page's rename leaves its updated_at alone. */
+async function listVersion(env, userId) {
+  const [t, p] = await db(env).batch([
+    db(env).prepare("SELECT id, title, deleted_at FROM topics WHERE user_id = ?1 ORDER BY id").bind(userId),
+    db(env).prepare("SELECT id, topic_id, title, deleted_at FROM pages WHERE user_id = ?1 ORDER BY id").bind(userId)
+  ]);
+  const rows = [
+    ...t.results.map((r) => `t${r.id}:${r.deleted_at || ""}:${r.title}`),
+    ...p.results.map((r) => `p${r.id}:${r.topic_id}:${r.deleted_at || ""}:${r.title}`)
+  ];
+  return `${rows.length}:${(await sha256Hex(rows.join("\n"))).slice(0, 16)}`;
+}
+
 const pageOut = (p) => p && { id: p.id, topic_id: p.topic_id, title: p.title, created_at: p.created_at, updated_at: p.updated_at };
 
 const topicOut = (t) => t && { id: t.id, title: t.title, created_at: t.created_at, updated_at: t.updated_at };
@@ -274,10 +289,11 @@ export async function thought(request, env, url, userId) {
       const { scene } = await readScene(env, page.r2_key);
       return json({ page: pageOut(page), scene });
     }
-    /* Only the version, for devices checking every few seconds. */
+    /* Only the versions, for devices checking every few seconds: the page's,
+       and the list's. A deleted page still gets the list's, with gone. */
     if (parts.length === 3 && parts[2] === "version" && m === "GET") {
-      const page = await livePage(env, userId, id);
-      return page ? json({ updated_at: page.updated_at }) : json({ error: "not found" }, 404);
+      const [page, list] = await Promise.all([livePage(env, userId, id), listVersion(env, userId)]);
+      return json(page ? { updated_at: page.updated_at, list } : { updated_at: 0, gone: true, list });
     }
     if (parts.length === 3 && parts[2] === "scene" && m === "PUT") {
       const raw = await request.text();

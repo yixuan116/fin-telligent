@@ -12,7 +12,7 @@
  *
  * Strokes are never lost: every change is copied to this device
  * (IndexedDB, one record per account and page) before it is sent, sent
- * about 2 seconds after the last one, and retried until the server has it.
+ * about a second after the last one, and retried until the server has it.
  * The server is the record: coming back to the tab first sends what is
  * unsent, for every page, then loads anything newer. A device's copy is
  * only ever sent to the account it was made for, and only if it holds
@@ -27,7 +27,7 @@ const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
 const VENDOR = "thought/vendor/";
-const SAVE_AFTER = 2000;
+const SAVE_AFTER = 1000;
 const PULL_EVERY = 5000;
 const NORMAL_FONT = 2;   // Excalidraw's "Normal" family; new text uses it, old text keeps its own
 const store = {
@@ -375,7 +375,7 @@ function take(scene, askedAt) {
   xapi.updateScene({ elements: scene.elements || [], appState: scene.appState && scene.appState.viewBackgroundColor ? { viewBackgroundColor: scene.appState.viewBackgroundColor } : undefined });
   sentVersion = seenVersion = sceneVersion();
 }
-/* Leaving: send now rather than in two seconds. */
+/* Leaving: send now rather than in a second. */
 function flush() { if (dirty && !switching) { clearTimeout(timer); timer = null; copy(); save(); } }
 
 /* ---- coming back: send what is unsent, then load anything newer ---- */
@@ -406,8 +406,11 @@ window.addEventListener("online", () => { if (dirty) schedule(0); else refresh()
    page's version; when the server's is newer, fetch the drawing and merge
    it in by element, the higher version winning (the server's own rule), so
    strokes not yet sent from here stay. Never in the middle of a stroke or
-   while text is being typed: it waits until the pen or finger lifts. */
-let applying = false, pulling = false, pullWaiting = null;
+   while text is being typed: it waits until the pen or finger lifts.
+   The same answer carries a version of the topic and page list; when it
+   changes (another session added, renamed or deleted one), the list is
+   fetched again and redrawn in place. */
+let applying = false, pulling = false, pullWaiting = null, listSeen = null;
 const downPointers = new Set();
 board.addEventListener("pointerdown", (e) => downPointers.add(e.pointerId), true);
 const lift = (e) => { downPointers.delete(e.pointerId); if (!downPointers.size && pullWaiting) { const w = pullWaiting; pullWaiting = null; setTimeout(() => applyPull(w), 60); } };
@@ -424,6 +427,7 @@ async function pull() {
   const pid = cur.id;
   try {
     const v = await api("GET", `/pages/${pid}/version`);
+    if (v.list && v.list !== listSeen) { const was = listSeen; listSeen = v.list; if (!(await syncList())) listSeen = was; }
     if (!cur || cur.id !== pid || !(v.updated_at > base)) return;
     const got = await api("GET", `/pages/${pid}`);
     if (!cur || cur.id !== pid || !got.scene) return;
@@ -466,6 +470,20 @@ async function reloadTree() {
     } else if (cur) cur = pageById(cur.id);
     if (!renaming) renderList();
   } catch (e) {}
+}
+/* The list as the server has it, from the pull. The open page stays open:
+   if the other session deleted it, it is still shown until another page is
+   picked. Folded topics stay folded, and a rename being typed is left
+   alone; the list is redrawn when it ends. */
+async function syncList() {
+  try {
+    const t = await api("GET", "/tree");
+    tree = { topics: t.topics, pages: t.pages };
+    const p = cur && pageById(cur.id);
+    if (p) cur = p;
+    if (!renaming) renderList();
+    return true;
+  } catch (e) { return false; }
 }
 /* Open a page when the one that was open is gone (nothing left to save). */
 async function openPageFrom(was, pageId) {
