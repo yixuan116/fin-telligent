@@ -12,7 +12,10 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
    still. Built like the ticker (13px line, 9px above and below, the theme
    line's serif italic) so the two are the same height. */
 .th-banner{position:absolute;left:0;right:0;top:0;z-index:11;display:block;text-align:center;padding:9px 48px;background:var(--tick-bg);color:var(--tick-ink);font-size:13px;letter-spacing:.02em;white-space:nowrap;overflow:hidden}
-.th-btext{font:italic 500 16px/1 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--tick-ink);overflow:hidden;text-overflow:ellipsis}
+.th-btext{font:italic 500 16px/1 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--tick-ink);display:inline-block}
+.th-bsep{margin:0 .6em;font-weight:300;opacity:.7}
+.th-b2 .th-btext{display:inline-flex;flex-direction:column;align-items:center;gap:6px}
+.th-b2 .th-bsep{display:none}
 .th-bfold,.th-bshow{color:var(--tick-ink);display:flex;align-items:center;justify-content:center;padding:0}
 .th-bfold{position:absolute;right:10px;top:50%;transform:translateY(-50%);width:30px;height:28px;min-height:0;border-radius:7px;opacity:.45}
 .th-bfold:hover,.th-bshow:hover{opacity:.8}

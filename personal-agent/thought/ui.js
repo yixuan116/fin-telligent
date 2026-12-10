@@ -44,7 +44,7 @@ const main = document.createElement("main");
 main.className = "canvas thought-canvas";
 main.id = "thought-canvas";
 main.setAttribute("aria-label", "Train of Thought");
-main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext" lang="zh">手写不丢失，想法不迷路</span><button type="button" class="th-bfold" aria-label="Hide the banner" aria-expanded="true"></button></div>`
+main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext"><span class="th-bline" lang="zh">手写不丢失，想法不迷路</span><span class="th-bsep" aria-hidden="true">·</span><span class="th-bline" lang="en">Free your brain CPU</span></span><button type="button" class="th-bfold" aria-label="Hide the banner" aria-expanded="true"></button></div>`
   + `<button type="button" class="th-bshow" aria-label="Show the banner" aria-expanded="false"></button>`
   + `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
   + `<nav class="th-list" aria-label="Topics and pages"></nav>`
@@ -58,13 +58,27 @@ function setBanner(open, keep) {
   if (keep) store.set(KEY_BANNER, open ? "1" : "0");
   fitBanner();
 }
+/* Both slogans on one line when they fit; on a narrow screen, two lines
+   rather than cutting either. Measured on one line each time, and put
+   back the same way, so the observer sees no change unless there is one. */
+const btext = $(".th-btext", banner);
+function fitLines() {
+  if (main.classList.contains("th-nobanner")) return;
+  banner.classList.remove("th-b2");
+  const cs = getComputedStyle(banner);
+  const room = banner.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const two = btext.scrollWidth > room + 0.5;
+  banner.classList.toggle("th-b2", two);
+}
 /* Everything below starts where the banner ends. */
 function fitBanner() {
+  fitLines();
   const v = main.classList.contains("th-nobanner") ? "0px" : banner.offsetHeight + "px";
   if (main.style.getPropertyValue("--th-top") !== v) main.style.setProperty("--th-top", v);
 }
 /* A frame later, so moving the canvas is never part of this observer's own round. */
 new ResizeObserver(() => requestAnimationFrame(fitBanner)).observe(banner);
+if (document.fonts) document.fonts.ready.then(() => requestAnimationFrame(fitBanner));   /* the serif's width is known once it loads */
 $(".th-bfold", main).addEventListener("click", () => setBanner(false, true));
 $(".th-bshow", main).addEventListener("click", () => setBanner(true, true));
 setBanner(store.get(KEY_BANNER) !== "0", false);
