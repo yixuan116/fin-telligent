@@ -125,6 +125,8 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .pt tr.open .pn{display:none}
 /* Secondary bits: one muted grey. */
 .ptag{flex:none;max-width:36%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:18px;color:var(--soft);border:1px solid var(--rule);border-radius:4px;padding:0 6px}
+/* Found via: one small grey tag, the cell's whole width if needed. */
+.pfv .ptag{display:inline-block;max-width:100%;vertical-align:middle}
 .pn{flex:none;font-size:11px;line-height:18px;color:var(--soft);background:var(--wash);border-radius:999px;padding:0 7px}
 .pdt{color:var(--soft)}
 .plink a{color:var(--ink);text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}

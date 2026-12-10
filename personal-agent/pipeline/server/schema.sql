@@ -16,11 +16,14 @@ CREATE TABLE IF NOT EXISTS people (
   name_incomplete       INTEGER NOT NULL DEFAULT 0,
   email                 TEXT,
   email_source          TEXT,
+  found_via             TEXT,             -- where the person was found, free text
   field_sources         TEXT NOT NULL DEFAULT '{}',
   created_at            INTEGER NOT NULL,
   updated_at            INTEGER NOT NULL,
   deleted_at            INTEGER
 );
+-- Added later; on a database made before it:
+--   ALTER TABLE people ADD COLUMN found_via TEXT;
 CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
 
 CREATE TABLE IF NOT EXISTS posts (

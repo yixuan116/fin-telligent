@@ -268,11 +268,11 @@ function stuck() {
 }
 main.addEventListener("scroll", stuck, { passive: true });
 function clearQuery() { query = ""; const i = body.querySelector(".psq"); if (i) { i.value = ""; i.focus(); } drawView(); }
-/* Case-insensitive, on name, title, company, work emails and what they are hiring for. */
+/* Case-insensitive, on name, title, company, found via, work emails and what they are hiring for. */
 function matches(p) {
   const s = query.trim().toLowerCase(); if (!s) return true;
   const has = (v) => String(v || "").toLowerCase().includes(s);
-  return has(p.full_name) || has(p.title) || has(p.company) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for))
+  return has(p.full_name) || has(p.title) || has(p.company) || has(p.found_via) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for))
     || emailsOf(p.id).some((e) => has(e.email) || has(e.source));
 }
 
@@ -298,6 +298,7 @@ function table() {
   const rows = ppl.map((p) => {
     const ps = postsOf(p.id), es = emailsOf(p.id);
     const who = `<td class="pcn"><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe pev${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div></td>
+      <td class="pfv" data-pe="people:${p.id}:found_via">${p.found_via ? `<span class="ptag">${esc(p.found_via)}</span>` : ""}</td>
       <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
     const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(es.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
     const email = `<td class="pem" data-stack="email">${es.length ? em(es[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${es.slice(1).map((e) => em(e, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
@@ -318,8 +319,8 @@ function table() {
   }).join("");
   const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
   const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
-  const keys = ["name", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
-  const head = th("name", "Full name") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
+  const keys = ["name", "found", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
+  const head = th("name", "Full name") + th("found", "Found via") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
   return [`<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
@@ -330,7 +331,7 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 210, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, act: 112 };
+const DEFAULT_W = { name: 210, found: 130, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
@@ -425,38 +426,43 @@ function emailEdit(pid, id) {
   });
   host.addEventListener("focusout", (ev) => { if (!host.contains(ev.relatedTarget)) finish(true); });
 }
-/* Sources to offer: the three usual ones and every source already used,
-   most used first. */
-function sourceList() {
-  const n = new Map([["CareerShift", 0], ["Hunter", 0], ["Apollo", 0]]);
-  (P.emails || []).forEach((e) => {
-    const s = String(e.source || "").trim(); if (!s) return;
+/* Values to offer: the usual ones and every value already used, most used
+   first. Work email sources, and where a person was found. */
+const offer = (usual, used) => {
+  const n = new Map(usual.map((s) => [s, 0]));
+  used.forEach((v) => {
+    const s = String(v || "").trim(); if (!s) return;
     const k = [...n.keys()].find((x) => x.toLowerCase() === s.toLowerCase()) || s;
     n.set(k, (n.get(k) || 0) + 1);
   });
   return [...n.entries()].map(([s, c], i) => [s, c, i]).sort((x, y) => y[1] - x[1] || x[2] - y[2]).map((x) => x[0]);
-}
+};
+const sourceList = () => offer(["CareerShift", "Hunter", "Apollo"], (P.emails || []).map((e) => e.source));
+const foundList = () => offer(["LinkedIn post", "LinkedIn suggested", "X post"], P.people.map((p) => p.found_via));
 /* The Source box is a box you type in with a short list under it: click
    or arrow + Enter to pick; anything else typed is kept as typed. The list
    floats over the page, because table cells clip what spills out. */
-function sourceCombo(inp) {
-  let el = null, items = [], at = -1;
+function sourceCombo(inp, list = sourceList, whole = false) {
+  /* whole: the full list on opening, narrowed only once something is typed. */
+  let el = null, items = [], at = -1, typed = !whole;
   const close = () => { if (el) { el.remove(); el = null; } at = -1; };
+  /* A pick is a change, as if typed (a box that saves on change saves it). */
+  const choose = (v) => { inp.value = v; close(); inp.dispatchEvent(new Event("change", { bubbles: true })); };
   const paint = () => {
-    const q = inp.value.trim().toLowerCase();
-    items = sourceList().filter((s) => !q || s.toLowerCase().includes(q)).filter((s) => s !== inp.value.trim()).slice(0, 8);
+    const q = typed ? inp.value.trim().toLowerCase() : "";
+    items = list().filter((s) => !q || s.toLowerCase().includes(q)).filter((s) => s !== inp.value.trim()).slice(0, 8);
     if (!items.length) { close(); return; }
     if (!el) { el = document.createElement("div"); el.className = "psrcl"; el.setAttribute("role", "listbox"); document.body.appendChild(el);
       el.addEventListener("pointerdown", (e) => e.preventDefault());
-      el.addEventListener("click", (e) => { const o = e.target.closest("[data-i]"); if (o) { inp.value = items[+o.dataset.i]; close(); inp.focus(); } }); }
+      el.addEventListener("click", (e) => { const o = e.target.closest("[data-i]"); if (o) { choose(items[+o.dataset.i]); inp.focus(); } }); }
     if (at >= items.length) at = items.length - 1;
     el.innerHTML = items.map((s, i) => `<div class="psrco${i === at ? " on" : ""}" role="option" data-i="${i}" aria-selected="${i === at}">${esc(s)}</div>`).join("");
     const r = inp.getBoundingClientRect();
     el.style.left = Math.round(r.left) + "px"; el.style.top = Math.round(r.bottom + 4) + "px"; el.style.minWidth = Math.max(160, Math.round(r.width)) + "px";
   };
-  inp.addEventListener("focus", () => { at = -1; paint(); });
+  inp.addEventListener("focus", () => { at = -1; typed = !whole; paint(); });
   inp.addEventListener("click", () => { if (!el) paint(); });
-  inp.addEventListener("input", () => { at = -1; paint(); });
+  inp.addEventListener("input", () => { at = -1; typed = true; paint(); });
   inp.addEventListener("blur", close);
   main.addEventListener("scroll", close, { passive: true, once: true });
   return {
@@ -465,7 +471,7 @@ function sourceCombo(inp) {
     key(ev) {
       if (ev.target !== inp) return false;
       if (ev.key === "ArrowDown" || ev.key === "ArrowUp") { if (!el) { paint(); if (!el) return true; } at = ev.key === "ArrowDown" ? Math.min(items.length - 1, at + 1) : Math.max(-1, at - 1); paint(); ev.preventDefault(); return true; }
-      if (ev.key === "Enter" && el && at >= 0) { ev.preventDefault(); inp.value = items[at]; close(); return true; }
+      if (ev.key === "Enter" && el && at >= 0) { ev.preventDefault(); choose(items[at]); return true; }
       if (ev.key === "Escape" && el) { ev.preventDefault(); ev.stopPropagation(); close(); return true; }
       return false;
     }
@@ -533,18 +539,22 @@ function editCell(spec, el) {
   const inp = document.createElement("input");
   inp.className = "pin"; inp.type = f === "post_date" ? "date" : "text"; inp.value = cur;
   inp.setAttribute("aria-label", t === "cv" ? ((P.columns.find((c) => c.id === +f) || {}).name || "Value") : f.replace("_", " "));
-  el.replaceChildren(inp); inp.focus();
+  el.replaceChildren(inp);
+  /* Found via: the same box with a short list as a work email's source. */
+  const combo = f === "found_via" ? sourceCombo(inp, foundList, true) : null;
+  inp.focus();
   if (inp.type === "text") inp.setSelectionRange(inp.value.length, inp.value.length);
   let done = false;
   const finish = (keep) => {
     if (done) return; done = true;
+    if (combo) combo.close();
     const v = inp.value.trim();
     if (!keep || v === cur) { draw(); return; }
     if (t === "newpost") { if (v) addPost(id, { [f]: v }); else draw(); return; }
     if (t === "cv") { setVal(+f, id, v); return; }
     set(t, id, { [f]: v });
   };
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
+  inp.addEventListener("keydown", (e) => { if (combo && combo.key(e)) return; if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
   inp.addEventListener("blur", () => finish(true));
 }
 
@@ -599,6 +609,7 @@ window.addEventListener("resize", () => { if (!shown()) return; syncTab(); if (v
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shown() && view === "org") edges(); });
 
 /* ---- the edit panel, for a node in the chart ---- */
+let panelCombo = null;
 function openPanel(id, focus) { panel = { id, focus }; renderPanel(true); }
 function closePanel() { panel = null; const el = $("#pppanel"); if (el) { el.classList.remove("open"); el.setAttribute("aria-hidden", "true"); } }
 function renderPanel(force) {
@@ -616,7 +627,7 @@ function renderPanel(force) {
   const txt = (k, n) => `<label class="pf"><span>${n}</span><input type="text" data-pf="${k}" value="${esc(p[k] || "")}"></label>`;
   el.innerHTML = `<h3>${esc(p.full_name || "Person")} <button data-pq="close">Close</button></h3>
     <div class="pf"><span>Photo</span><label class="pav-wrap" style="cursor:pointer;width:max-content">${avatar(p, "lg")}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label></div>
-    ${txt("full_name", "Full name")}${txt("title", "Title")}${txt("company", "Company")}
+    ${txt("full_name", "Full name")}${txt("found_via", "Found via")}${txt("title", "Title")}${txt("company", "Company")}
     <div class="pf"><span>Role</span>${seg("role_type", [["hm", "HM"], ["poster", "Poster"], ["recruiter", "Recruiter"]])}</div>
     <label class="pf"><span>Reports to</span><select data-pf="reports_to"><option value="">None</option>${bosses.map((b) => `<option value="${b.id}"${b.id === p.reports_to ? " selected" : ""}>${esc(b.full_name || "(no name)")}${b.title ? " · " + esc(b.title) : ""}</option>`).join("")}</select></label>
     <div class="pf"><span>Reporting line</span>${seg("reports_to_confidence", [["confirmed", "Confirmed"], ["inferred", "Inferred"]])}</div>
@@ -624,6 +635,8 @@ function renderPanel(force) {
     <div class="pf"><span>Posts</span>${postsOf(p.id).map((q) => `<div class="ppost" data-q="${q.id}"><input type="text" data-qf="hiring_for" value="${esc(q.hiring_for || "")}" placeholder="Hiring for" aria-label="Hiring for"><button type="button" data-pq="delq" data-id="${q.id}">Delete</button><input type="date" data-qf="post_date" value="${esc(q.post_date || "")}" aria-label="Date"><input type="text" data-qf="link" value="${esc(q.link || "")}" placeholder="Link" aria-label="Link"></div>`).join("")}
      <button type="button" class="ppnew" data-pq="addpost">+ Add post</button></div>
     <button class="reset" data-pq="delp">Delete person</button>`;
+  const fv = el.querySelector('[data-pf="found_via"]');
+  panelCombo = fv ? sourceCombo(fv, foundList, true) : null;
   el.setAttribute("aria-hidden", "false");
   requestAnimationFrame(() => el.classList.add("open"));
   if (panel.focus) { const f = el.querySelector(`[data-pf="${panel.focus}"]`); panel.focus = null; if (f) setTimeout(() => f.focus(), 60); }
@@ -635,7 +648,7 @@ function bindPanel(el) {
     if (t.dataset.pf) { const k = t.dataset.pf; const v = k === "reports_to" ? (t.value ? +t.value : null) : t.value.trim(); if (v !== (p[k] ?? (k === "reports_to" ? null : ""))) set("people", p.id, { [k]: v }); return; }
     if (t.dataset.qf) { const id = +t.closest("[data-q]").dataset.q, q = P.posts.find((x) => x.id === id); const v = t.value.trim(); if (q && v !== String(q[t.dataset.qf] ?? "")) set("posts", id, { [t.dataset.qf]: v }); }
   });
-  el.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.tagName === "INPUT" && ev.target.type !== "file") ev.target.blur(); });
+  el.addEventListener("keydown", (ev) => { if (panelCombo && panelCombo.key(ev)) return; if (ev.key === "Enter" && ev.target.tagName === "INPUT" && ev.target.type !== "file") ev.target.blur(); });
   el.addEventListener("click", (ev) => {
     const b = ev.target.closest("button"); if (!b || !panel) return;
     const id = panel.id;

@@ -22,7 +22,8 @@ const PEOPLE = {
   role_type: ["hm", "poster", "recruiter"],
   photo: "textnull", reports_to: "ref",
   reports_to_confidence: ["confirmed", "inferred"],
-  name_incomplete: "bool", email: "textnull", email_source: "textnull"
+  name_incomplete: "bool", email: "textnull", email_source: "textnull",
+  found_via: "textnull"   // where the person was found: free text, no format check
 };
 const POSTS = {
   person_id: "ref", hiring_for: "text", post_date: "date",
@@ -289,7 +290,7 @@ async function setValue(env, body, by) {
 
 /**
  * Bulk import, always as the agent:
- *   { people: [{full_name, company, title, role_type, reports_to_name?, ...}],
+ *   { people: [{full_name, company, title, role_type, found_via?, reports_to_name?, ...}],
  *     posts:  [{full_name, company, hiring_for, post_date, link, source_screenshot}] }
  * A post names its person by person_id, or by full_name + company.
  */
