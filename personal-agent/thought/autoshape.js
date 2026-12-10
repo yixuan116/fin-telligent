@@ -4,9 +4,8 @@
  * With the freehand tool, a stroke that ends with the pen, finger or mouse
  * held still for about half a second before lifting is looked at: points
  * close to a straight line become a line, a closed round loop an ellipse,
- * a closed four-corner loop a rectangle. Colour, place and size are kept;
- * the width steps up one size, because a clean shape at the hand-drawn width
- * looks lighter than the stroke it replaces. A stroke lifted without the hold is never touched, so handwriting
+ * a closed four-corner loop a rectangle. Colour, width, place and size are
+ * kept. A stroke lifted without the hold is never touched, so handwriting
  * stays as written. The change is one step in the editor's history, so one
  * undo brings the hand-drawn stroke back.
  *
@@ -19,12 +18,8 @@
 const HOLD_MS = 500;     // held this long within STILL_PX of one spot
 const STILL_PX = 6;      // CSS px: jitter and pressure changes inside this are still a hold
 const TAIL_PX = 8;       // scene px: the cluster a hold leaves at the end of the stroke
-const SIZES = [1, 2, 4]; // the editor's stroke widths: thin, bold, extra bold
 const CLICK_PX = 3;      // CSS px: a mouse press that moves less than this...
 const CLICK_MS = 250;    // ...and lifts sooner than this is a click, not a stroke
-
-/** One size up from a stroke width; the largest stays as it is. */
-const widen = (w) => SIZES.find((s) => s > w) || w;
 
 /** What a stroke is close to: null, or { kind: "line" | "ellipse" | "rectangle", ... } in scene coordinates. */
 function classify(el) {
@@ -158,7 +153,7 @@ function attach({ board, api }) {
     const fd = all[i], f = classify(fd);
     if (!f) return;
     const keep = {
-      strokeColor: fd.strokeColor, backgroundColor: "transparent", fillStyle: fd.fillStyle, strokeWidth: widen(fd.strokeWidth),
+      strokeColor: fd.strokeColor, backgroundColor: "transparent", fillStyle: fd.fillStyle, strokeWidth: fd.strokeWidth,
       strokeStyle: fd.strokeStyle || "solid", roughness: fd.roughness, opacity: fd.opacity, groupIds: fd.groupIds || [], frameId: fd.frameId || null
     };
     const skel = f.kind === "line"
@@ -171,5 +166,5 @@ function attach({ board, api }) {
     x.updateScene({ elements: next, commitToHistory: true });
   }
 }
-window.ThoughtAutoShape = { attach, classify, widen };
+window.ThoughtAutoShape = { attach, classify };
 })();

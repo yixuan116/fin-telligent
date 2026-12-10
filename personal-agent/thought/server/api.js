@@ -1,5 +1,5 @@
 /**
- * Train of Thought, server side: hand-drawn pages in topics, admin only.
+ * Train of Thought, server side: hand-drawn pages in topics, for the links on THOUGHT_INVITES.
  *
  * worker.js routes /api/thought/* here with the signed-in user's id and
  * runs backupThought in the daily cron; nothing else of the app is touched.
@@ -27,9 +27,12 @@ const json = (body, status = 200) =>
   });
 
 /* ---- who may use it ----
-   Every link opens the same account, so admin is the label of the link a
-   session signed in with (ADMIN_INVITES in wrangler.toml), read from the
-   main database's sessions table and never written. */
+   Every link opens the same account, so access goes by the label of the
+   link a session signed in with, read from the main database's sessions
+   table and never written. This tab keeps its own list, apart from
+   ADMIN_INVITES in wrangler.toml, so Alex can draw here while Sweet Spot
+   stays admin only. */
+const THOUGHT_INVITES = ["yixuan", "yixuan-mac", "yixuan-ipad", "alex-phone"];
 const SESSION_COOKIE = "pa_session";
 function cookie(request, name) {
   for (const part of (request.headers.get("cookie") || "").split(";")) {
@@ -42,14 +45,13 @@ async function sha256Hex(value) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function isAdmin(request, env) {
+async function mayUse(request, env) {
   const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return false;
   const row = await env.DB
     .prepare("SELECT invite FROM sessions WHERE token_hash = ?1 AND expires_at > ?2")
     .bind(await sha256Hex(raw), Date.now()).first();
-  const allowed = String(env.ADMIN_INVITES || "").split(",").map((s) => s.trim()).filter(Boolean);
-  return !!(row && row.invite && allowed.includes(row.invite));
+  return !!(row && row.invite && THOUGHT_INVITES.includes(row.invite));
 }
 
 /* ---- the index ---- */
@@ -217,9 +219,9 @@ export async function backupThought(env) {
   return { key, topics: topics.results.length, pages: pages.results.length, scenes };
 }
 
-/** /api/thought... : to anyone but an admin session it does not exist. */
+/** /api/thought... : to a session from any other link it does not exist. */
 export async function thought(request, env, url, userId) {
-  if (!(await isAdmin(request, env))) return json({ error: "not found" }, 404);
+  if (!(await mayUse(request, env))) return json({ error: "not found" }, 404);
   const parts = url.pathname.split("/").filter(Boolean).slice(2); // after api/thought
   const m = request.method;
   if (!parts.length && m === "GET") return json({ userId, ...(await home(env, userId)) });

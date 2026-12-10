@@ -1,5 +1,5 @@
 /**
- * Train of Thought, front end: hand-drawn pages in topics, admin only.
+ * Train of Thought, front end: hand-drawn pages in topics, for the links the server allows.
  *
  * Adds its tab to the tab bar and draws into a content area of its own
  * beside the page's #canvas; the chat dock below is untouched. It talks
@@ -580,7 +580,7 @@ function showSaved(t, stay) {
   if (t && !stay) savedTimer = setTimeout(() => savedEl.classList.remove("on"), 1600);
 }
 
-/* ---- start: the tab appears only if the server says this link is admin ---- */
+/* ---- start: the tab appears only if the server says this link may use it ---- */
 fetch("/api/thought/access", { cache: "no-store" })
   .then((r) => (r.ok ? r.json() : null))
   .then((b) => {
