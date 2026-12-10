@@ -26,9 +26,16 @@
  * elements; reader.js asks the model; the latest summary per page is kept
  * in page_summaries. A page still called "Untitled" takes the summary's
  * title; a title someone typed is never touched.
+ *
+ * Chat: the dock below the canvas asks about the open page. The page sends
+ * the question with the same PNG and texts; the last turns of that page's
+ * chat come from page_chats here; reader.js answers. A question and its
+ * answer are stored together, only once the answer exists, so a failure
+ * stores nothing. Asking for a summary answers from page_summaries when it
+ * was made from this very drawing, and otherwise reads the page again.
  */
 
-import { readPage } from "./reader.js";
+import { readPage, askPage } from "./reader.js";
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
@@ -237,15 +244,86 @@ async function summarize(env, userId, id, request) {
   let s;
   try { s = empty ? cleanSummary(null) : cleanSummary(await readPage(env, { image: b.image, texts: (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000)) })); }
   catch (e) { return json({ error: "Could not read this page right now.", summary: summaryOut(have) }, 502); }
-  const now = Date.now();
+  const { row, named } = await storeSummary(env, page, s, version);
+  return json({ summary: summaryOut(row), page: pageOut(named) });
+}
+/** The page's one summary row, replaced; an "Untitled" page takes its title. */
+async function storeSummary(env, page, s, version) {
   const row = await db(env).prepare(
     "INSERT INTO page_summaries (page_id, title, points, tags, scene_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
     + "ON CONFLICT(page_id) DO UPDATE SET title = excluded.title, points = excluded.points, tags = excluded.tags, scene_version = excluded.scene_version, created_at = excluded.created_at RETURNING *"
-  ).bind(id, s.title, JSON.stringify(s.points), JSON.stringify(s.tags), version, now).first();
+  ).bind(page.id, s.title, JSON.stringify(s.points), JSON.stringify(s.tags), version, Date.now()).first();
   /* Only a page nobody named yet: the condition is in the write itself. */
   let named = page;
-  if (s.title) named = await db(env).prepare("UPDATE pages SET title = ?1 WHERE id = ?2 AND title = 'Untitled' RETURNING *").bind(cleanTitle(s.title), id).first() || page;
-  return json({ summary: summaryOut(row), page: pageOut(named) });
+  if (s.title) named = await db(env).prepare("UPDATE pages SET title = ?1 WHERE id = ?2 AND title = 'Untitled' RETURNING *").bind(cleanTitle(s.title), page.id).first() || page;
+  return { row, named };
+}
+
+/* ---- chat about the page ---- */
+const MAX_QUESTION = 2000, MAX_ANSWER = 4000, HISTORY_TURNS = 6, SHOWN_TURNS = 100;
+const chatOut = (r) => ({ id: r.id, role: r.role, text: r.text, created_at: r.created_at });
+const lastChat = async (env, pageId) => {
+  const r = await db(env).prepare("SELECT MAX(id) AS m FROM page_chats WHERE page_id = ?1").bind(pageId).first();
+  return (r && r.m) || 0;
+};
+async function chatTurns(env, pageId, n) {
+  const { results } = await db(env).prepare("SELECT * FROM page_chats WHERE page_id = ?1 ORDER BY id DESC LIMIT ?2").bind(pageId, n).all();
+  return results.reverse().map(chatOut);
+}
+const ASKS_SUMMARY = /summar|sum up|recap|tl;?dr|总结|概括|摘要|归纳|小结|总括/i;
+const isZh = (t) => /[\u3400-\u9fff]/.test(t);
+/** A summary as a chat answer, in the question's language; the page's own words as written. */
+function summaryAnswer(s, zh) {
+  if (!s || !s.points.length) return zh ? "这一页上还没有能读出的内容。" : "There is nothing readable on this page yet.";
+  const L = zh ? ["标题：", "要点：", "标签："] : ["Title: ", "Key points:", "Tags: "];
+  return [L[0] + (s.title || "-"), L[1], ...s.points.map((p) => "- " + p), ...(s.tags.length ? [L[2] + s.tags.join(" · ")] : [])].join("\n");
+}
+
+async function chat(env, userId, id, request) {
+  const page = await livePage(env, userId, id);
+  if (!page) return json({ error: "not found" }, 404);
+  const raw = await request.text();
+  if (raw.length > MAX_SUMMARY_BYTES) return json({ error: "This page is too large to read." }, 413);
+  let b;
+  try { b = JSON.parse(raw); } catch (e) { return json({ error: "body must be JSON" }, 400); }
+  const question = String((b && b.text) || "").trim();
+  if (!question) return json({ error: "Say something first." }, 400);
+  if (question.length > MAX_QUESTION) return json({ error: "That message is too long." }, 413);
+  const version = Number(b.scene_version);
+  if (!Number.isInteger(version) || version < 0) return json({ error: "scene_version must be a whole number" }, 400);
+  const empty = b.empty === true;
+  if (!empty && (typeof b.image !== "string" || !b.image.startsWith("data:image/png;base64,"))) return json({ error: "image must be a PNG data URL" }, 400);
+  const texts = (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000));
+  const zh = isZh(question);
+  const have = await latestSummary(env, id);
+  let answer, summary = null, named = page;
+  try {
+    if (ASKS_SUMMARY.test(question)) {
+      /* The stored summary when it was made from this very drawing; otherwise read the page now. */
+      if (have && have.scene_version === version) summary = summaryOut(have);
+      else {
+        const s = empty ? cleanSummary(null) : cleanSummary(await readPage(env, { image: b.image, texts }));
+        const out = await storeSummary(env, page, s, version);
+        summary = summaryOut(out.row); named = out.named;
+      }
+      answer = summaryAnswer(summary, zh);
+    } else if (empty) {
+      answer = zh ? "这一页还是空的，没有可以读的内容。" : "This page is empty, so there is nothing to read yet.";
+    } else {
+      answer = await askPage(env, {
+        image: b.image, texts, question,
+        summary: summaryOut(have),
+        history: await chatTurns(env, id, HISTORY_TURNS)
+      });
+    }
+  } catch (e) { return json({ error: "Could not read this page right now." }, 502); }
+  const now = Date.now();
+  const ins = "INSERT INTO page_chats (page_id, role, text, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING *";
+  const [q, a] = await db(env).batch([
+    db(env).prepare(ins).bind(id, "user", question, now),
+    db(env).prepare(ins).bind(id, "assistant", String(answer).slice(0, MAX_ANSWER), now)
+  ]);
+  return json({ turns: [chatOut(q.results[0]), chatOut(a.results[0])], summary, page: pageOut(named) });
 }
 
 /* ---- daily backup ----
@@ -284,14 +362,15 @@ async function backupScenes(env, day) {
 }
 
 export async function backupThought(env) {
-  const [topics, pages, summaries] = await db(env).batch([
+  const [topics, pages, summaries, chats] = await db(env).batch([
     db(env).prepare("SELECT * FROM topics ORDER BY id"),
     db(env).prepare("SELECT * FROM pages ORDER BY id"),
-    db(env).prepare("SELECT * FROM page_summaries ORDER BY page_id")
+    db(env).prepare("SELECT * FROM page_summaries ORDER BY page_id"),
+    db(env).prepare("SELECT * FROM page_chats ORDER BY id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `thought/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results, page_summaries: summaries.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results, page_summaries: summaries.results, page_chats: chats.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const scenes = await backupScenes(env, day);
@@ -307,7 +386,7 @@ export async function backupThought(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, topics: topics.results.length, pages: pages.results.length, summaries: summaries.results.length, scenes };
+  return { key, topics: topics.results.length, pages: pages.results.length, summaries: summaries.results.length, chats: chats.results.length, scenes };
 }
 
 /** /api/thought... : to a session from any other link it does not exist. */
@@ -387,14 +466,19 @@ export async function thought(request, env, url, userId) {
     /* Only the versions, for devices checking every few seconds: the page's,
        and the list's. A deleted page still gets the list's, with gone. */
     if (parts.length === 3 && parts[2] === "version" && m === "GET") {
-      const [page, list] = await Promise.all([livePage(env, userId, id), listVersion(env, userId)]);
-      return json(page ? { updated_at: page.updated_at, list } : { updated_at: 0, gone: true, list });
+      const [page, list, chat] = await Promise.all([livePage(env, userId, id), listVersion(env, userId), lastChat(env, id)]);
+      return json(page ? { updated_at: page.updated_at, list, chat } : { updated_at: 0, gone: true, list });
     }
     if (parts.length === 3 && parts[2] === "summary" && m === "GET") {
       if (!(await livePage(env, userId, id))) return json({ error: "not found" }, 404);
       return json({ summary: summaryOut(await latestSummary(env, id)) });
     }
     if (parts.length === 3 && parts[2] === "summary" && m === "POST") return summarize(env, userId, id, request);
+    if (parts.length === 3 && parts[2] === "chat" && m === "GET") {
+      if (!(await livePage(env, userId, id))) return json({ error: "not found" }, 404);
+      return json({ turns: await chatTurns(env, id, SHOWN_TURNS) });
+    }
+    if (parts.length === 3 && parts[2] === "chat" && m === "POST") return chat(env, userId, id, request);
     if (parts.length === 3 && parts[2] === "scene" && m === "PUT") {
       const raw = await request.text();
       if (raw.length > MAX_SCENE_BYTES) return json({ error: "This page is too large to save." }, 413);

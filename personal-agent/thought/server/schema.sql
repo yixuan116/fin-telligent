@@ -40,3 +40,15 @@ CREATE TABLE IF NOT EXISTS page_summaries (
   scene_version INTEGER NOT NULL,
   created_at    INTEGER NOT NULL
 );
+
+-- The conversation about each page, from the chat dock below the canvas.
+-- One row per turn: role is 'user' or 'assistant'. A question and its
+-- answer are written together, only once the answer exists.
+CREATE TABLE IF NOT EXISTS page_chats (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  page_id    INTEGER NOT NULL REFERENCES pages(id),
+  role       TEXT NOT NULL,
+  text       TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS page_chats_page ON page_chats (page_id, id);

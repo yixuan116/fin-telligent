@@ -1831,8 +1831,13 @@ function render(){
 
 }
 
+/* A tab may take the conversation over while it is open (Train of
+   Thought does, for its open page): it renders the messages and answers
+   them. On every other tab nothing here changes. */
+const chatTab=()=>{const h=window.paChatTab;return h&&h.active()?h:null};
 function renderMsgs(){
  if(!CHAT_LIVE)return;
+ const h=chatTab();if(h){h.render();return}
  $('#msgs').innerHTML=S.msgs.slice(-30).map(m=>`<div class="m ${m.who}${m.wait?' wait':''}">${m.img?`<img src="${m.img.startsWith('data:image/')?m.img:''}" alt="Attached image">`:''}${m.html&&m.who==='ai'?m.html:esc(m.text||'')}</div>`).join('');
  $('#msgs').scrollTop=1e9;
 }
@@ -1930,6 +1935,8 @@ $('#form').addEventListener('submit',async ev=>{
  if(busy)return;
  const text=$('#q').value.trim(),img=pendingImg;
  if(!text&&!img)return;
+ const h=chatTab();
+ if(h){if(!text)return;$('#q').value='';h.send(text);return}
  S.msgs.push({who:'me',text,img});
  const w={who:'ai',wait:true,text:'Thinking…'};S.msgs.push(w);
  $('#q').value='';pendingImg=null;$('#thumb').innerHTML='';

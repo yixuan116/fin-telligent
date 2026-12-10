@@ -123,21 +123,6 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .th-retry{color:var(--blue);font-size:12.5px;padding:2px 6px;border-radius:7px;text-decoration:underline}
 .th-retry:hover{background:var(--wash)}
 
-/* The page's summary: a small card at the canvas's right edge, folded or open as last left on this device. */
-.th-sum{position:absolute;right:12px;top:calc(var(--th-top,0px) + 64px);width:min(250px,calc(100vw - 96px));max-height:calc(100% - var(--th-top,0px) - 140px);overflow:auto;box-sizing:border-box;z-index:6;background:var(--bg);border:1px solid var(--edge);border-radius:12px;padding:6px 12px 10px;font:300 13px/1.5 Jost,system-ui,sans-serif;color:var(--ink);box-shadow:0 1px 6px rgba(0,0,0,.05)}
-.th-shead{display:flex;align-items:center;gap:8px;min-height:30px}
-.th-sfold{display:inline-flex;align-items:center;gap:6px;color:var(--soft);font:400 12.5px Jost,sans-serif;letter-spacing:.04em;padding:2px 0;min-height:28px}
-.th-sfold:hover{color:var(--ink)}
-.th-scaret{width:0;height:0;border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;transition:transform .15s}
-.th-sstatus{margin-left:auto;color:var(--soft);font-size:12px;white-space:nowrap}
-.th-sum.th-sclosed{width:auto;padding-bottom:6px}
-.th-sum.th-sclosed .th-sbody{display:none}
-.th-sum.th-sclosed .th-scaret{transform:rotate(-90deg)}
-.th-spoints{margin:2px 0 8px;padding-left:16px}
-.th-spoints li{margin:3px 0}
-.th-stags{margin:0 0 6px;display:flex;flex-wrap:wrap;gap:4px}
-.th-stag{color:var(--soft);font-size:12px;border:1px solid var(--edge);border-radius:999px;padding:0 7px}
-.th-snone{margin:2px 0 6px;color:var(--soft)}
-.th-srun{color:var(--soft);font-size:12px;padding:0;min-height:22px;text-decoration:underline;text-underline-offset:2px;opacity:.8}
-.th-srun:hover{color:var(--ink);opacity:1}
-.th-srun:disabled{opacity:.4;text-decoration:none}
+/* Its turns in the page's chat dock: line breaks kept as written; a failure is one quiet line. */
+.m.th-turn{white-space:pre-wrap;overflow-wrap:anywhere}
+.m.th-fail{color:var(--soft);font-size:13px}

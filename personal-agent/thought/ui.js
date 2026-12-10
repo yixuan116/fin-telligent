@@ -2,8 +2,10 @@
  * Train of Thought, front end: hand-drawn pages in topics, for the links the server allows.
  *
  * Adds its tab to the tab bar and draws into a content area of its own
- * beside the page's #canvas; the chat dock below is untouched. It talks
- * only to /api/thought/*. Excalidraw (MIT, vendored in ./vendor) is loaded
+ * beside the page's #canvas. While it is open it also takes over the chat
+ * dock below, through the one hook the page offers (window.paChatTab), and
+ * gives it back unchanged when another tab opens. It talks only to
+ * /api/thought/*. Excalidraw (MIT, vendored in ./vendor) is loaded
  * the first time the tab opens, so nobody else's page grows.
  *
  * A slim list on the left holds the topics, each with its pages. One page
@@ -26,9 +28,14 @@
  *
  * Each page gets a summary: about 3 minutes after the last change here, or
  * on leaving a page that changed, the page is exported as a PNG and read on
- * the server (thought/server/reader.js). The card at the canvas's right edge
- * shows its key points and tags; an "Untitled" page takes its title. It
- * never blocks drawing, and a failed read keeps the old summary.
+ * the server (thought/server/reader.js) and stored for search later; an
+ * "Untitled" page takes its title. It has no UI of its own, never blocks
+ * drawing, and a failed read keeps the old summary.
+ *
+ * The chat dock asks about the open page: each message goes up with the
+ * page as a PNG and its typed text, and the answer comes from the same
+ * reader. Each page keeps its own conversation on the server, shown when
+ * the page opens and picked up from other sessions by the 5-second check.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -38,7 +45,6 @@ const KEY_PAGE = "shsf-thought-page";     // last open page on this device: "<us
 const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
-const KEY_SUM = "shsf-thought-sum";       // "0": the summary card is folded on this device
 const SUMMARY_AFTER = 3 * 60 * 1000;      // quiet time after the last change, and the least time between reads
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 1000;
@@ -63,7 +69,6 @@ main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext"><spa
   + `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
   + `<nav class="th-list" aria-label="Topics and pages"></nav>`
   + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`
-  + `<aside class="th-sum" aria-label="Page summary"><div class="th-shead"><button type="button" class="th-sfold" aria-expanded="true"><span class="th-scaret" aria-hidden="true"></span>Summary</button><span class="th-sstatus" role="status" aria-live="polite"></span></div><div class="th-sbody"></div></aside>`
   + `<div class="th-up" role="status" aria-live="polite"></div><input type="file" class="th-pick" accept="image/*" multiple hidden>`;
 $("#canvas").after(main);
 /* ---- the banner: in the ticker's place, folded or open as last left on this device ---- */
@@ -135,6 +140,7 @@ function setOn(v) {
   else if (!v && on) { flush(); on = false; remember(); }
   document.body.classList.toggle("thought-open", shown());
   syncTab();
+  dockMode();
   if (shown()) start();
 }
 
@@ -304,7 +310,7 @@ function start() {
       renderList();
       const got = await loadScene(cur.id);
       mount(got.scene);
-      loadSummary(cur.id);
+      loadSummary(cur.id); loadChat(cur.id);
       pushPending();
     } catch (e) {
       starting = null;
@@ -414,8 +420,8 @@ async function openPage(pageId) {
     catch (e) { if (e.status === 404) { await reloadTree(); return; } throw e; }
     cur = next; store.set(KEY_PAGE, keyOf(cur.id));
     openTopic(cur.topic_id); renderList();
-    renderSummary(); loadSummary(cur.id);
-    if (leaving) setTimeout(() => summarize(leaving.pid, leaving, false), 0);
+    loadSummary(cur.id); loadChat(cur.id); renderChat();
+    if (leaving) setTimeout(() => summarize(leaving.pid, leaving), 0);
     show(got.scene);
   } catch (e) {
     showSaved("Could not open that page. Try again.", true);
@@ -550,6 +556,7 @@ async function pull() {
   try {
     const v = await api("GET", `/pages/${pid}/version`);
     if (v.list && v.list !== listSeen) { const was = listSeen; listSeen = v.list; if (!(await syncList())) listSeen = was; }
+    if (v.chat != null && cur && cur.id === pid && v.chat !== chatSeen.get(pid)) await loadChat(pid);
     if (!cur || cur.id !== pid || !(v.updated_at > base)) return;
     const got = await api("GET", `/pages/${pid}`);
     if (!cur || cur.id !== pid || !got.scene) return;
@@ -700,16 +707,16 @@ listEl.addEventListener("focusout", (e) => {
   if (inp && renaming && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".th-del"))) commitRename(inp);
 });
 
-/* ---- the page's summary ----
+/* ---- the page's summary, in the background ----
    Read about 3 minutes after the last change made here, or on leaving a
-   page that changed; never twice for the same drawing, and automatically
-   at most once per page in 3 minutes (the server holds the same line).
-   "Summarize" reads now. Nothing here waits for it: drawing goes on. */
-const sumEl = $(".th-sum", main), sumBody = $(".th-sbody", sumEl), sumStatus = $(".th-sstatus", sumEl), sumFold = $(".th-sfold", sumEl);
+   page that changed; never twice for the same drawing, and at most once
+   per page in 3 minutes (the server holds the same line). Nothing here
+   waits for it, and nothing shows it: it names Untitled pages and is kept
+   for search. Asking for a summary in the chat dock reads it there. */
 const summaries = new Map();   // page id -> its latest summary, or null for none
 const sumInfo = new Map();     // page id -> { changed, lastTry }
 const reading = new Set();
-let sumTimer = null, sumStatusTimer = null;
+let sumTimer = null;
 const info = (pid) => { if (!sumInfo.has(pid)) sumInfo.set(pid, { changed: false, lastTry: 0 }); return sumInfo.get(pid); };
 const sumWanted = (pid) => info(pid).changed;
 function sumChanged() {
@@ -717,7 +724,7 @@ function sumChanged() {
   info(cur.id).changed = true;
   clearTimeout(sumTimer);
   const pid = cur.id;
-  sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture(), false); }, SUMMARY_AFTER);
+  sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture()); }, SUMMARY_AFTER);
 }
 /* What the page looks like now: its elements (deleted ones count toward
    the version) and the pictures the editor holds for them. */
@@ -733,80 +740,122 @@ async function exportPng(cap) {
   });
   return dataURLOf(blob);
 }
-async function summarize(pid, cap, now) {
+/** What the reader gets: the version, the typed text, and a PNG unless the page is empty. */
+async function pageBody(cap) {
+  const live = cap.all.filter((e) => !e.isDeleted);
+  const texts = live.filter((e) => e.type === "text").map((e) => e.originalText || e.text || "").filter(Boolean);
+  const body = { scene_version: cap.version, texts };
+  if (live.length) body.image = await exportPng(cap); else body.empty = true;
+  return body;
+}
+/* A page took a new title on the server (it was "Untitled"). */
+function retitle(pid, page) {
+  const p = pageById(pid);
+  if (p && page && page.title !== p.title) { p.title = page.title; if (cur && cur.id === pid) cur.title = page.title; if (!renaming) renderList(); }
+}
+async function summarize(pid, cap) {
   if (!cap || reading.has(pid)) return;
   const i = info(pid), have = summaries.get(pid);
-  if (have && have.scene_version === cap.version) { i.changed = false; if (now) sumSay("Up to date"); return; }
-  /* Automatic reads keep their distance; a click does not, though the server still may. */
-  if (!now && Date.now() - i.lastTry < SUMMARY_AFTER) {
-    if (cur && cur.id === pid) { clearTimeout(sumTimer); sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture(), false); }, SUMMARY_AFTER - (Date.now() - i.lastTry)); }
+  if (have && have.scene_version === cap.version) { i.changed = false; return; }
+  if (Date.now() - i.lastTry < SUMMARY_AFTER) {
+    if (cur && cur.id === pid) { clearTimeout(sumTimer); sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture()); }, SUMMARY_AFTER - (Date.now() - i.lastTry)); }
     return;
   }
   reading.add(pid); i.lastTry = Date.now();
-  if (cur && cur.id === pid) renderSummary();
   try {
-    const live = cap.all.filter((e) => !e.isDeleted);
-    const texts = live.filter((e) => e.type === "text").map((e) => e.originalText || e.text || "").filter(Boolean);
-    const body = { scene_version: cap.version, texts };
-    if (live.length) body.image = await exportPng(cap); else body.empty = true;
     let r;
-    try { r = await api("POST", `/pages/${pid}/summary`, body); }
-    catch (e) {
-      if (e.status === 429) { if (now) sumSay("Read moments ago. Again in a few minutes."); return; }
-      throw e;
-    }
+    try { r = await api("POST", `/pages/${pid}/summary`, await pageBody(cap)); }
+    catch (e) { if (e.status === 429) return; throw e; }
     summaries.set(pid, r.summary);
     if (!cur || cur.id !== pid || (xapi && sceneVersion() === cap.version)) i.changed = false;
-    /* An "Untitled" page took the summary's title on the server. */
-    const p = pageById(pid);
-    if (p && r.page && r.page.title !== p.title) { p.title = r.page.title; if (cur && cur.id === pid) cur.title = r.page.title; if (!renaming) renderList(); }
+    retitle(pid, r.page);
   } catch (e) {
     /* The old summary stays; the next change or page switch tries again. */
-    if (cur && cur.id === pid) sumSay("Not read this time");
-  } finally {
-    reading.delete(pid);
-    if (cur && cur.id === pid) renderSummary();
-  }
+  } finally { reading.delete(pid); }
 }
 async function loadSummary(pid) {
   try {
     const r = await api("GET", `/pages/${pid}/summary`);
-    if (reading.has(pid)) return;
-    summaries.set(pid, r.summary);
-    if (cur && cur.id === pid) renderSummary();
+    if (!reading.has(pid)) summaries.set(pid, r.summary);
   } catch (e) {}
 }
-function sumSay(t) {
-  sumStatus.textContent = t;
-  clearTimeout(sumStatusTimer);
-  sumStatusTimer = setTimeout(() => { if (!(cur && reading.has(cur.id))) sumStatus.textContent = ""; }, 4000);
+
+/* ---- the chat dock, about the open page ----
+   The page's own dock is borrowed while this tab is open: window.paChatTab
+   is the one hook it offers. render fills its message list; send takes a
+   message instead of the page's own reply. Each page has its own
+   conversation on the server; a question and its answer are stored
+   together once the answer exists. While the model works a quiet
+   "Reading…" turn shows; a failure shows one muted line, keeps the
+   message on screen and puts it back in the box to send again. At most
+   one request every 3 seconds from this session. */
+const CHAT_GAP = 3000;
+const chats = new Map();       // page id -> turns [{ id, role, text, created_at }]
+const chatSeen = new Map();    // page id -> last turn id this session has
+const waiting = new Map();     // page id -> { text, failed } : a message not answered (yet)
+let asking = false, lastAsk = 0, placeholder = null;
+const msgsEl = () => document.getElementById("msgs");
+async function loadChat(pid) {
+  try {
+    const r = await api("GET", `/pages/${pid}/chat`);
+    chats.set(pid, r.turns);
+    chatSeen.set(pid, r.turns.length ? r.turns[r.turns.length - 1].id : 0);
+    if (cur && cur.id === pid) renderChat();
+  } catch (e) {}
 }
-function renderSummary() {
-  if (!cur) return;
-  const s = summaries.get(cur.id), busy = reading.has(cur.id);
-  if (busy) { clearTimeout(sumStatusTimer); sumStatus.textContent = "Reading…"; }
-  else if (sumStatus.textContent === "Reading…") sumStatus.textContent = "";
-  let html;
-  if (s === undefined) html = "";
-  else if (!s) html = `<p class="th-snone">No summary yet.</p>`;
-  else if (!s.points.length) html = `<p class="th-snone">Nothing readable on this page yet.</p>`;
-  else html = `<ul class="th-spoints">${s.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`
-    + (s.tags.length ? `<p class="th-stags">${s.tags.map((t) => `<span class="th-stag">${esc(t)}</span>`).join("")}</p>` : "");
-  sumBody.innerHTML = html + `<button type="button" class="th-srun"${busy ? " disabled" : ""}>Summarize</button>`;
+function addTurns(pid, turns) {
+  const have = chats.get(pid) || [], ids = new Set(have.map((t) => t.id));
+  const all = [...have, ...turns.filter((t) => !ids.has(t.id))];
+  chats.set(pid, all);
+  if (all.length) chatSeen.set(pid, Math.max(chatSeen.get(pid) || 0, all[all.length - 1].id));
 }
-function setSumOpen(open, keep) {
-  sumEl.classList.toggle("th-sclosed", !open);
-  sumFold.setAttribute("aria-expanded", String(open));
-  if (keep) store.set(KEY_SUM, open ? "1" : "0");
+const turnHtml = (cls, text) => `<div class="m ${cls}">${esc(text)}</div>`;
+function renderChat() {
+  const el = msgsEl();
+  if (!el || !shown()) return;
+  const pid = cur && cur.id, w = pid != null && waiting.get(pid);
+  el.innerHTML = (pid != null ? (chats.get(pid) || []).slice(-30) : []).map((t) => turnHtml(t.role === "user" ? "me th-turn" : "ai th-turn", t.text)).join("")
+    + (w ? turnHtml("me th-turn", w.text) + (w.failed ? turnHtml("ai th-fail", w.failed) : turnHtml("ai wait", "Reading…")) : "");
+  el.scrollTop = 1e9;
 }
-setSumOpen(store.get(KEY_SUM) !== "0", false);
-sumFold.addEventListener("click", () => setSumOpen(sumEl.classList.contains("th-sclosed"), true));
-sumBody.addEventListener("click", (e) => {
-  if (!e.target.closest(".th-srun") || !xapi || !cur || switching) return;
-  summarize(cur.id, pageCapture(), true);
-});
-/* A pen or finger on the card stays on the card. */
-sumEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+async function sendChat(text) {
+  const q = document.getElementById("q");
+  const back = () => { if (q && !q.value.trim()) q.value = text; };
+  if (!cur || !xapi || switching || asking) { back(); return; }
+  const pid = cur.id;
+  asking = true;
+  waiting.set(pid, { text });
+  renderChat();
+  try {
+    const gap = lastAsk + CHAT_GAP - Date.now();
+    if (gap > 0) await new Promise((r) => setTimeout(r, gap));
+    lastAsk = Date.now();
+    if (!xapi || !cur || cur.id !== pid) throw new Error("left the page");
+    const r = await api("POST", `/pages/${pid}/chat`, { text, ...(await pageBody(pageCapture())) });
+    waiting.delete(pid);
+    addTurns(pid, r.turns);
+    if (r.summary) summaries.set(pid, r.summary);
+    retitle(pid, r.page);
+  } catch (e) {
+    waiting.set(pid, { text, failed: "Not answered. Your message is back in the box to send again." });
+    if (cur && cur.id === pid) back();
+  } finally {
+    asking = false;
+    if (cur && cur.id === pid) renderChat();
+  }
+}
+/* The dock follows the tab: this page's conversation while it is open,
+   the page's own conversation, exactly as it was, once it closes. */
+function dockMode() {
+  const q = document.getElementById("q");
+  if (q) {
+    if (placeholder == null) placeholder = q.getAttribute("placeholder") || "";
+    q.setAttribute("placeholder", shown() ? "Ask about this page" : placeholder);
+  }
+  if (shown()) renderChat();
+  else if (typeof window.renderMsgs === "function") window.renderMsgs();
+}
+window.paChatTab = { active: () => shown(), render: renderChat, send: sendChat };
 
 /* ---- paper notes by photo: each picked picture becomes a page ----
    No capture attribute, so iPad and iPhone offer both the camera and the
