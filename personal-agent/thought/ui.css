@@ -126,27 +126,15 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 /* Its turns in the page's chat dock: my question as typed; a failure is one quiet line. */
 .m.th-turn{white-space:pre-wrap;overflow-wrap:anywhere}
 .m.th-fail{color:var(--soft);font-size:13px}
-/* An answer's simple formatting: lists, bold, short headings, in the dock's own type and greys. */
-.m.th-ans{overflow-wrap:anywhere}
-.m.th-ans p{margin:0 0 .35em}
-.m.th-ans ul,.m.th-ans ol{margin:.05em 0 .4em;padding-left:1.35em}
-.m.th-ans li{margin:.08em 0}
-.m.th-ans li::marker{color:var(--soft)}
-.m.th-ans .th-h{font-weight:500;margin:.45em 0 .1em}
-.m.th-ans>:first-child{margin-top:0}
-.m.th-ans>:last-child{margin-bottom:0}
+/* An answer laid flat, in the dock's own type and greys: one column across
+   the dock's full width; a heading in medium weight opens its line and
+   its content follows on it; list items run on, parted by a muted dot. */
+.m.th-ans{overflow-wrap:anywhere;max-width:100%}
+.m.th-ans .th-line{margin:0 0 .4em}
+.m.th-ans .th-line:last-child{margin-bottom:0}
+.m.th-ans .th-h{font-weight:500;margin-right:.3em}
+.m.th-ans .th-dot{color:var(--soft);padding:0 .15em}
 .m.th-ans strong{font-weight:500}
-/* Tiled across the dock (ui.js picks the count): generous gutters, a
-   hairline between columns, a heading kept with what follows it, a list
-   item never split. Rows, when an answer needs more than one screenful,
-   follow each other with plain space. */
-.m.th-ans.th-cols .th-row{column-count:var(--th-cols,2);column-gap:2.75em;column-rule:1px solid var(--edge);column-fill:balance}
-.m.th-ans .th-row+.th-row{margin-top:1.3em}
-.m.th-ans .th-row>:first-child{margin-top:0}
-.m.th-ans .th-row>:last-child{margin-bottom:0}
-.m.th-ans li{break-inside:avoid}
-.m.th-ans .th-h{break-after:avoid;break-inside:avoid}
-.m.th-ans p{orphans:2;widows:2}
 /* "New reply": shown only while scrolled up when an answer arrives; it rides the bottom of the conversation. */
 .th-newpill{position:sticky;bottom:4px;align-self:center;flex:none;z-index:1;font:400 12.5px Jost,system-ui,sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:999px;padding:3px 12px;min-height:26px;box-shadow:0 1px 6px rgba(0,0,0,.06);cursor:pointer}
 .th-newpill:hover{border-color:var(--soft)}

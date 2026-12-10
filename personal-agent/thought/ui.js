@@ -811,26 +811,33 @@ function addTurns(pid, turns) {
   chats.set(pid, all);
   if (all.length) chatSeen.set(pid, Math.max(chatSeen.get(pid) || 0, all[all.length - 1].id));
 }
-/* An answer's simple formatting, as the page shows it: bullet and
-   numbered lists, bold, line breaks and short headings ("要点", "Key
-   points:"). Everything is escaped first; nothing else becomes markup. */
+/* An answer's simple formatting, laid flat to save height: a short
+   heading ("要点", "Key points:") starts its line in medium weight with its
+   content on the same line; a list's items follow one another on that line,
+   parted by a muted middle dot, and wrap across the dock's full width; a
+   new heading starts a new line; plain sentences stay plain wrapped text.
+   Bold is kept. Everything is escaped first; nothing else becomes markup. */
 const inline = (t) => esc(t).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/__(.+?)__/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "$1").replace(/\*\*/g, "");
+const DOT = '&nbsp;<span class="th-dot" aria-hidden="true">·</span> ';
+/* Text that already runs on with middle dots ("a · b · c") gets the same muted dot. */
+const run = (t) => inline(t).replace(/\s+[·•]\s+/g, DOT);
 function formatAnswer(text) {
   const out = [];
-  let para = [], list = null;
-  const endPara = () => { if (para.length) out.push(`<p>${para.join("<br>")}</p>`); para = []; };
-  const endList = () => { if (list) out.push(`<${list.tag}${list.start > 1 ? ` start="${list.start}"` : ""}>${list.items.join("")}</${list.tag}>`); list = null; };
-  const item = (tag, html, start) => {
-    endPara();
-    if (!list || list.tag !== tag) { endList(); list = { tag, start: start || 1, items: [] }; }
-    list.items.push(`<li>${html}</li>`);
-  };
-  const heading = (t) => { endPara(); endList(); out.push(`<p class="th-h">${inline(t)}</p>`); };
+  let head = null, para = [], list = null;
+  const line = (body) => { out.push(`<p class="th-line">${head != null ? `<span class="th-h">${head}</span> ` : ""}${body}</p>`); head = null; };
+  const endPara = () => { if (para.length) line(para.join("<br>")); para = []; };
+  const endList = () => { if (list) line(list.map((h) => `<span class="th-it">${h}</span>`).join(DOT)); list = null; };
+  const endHead = () => { if (head != null) line(""); };
+  const item = (html) => { endPara(); (list = list || []).push(html); };
+  const heading = (t) => { endPara(); endList(); endHead(); head = inline(t); };
   const lines = String(text || "").replace(/\r/g, "").split("\n").map((x) => x.trim());
   const isItem = (t) => /^[-*•·]\s+|^\d{1,3}(?:[.)]\s+|、)/.test(t || "");
   /* A bare label on its own line ("要点", "标签", "Key points"), or a short
      line with no sentence punctuation that a list follows, is a heading. */
-  const LABEL = /^(要点|重点|关键点|标签|标题|总结|小结|摘要|结论|关键词|key points|summary|tags|title|takeaways|notes|conclusion)$/i;
+  const NAMES = "要点|重点|关键点|标签|标题|总结|小结|摘要|结论|关键词|key points|summary|tags|title|takeaways|notes|conclusion";
+  const LABEL = new RegExp(`^(${NAMES})$`, "i");
+  /* "标题：Budget", "Tags: a · b": the label opens the line, its content follows. */
+  const LABELLED = new RegExp(`^\\**(${NAMES})\\**\\s*[:：]\\s*(.+)$`, "i");
   const bareHead = (t, i) => {
     if (t.length > 24 || /[。．.!！?？,，;；、]$/.test(t) || /[。！？.!?]\s/.test(t)) return false;
     if (LABEL.test(t)) return true;
@@ -839,135 +846,18 @@ function formatAnswer(text) {
   };
   for (const [i, t] of lines.entries()) {
     let m;
-    if (!t) { endPara(); endList(); continue; }
-    if ((m = t.match(/^[-*•·]\s+(.*)$/))) item("ul", inline(m[1]));
-    else if ((m = t.match(/^(\d{1,3})(?:[.)]\s+|、\s*)(.*)$/))) item("ol", inline(m[2]), Number(m[1]));
+    if (!t) { endPara(); endList(); continue; }   /* a blank line ends a block; a heading waits for its content */
+    if ((m = t.match(/^[-*•·]\s+(.*)$/))) item(inline(m[1]));
+    else if ((m = t.match(/^(\d{1,3})(?:[.)]\s+|、\s*)(.*)$/))) item(inline(m[2]));
+    else if ((m = t.match(LABELLED))) { heading(m[1]); para.push(run(m[2])); }
     else if ((m = t.match(/^#{1,6}\s+(.*?)\s*#*$/))) heading(m[1]);
     else if ((m = t.match(/^\*\*([^*]{1,40})\*\*[:：]?$/))) heading(m[1]);
     else if ((m = t.match(/^([^:：]{1,24})[:：]$/))) heading(m[1]);
     else if (bareHead(t, i)) heading(t);
-    else { endList(); para.push(inline(t)); }
+    else { endList(); para.push(run(t)); }
   }
-  endPara(); endList();
+  endPara(); endList(); endHead();
   return out.join("");
-}
-/* ---- tiling an answer across the dock ----
-   An answer flows into columns of a comfortable measure, about 30 to 45
-   Chinese characters or 55 to 75 Latin ones per line, as many as fit the
-   width; one column on a narrow window or a phone. It is fitted to the
-   visible dock first: one row of balanced columns, one more column if that
-   still reads well. Only an answer that cannot fit is stacked as rows,
-   each a screenful of columns, so it reads left to right and then down,
-   never down one column and back up for the next. A dock too short for a
-   few lines keeps one column and scrolls. Headings stay with what follows
-   them and a list item never splits (ui.css). */
-const GAP_EM = 2.75;
-let latinW = 0;
-function charWidth(cs) {
-  if (latinW) return latinW;
-  const g = document.createElement("canvas").getContext("2d");
-  g.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const t = "Notes on a page: the budget, two numbers and a sketch, read and summed up quietly.";
-  const w = g.measureText(t).width / t.length;
-  if (!document.fonts || document.fonts.status === "loaded") latinW = w;   /* the webfont's width, once it is in */
-  return w;
-}
-/* [narrowest, widest] column for this answer. The widest is the measure's
-   top. The narrowest is the measure's bottom, unless the answer's own
-   lines are shorter (a list of short points): then as narrow as most of
-   them, so none of them wraps, but never below a floor that still reads. */
-function measure(a, fs, cs) {
-  const t = a.textContent.replace(/\s+/g, "");
-  const cjk = (t.match(/[　-〿㐀-鿿＀-￯]/g) || []).length;
-  const zh = !!t && cjk / t.length > 0.3, c = zh ? fs : charWidth(cs);
-  const [floor, lo, hi] = zh ? [22 * c, 30 * c, 45 * c] : [40 * c, 55 * c, 75 * c];
-  /* Each line's natural width, laid out once without columns or limits. */
-  a.innerHTML = a.__src; a.style.width = "max-content"; a.style.maxWidth = "none";
-  const left = a.getBoundingClientRect().left;
-  const r = document.createRange();
-  const widths = [...a.querySelectorAll("p:not(.th-h),li")].map((n) => { r.selectNodeContents(n); return r.getBoundingClientRect().right - left; }).sort((x, y) => x - y);
-  a.style.width = ""; a.style.maxWidth = "";
-  const typical = widths.length ? widths[Math.min(widths.length - 1, Math.floor(widths.length * 0.8))] : lo;
-  return [Math.max(floor, Math.min(lo, typical)), hi];
-}
-/* The answer as units that may start a new row: a block, a list item, or a heading with what follows it. */
-function units(src) {
-  const box = document.createElement("div"), out = [];
-  box.innerHTML = src;
-  [...box.children].forEach((b, bi) => {
-    if (b.tagName === "UL" || b.tagName === "OL") {
-      let k = Number(b.getAttribute("start")) || 1;
-      [...b.children].forEach((li) => out.push({ list: b.tagName.toLowerCase(), lid: bi, n: k++, html: li.outerHTML }));
-    } else out.push({ html: b.outerHTML, head: b.classList.contains("th-h") });
-  });
-  return out;
-}
-function rowHtml(us) {
-  let h = "", list = null;
-  for (const u of us) {
-    if (u.list && (!list || list.lid !== u.lid)) {
-      if (list) h += `</${list.tag}>`;
-      list = { tag: u.list, lid: u.lid };
-      h += `<${u.list}${u.list === "ol" && u.n > 1 ? ` start="${u.n}"` : ""}>`;
-    } else if (!u.list && list) { h += `</${list.tag}>`; list = null; }
-    h += u.html;
-  }
-  return list ? h + `</${list.tag}>` : h;
-}
-function tile(a, W, room) {
-  const cs = getComputedStyle(a), fs = parseFloat(cs.fontSize), lh = parseFloat(cs.lineHeight) || fs * 1.5, gap = GAP_EM * fs;
-  const [lo, hi] = measure(a, fs, cs);
-  const colW = (n) => (W - (n - 1) * gap) / n;
-  let n = 1, best = Infinity;
-  for (let k = 1; k <= 8; k++) {
-    const w = colW(k);
-    if (w < lo * 0.85) break;
-    const miss = w < lo ? lo - w : w > hi ? w - hi : 0;
-    if (miss < best - 0.5) { best = miss; n = k; }
-  }
-  a.classList.remove("th-cols"); a.style.width = ""; a.style.maxWidth = ""; a.style.removeProperty("--th-cols");
-  /* One column: the reading measure, or the whole width when that is only a little more, so no wide empty margin opens on one side. */
-  if (n === 1 || room < 4 * lh) { a.innerHTML = a.__src; a.style.maxWidth = Math.round(W <= hi * 1.15 ? W : hi) + "px"; return; }
-  a.classList.add("th-cols"); a.style.width = Math.floor(W) + "px"; a.style.setProperty("--th-cols", n);
-  a.innerHTML = `<div class="th-row">${a.__src}</div>`;
-  if (a.offsetHeight <= room) return;
-  if (colW(n + 1) >= lo * 0.9) {
-    a.style.setProperty("--th-cols", n + 1);
-    if (a.offsetHeight <= room) return;
-    a.style.setProperty("--th-cols", n);
-  }
-  const us = units(a.__src);
-  a.innerHTML = "";
-  let i = 0;
-  while (i < us.length) {
-    const row = document.createElement("div");
-    row.className = "th-row";
-    a.appendChild(row);
-    let ok = i;
-    while (ok < us.length) {
-      const j = us[ok].head && ok + 1 < us.length ? ok + 2 : ok + 1;
-      row.innerHTML = rowHtml(us.slice(i, j));
-      if (row.offsetHeight > room && ok > i) break;
-      ok = j;
-      if (row.offsetHeight > room) break;
-    }
-    row.innerHTML = rowHtml(us.slice(i, ok));
-    i = ok;
-  }
-}
-/* Every answer in the dock, for its current width and height; unchanged ones are left alone. */
-function tileAll(el, force) {
-  const cs = getComputedStyle(el);
-  const W = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const room = el.clientHeight - 12 - parseFloat(cs.paddingBottom);
-  if (W <= 0 || el.clientHeight <= 0) return;
-  const key = `${Math.round(W)}x${Math.round(room)}`;
-  el.querySelectorAll(".m.th-ans").forEach((a) => {
-    if (a.__src == null) a.__src = a.innerHTML;
-    if (!force && a.__key === key) return;
-    tile(a, W, room);
-    a.__key = key;
-  });
 }
 const turnHtml = (cls, html, id) => `<div class="m ${cls}"${id != null ? ` data-turn="${id}"` : ""}>${html}</div>`;
 const turnOf = (t) => t.role === "user" ? turnHtml("me th-turn", esc(t.text), t.id) : turnHtml("ai th-ans", formatAnswer(t.text), t.id);
@@ -999,8 +889,8 @@ function renderChat(toEnd) {
   el.innerHTML = turns.map(turnOf).join("")
     + (w ? turnHtml("me th-turn", esc(w.text)) + (w.failed ? turnHtml("ai th-fail", esc(w.failed)) : turnHtml("ai wait", "Reading…")) : "");
   el.appendChild(pill);
-  tileAll(el, true);
   shownPid = pid; shownLast = last;
+  queueMicrotask(() => notePlace(el));
   if (!samePage || toEnd) { setPill(null); el.scrollTop = el.scrollHeight; return; }
   if (fresh) {
     if (end && pillFor == null) toTurn(el, fresh.id);
@@ -1010,24 +900,33 @@ function renderChat(toEnd) {
   el.scrollTop = end && pillFor == null ? el.scrollHeight : was;
 }
 /* The dock changed size (dragged, window resized, opened on a phone):
-   tile again, keeping the turn at the top of the view where it was. */
+   the text rewraps; keep the turn at the top of the view where it was. */
 let msgsWatched = null;
+/* Where the reader is: the first turn in view and its offset, and whether at the end. Kept on scroll, so a resize can put it back after the text has rewrapped. */
+let place = null;
+function notePlace(el) {
+  const top = el.getBoundingClientRect().top;
+  const n = [...el.querySelectorAll("[data-turn]")].find((x) => x.getBoundingClientRect().bottom > top);
+  place = { end: atEnd(el), id: n && n.dataset.turn, off: n ? n.getBoundingClientRect().top - top : 0 };
+}
 const sizes = new ResizeObserver(() => {
   const el = msgsEl();
   if (!el || !shown()) return;
-  const end = atEnd(el), top = el.getBoundingClientRect().top;
-  const anchor = [...el.querySelectorAll("[data-turn]")].find((n) => n.getBoundingClientRect().bottom > top);
-  const off = anchor ? anchor.getBoundingClientRect().top - top : 0;
-  tileAll(el);
-  if (end && pillFor == null) el.scrollTop = el.scrollHeight;
-  else if (anchor) el.scrollTop += anchor.getBoundingClientRect().top - top - off;
+  const p = place;
+  if (!p || (p.end && pillFor == null)) el.scrollTop = el.scrollHeight;
+  else {
+    const n = p.id != null && el.querySelector(`[data-turn="${p.id}"]`);
+    if (n) el.scrollTop += n.getBoundingClientRect().top - el.getBoundingClientRect().top - p.off;
+  }
+  notePlace(el);
 });
 function watchMsgs() { const el = msgsEl(); if (el && el !== msgsWatched) { sizes.observe(el); msgsWatched = el; } }
-if (document.fonts) document.fonts.ready.then(() => { latinW = 0; const el = msgsEl(); if (el && shown()) tileAll(el, true); });
 /* The pill goes once its reply has been reached. */
 document.addEventListener("scroll", (e) => {
   const el = e.target;
-  if (!shown() || pillFor == null || !el || el.id !== "msgs") return;
+  if (!shown() || !el || el.id !== "msgs") return;
+  notePlace(el);
+  if (pillFor == null) return;
   const n = el.querySelector(`[data-turn="${pillFor}"]`);
   if (atEnd(el) || (n && n.getBoundingClientRect().top < el.getBoundingClientRect().bottom - 16)) setPill(null);
 }, true);
