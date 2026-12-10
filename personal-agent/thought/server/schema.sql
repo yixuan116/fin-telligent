@@ -27,3 +27,16 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 CREATE INDEX IF NOT EXISTS pages_topic ON pages (topic_id);
 CREATE INDEX IF NOT EXISTS pages_user ON pages (user_id);
+
+-- The latest summary of each page, made by reading the page (see reader.js).
+-- One row per page: a new summary replaces the old one. points and tags
+-- are JSON lists; scene_version is the drawing's version it was made from,
+-- so the same drawing is never read twice.
+CREATE TABLE IF NOT EXISTS page_summaries (
+  page_id       INTEGER PRIMARY KEY REFERENCES pages(id),
+  title         TEXT NOT NULL DEFAULT '',
+  points        TEXT NOT NULL DEFAULT '[]',
+  tags          TEXT NOT NULL DEFAULT '[]',
+  scene_version INTEGER NOT NULL,
+  created_at    INTEGER NOT NULL
+);

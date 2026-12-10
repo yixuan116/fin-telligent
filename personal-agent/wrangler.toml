@@ -35,6 +35,11 @@ binding = "THOUGHT_DB"
 database_name = "a-y-thought"
 database_id = "32287a9f-ed19-4c9e-98df-41d43f11abfd"
 
+# Train of Thought page summaries: Workers AI, on Cloudflare's own network,
+# so no key and no region. Only thought/server/reader.js calls it.
+[ai]
+binding = "AI"
+
 [vars]
 ADMIN_INVITES = "yixuan,yixuan-mac,yixuan-ipad"
 

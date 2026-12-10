@@ -23,6 +23,12 @@
  * resize here (long edge at most 2000 px, JPEG about 0.85), store the
  * picture under thought/img/ and keep only a reference in the scene. The
  * page fetches the picture by that reference when it opens.
+ *
+ * Each page gets a summary: about 3 minutes after the last change here, or
+ * on leaving a page that changed, the page is exported as a PNG and read on
+ * the server (thought/server/reader.js). The card at the canvas's right edge
+ * shows its key points and tags; an "Untitled" page takes its title. It
+ * never blocks drawing, and a failed read keeps the old summary.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -32,6 +38,8 @@ const KEY_PAGE = "shsf-thought-page";     // last open page on this device: "<us
 const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
+const KEY_SUM = "shsf-thought-sum";       // "0": the summary card is folded on this device
+const SUMMARY_AFTER = 3 * 60 * 1000;      // quiet time after the last change, and the least time between reads
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 1000;
 const PULL_EVERY = 5000;
@@ -55,6 +63,7 @@ main.innerHTML = `<div class="th-banner" role="note"><span class="th-btext"><spa
   + `<div class="th-rail"><button type="button" class="th-open" aria-label="Show pages" aria-expanded="false"><span></span></button></div>`
   + `<nav class="th-list" aria-label="Topics and pages"></nav>`
   + `<div class="th-board"></div><p class="th-saved" role="status" aria-live="polite"></p>`
+  + `<aside class="th-sum" aria-label="Page summary"><div class="th-shead"><button type="button" class="th-sfold" aria-expanded="true"><span class="th-scaret" aria-hidden="true"></span>Summary</button><span class="th-sstatus" role="status" aria-live="polite"></span></div><div class="th-sbody"></div></aside>`
   + `<div class="th-up" role="status" aria-live="polite"></div><input type="file" class="th-pick" accept="image/*" multiple hidden>`;
 $("#canvas").after(main);
 /* ---- the banner: in the ticker's place, folded or open as last left on this device ---- */
@@ -295,6 +304,7 @@ function start() {
       renderList();
       const got = await loadScene(cur.id);
       mount(got.scene);
+      loadSummary(cur.id);
       pushPending();
     } catch (e) {
       starting = null;
@@ -390,6 +400,9 @@ async function openPage(pageId) {
   if (!next) return;
   switching = true; ready = false;
   clearTimeout(timer); timer = null; clearTimeout(retry); clearTimeout(copyTimer);
+  /* Leaving a page that changed: it is read once the next page is open. */
+  const leaving = cur && sumWanted(cur.id) ? { pid: cur.id, ...pageCapture() } : null;
+  clearTimeout(sumTimer);
   try {
     await idle();
     /* What this page still has unsent goes up now; if it cannot, it stays
@@ -401,6 +414,8 @@ async function openPage(pageId) {
     catch (e) { if (e.status === 404) { await reloadTree(); return; } throw e; }
     cur = next; store.set(KEY_PAGE, keyOf(cur.id));
     openTopic(cur.topic_id); renderList();
+    renderSummary(); loadSummary(cur.id);
+    if (leaving) setTimeout(() => summarize(leaving.pid, leaving, false), 0);
     show(got.scene);
   } catch (e) {
     showSaved("Could not open that page. Try again.", true);
@@ -434,6 +449,7 @@ function onChange(elements, appState) {
   seenVersion = v;
   if (v === sentVersion) return;
   dirty = true;
+  sumChanged();
   clearTimeout(copyTimer); copyTimer = setTimeout(copy, 300);
   schedule(SAVE_AFTER);
 }
@@ -587,6 +603,7 @@ async function syncList() {
     const p = cur && pageById(cur.id);
     if (p) cur = p;
     if (!renaming) renderList();
+    if (cur) loadSummary(cur.id);
     return true;
   } catch (e) { return false; }
 }
@@ -682,6 +699,114 @@ listEl.addEventListener("focusout", (e) => {
   const inp = e.target.closest(".th-name");
   if (inp && renaming && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest(".th-del"))) commitRename(inp);
 });
+
+/* ---- the page's summary ----
+   Read about 3 minutes after the last change made here, or on leaving a
+   page that changed; never twice for the same drawing, and automatically
+   at most once per page in 3 minutes (the server holds the same line).
+   "Summarize" reads now. Nothing here waits for it: drawing goes on. */
+const sumEl = $(".th-sum", main), sumBody = $(".th-sbody", sumEl), sumStatus = $(".th-sstatus", sumEl), sumFold = $(".th-sfold", sumEl);
+const summaries = new Map();   // page id -> its latest summary, or null for none
+const sumInfo = new Map();     // page id -> { changed, lastTry }
+const reading = new Set();
+let sumTimer = null, sumStatusTimer = null;
+const info = (pid) => { if (!sumInfo.has(pid)) sumInfo.set(pid, { changed: false, lastTry: 0 }); return sumInfo.get(pid); };
+const sumWanted = (pid) => info(pid).changed;
+function sumChanged() {
+  if (!cur) return;
+  info(cur.id).changed = true;
+  clearTimeout(sumTimer);
+  const pid = cur.id;
+  sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture(), false); }, SUMMARY_AFTER);
+}
+/* What the page looks like now: its elements (deleted ones count toward
+   the version) and the pictures the editor holds for them. */
+function pageCapture() {
+  const all = xapi.getSceneElementsIncludingDeleted(), files = xapi.getFiles();
+  return { all, files, version: window.ExcalidrawLib.getSceneVersion(all), bg: xapi.getAppState().viewBackgroundColor };
+}
+async function exportPng(cap) {
+  const elements = cap.all.filter((e) => !e.isDeleted);
+  const blob = await window.ExcalidrawLib.exportToBlob({
+    elements, files: cap.files, mimeType: "image/png", maxWidthOrHeight: 1600, exportPadding: 24,
+    appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false }
+  });
+  return dataURLOf(blob);
+}
+async function summarize(pid, cap, now) {
+  if (!cap || reading.has(pid)) return;
+  const i = info(pid), have = summaries.get(pid);
+  if (have && have.scene_version === cap.version) { i.changed = false; if (now) sumSay("Up to date"); return; }
+  /* Automatic reads keep their distance; a click does not, though the server still may. */
+  if (!now && Date.now() - i.lastTry < SUMMARY_AFTER) {
+    if (cur && cur.id === pid) { clearTimeout(sumTimer); sumTimer = setTimeout(() => { if (cur && cur.id === pid && !switching) summarize(pid, pageCapture(), false); }, SUMMARY_AFTER - (Date.now() - i.lastTry)); }
+    return;
+  }
+  reading.add(pid); i.lastTry = Date.now();
+  if (cur && cur.id === pid) renderSummary();
+  try {
+    const live = cap.all.filter((e) => !e.isDeleted);
+    const texts = live.filter((e) => e.type === "text").map((e) => e.originalText || e.text || "").filter(Boolean);
+    const body = { scene_version: cap.version, texts };
+    if (live.length) body.image = await exportPng(cap); else body.empty = true;
+    let r;
+    try { r = await api("POST", `/pages/${pid}/summary`, body); }
+    catch (e) {
+      if (e.status === 429) { if (now) sumSay("Read moments ago. Again in a few minutes."); return; }
+      throw e;
+    }
+    summaries.set(pid, r.summary);
+    if (!cur || cur.id !== pid || (xapi && sceneVersion() === cap.version)) i.changed = false;
+    /* An "Untitled" page took the summary's title on the server. */
+    const p = pageById(pid);
+    if (p && r.page && r.page.title !== p.title) { p.title = r.page.title; if (cur && cur.id === pid) cur.title = r.page.title; if (!renaming) renderList(); }
+  } catch (e) {
+    /* The old summary stays; the next change or page switch tries again. */
+    if (cur && cur.id === pid) sumSay("Not read this time");
+  } finally {
+    reading.delete(pid);
+    if (cur && cur.id === pid) renderSummary();
+  }
+}
+async function loadSummary(pid) {
+  try {
+    const r = await api("GET", `/pages/${pid}/summary`);
+    if (reading.has(pid)) return;
+    summaries.set(pid, r.summary);
+    if (cur && cur.id === pid) renderSummary();
+  } catch (e) {}
+}
+function sumSay(t) {
+  sumStatus.textContent = t;
+  clearTimeout(sumStatusTimer);
+  sumStatusTimer = setTimeout(() => { if (!(cur && reading.has(cur.id))) sumStatus.textContent = ""; }, 4000);
+}
+function renderSummary() {
+  if (!cur) return;
+  const s = summaries.get(cur.id), busy = reading.has(cur.id);
+  if (busy) { clearTimeout(sumStatusTimer); sumStatus.textContent = "Reading…"; }
+  else if (sumStatus.textContent === "Reading…") sumStatus.textContent = "";
+  let html;
+  if (s === undefined) html = "";
+  else if (!s) html = `<p class="th-snone">No summary yet.</p>`;
+  else if (!s.points.length) html = `<p class="th-snone">Nothing readable on this page yet.</p>`;
+  else html = `<ul class="th-spoints">${s.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul>`
+    + (s.tags.length ? `<p class="th-stags">${s.tags.map((t) => `<span class="th-stag">${esc(t)}</span>`).join("")}</p>` : "");
+  sumBody.innerHTML = html + `<button type="button" class="th-srun"${busy ? " disabled" : ""}>Summarize</button>`;
+}
+function setSumOpen(open, keep) {
+  sumEl.classList.toggle("th-sclosed", !open);
+  sumFold.setAttribute("aria-expanded", String(open));
+  if (keep) store.set(KEY_SUM, open ? "1" : "0");
+}
+setSumOpen(store.get(KEY_SUM) !== "0", false);
+sumFold.addEventListener("click", () => setSumOpen(sumEl.classList.contains("th-sclosed"), true));
+sumBody.addEventListener("click", (e) => {
+  if (!e.target.closest(".th-srun") || !xapi || !cur || switching) return;
+  summarize(cur.id, pageCapture(), true);
+});
+/* A pen or finger on the card stays on the card. */
+sumEl.addEventListener("pointerdown", (e) => e.stopPropagation());
 
 /* ---- paper notes by photo: each picked picture becomes a page ----
    No capture attribute, so iPad and iPhone offer both the camera and the

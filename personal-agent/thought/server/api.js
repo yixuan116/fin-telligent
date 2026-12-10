@@ -21,7 +21,14 @@
  * thought/img/<user>/<file id>.jpg, resized in the browser before it comes
  * up, and the scene's files map keeps only a reference to it ({ id,
  * mimeType, created, ref }). The page fetches the picture by that id.
+ *
+ * Summaries: the page sends a PNG of itself and the text of its text
+ * elements; reader.js asks the model; the latest summary per page is kept
+ * in page_summaries. A page still called "Untitled" takes the summary's
+ * title; a title someone typed is never touched.
  */
+
+import { readPage } from "./reader.js";
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
@@ -193,6 +200,54 @@ async function saveScene(env, userId, id, body) {
   return { status: 409, body: { error: "busy, try again" } };
 }
 
+/* ---- summaries ---- */
+const SUMMARY_EVERY = 3 * 60 * 1000;      /* at most one per page per 3 minutes */
+const MAX_SUMMARY_BYTES = 12 * 1024 * 1024;
+const parseList = (v) => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a : []; } catch (e) { return []; } };
+const summaryOut = (r) => r ? { page_id: r.page_id, title: r.title, points: parseList(r.points), tags: parseList(r.tags), scene_version: r.scene_version, created_at: r.created_at } : null;
+const latestSummary = (env, pageId) => db(env).prepare("SELECT * FROM page_summaries WHERE page_id = ?1").bind(pageId).first();
+const line = (v, max) => String(v == null ? "" : v).replace(/\s+/g, " ").trim().slice(0, max);
+/** Only what the shape allows: a short title, up to 5 points, up to 5 tags.
+    Not readable means no title, points or tags at all. */
+function cleanSummary(out) {
+  const o = out && typeof out === "object" ? out : {};
+  const points = (Array.isArray(o.points) ? o.points : []).map((p) => line(p, 300)).filter(Boolean).slice(0, 5);
+  const tags = [...new Set((Array.isArray(o.tags) ? o.tags : []).map((t) => line(t, 40).replace(/^#+/, "")).filter(Boolean))].slice(0, 5);
+  if (o.readable === false || !points.length) return { title: "", points: [], tags: [] };
+  return { title: line(o.title, 80), points, tags };
+}
+
+async function summarize(env, userId, id, request) {
+  const page = await livePage(env, userId, id);
+  if (!page) return json({ error: "not found" }, 404);
+  const raw = await request.text();
+  if (raw.length > MAX_SUMMARY_BYTES) return json({ error: "This page is too large to read." }, 413);
+  let b;
+  try { b = JSON.parse(raw); } catch (e) { return json({ error: "body must be JSON" }, 400); }
+  const version = Number(b && b.scene_version);
+  if (!Number.isInteger(version) || version < 0) return json({ error: "scene_version must be a whole number" }, 400);
+  /* An empty page needs no reading: it is stored as nothing to read. */
+  const empty = b.empty === true;
+  if (!empty && (typeof b.image !== "string" || !b.image.startsWith("data:image/png;base64,"))) return json({ error: "image must be a PNG data URL" }, 400);
+  const have = await latestSummary(env, id);
+  /* The cost guard: never twice for one version, never more than once in 3 minutes. */
+  if (have && have.scene_version === version) return json({ summary: summaryOut(have), page: pageOut(page), skipped: "unchanged" });
+  const wait = have ? have.created_at + SUMMARY_EVERY - Date.now() : 0;
+  if (wait > 0) return json({ summary: summaryOut(have), page: pageOut(page), skipped: "recent", retry_in: wait }, 429);
+  let s;
+  try { s = empty ? cleanSummary(null) : cleanSummary(await readPage(env, { image: b.image, texts: (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000)) })); }
+  catch (e) { return json({ error: "Could not read this page right now.", summary: summaryOut(have) }, 502); }
+  const now = Date.now();
+  const row = await db(env).prepare(
+    "INSERT INTO page_summaries (page_id, title, points, tags, scene_version, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+    + "ON CONFLICT(page_id) DO UPDATE SET title = excluded.title, points = excluded.points, tags = excluded.tags, scene_version = excluded.scene_version, created_at = excluded.created_at RETURNING *"
+  ).bind(id, s.title, JSON.stringify(s.points), JSON.stringify(s.tags), version, now).first();
+  /* Only a page nobody named yet: the condition is in the write itself. */
+  let named = page;
+  if (s.title) named = await db(env).prepare("UPDATE pages SET title = ?1 WHERE id = ?2 AND title = 'Untitled' RETURNING *").bind(cleanTitle(s.title), id).first() || page;
+  return json({ summary: summaryOut(row), page: pageOut(named) });
+}
+
 /* ---- daily backup ----
    The index goes to BACKUPS as its own file, thought/daily/YYYY-MM-DD.json.
    Drawings: every scene under thought/ in PHOTOS that changed since the
@@ -229,13 +284,14 @@ async function backupScenes(env, day) {
 }
 
 export async function backupThought(env) {
-  const [topics, pages] = await db(env).batch([
+  const [topics, pages, summaries] = await db(env).batch([
     db(env).prepare("SELECT * FROM topics ORDER BY id"),
-    db(env).prepare("SELECT * FROM pages ORDER BY id")
+    db(env).prepare("SELECT * FROM pages ORDER BY id"),
+    db(env).prepare("SELECT * FROM page_summaries ORDER BY page_id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `thought/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), topics: topics.results, pages: pages.results, page_summaries: summaries.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const scenes = await backupScenes(env, day);
@@ -251,7 +307,7 @@ export async function backupThought(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, topics: topics.results.length, pages: pages.results.length, scenes };
+  return { key, topics: topics.results.length, pages: pages.results.length, summaries: summaries.results.length, scenes };
 }
 
 /** /api/thought... : to a session from any other link it does not exist. */
@@ -334,6 +390,11 @@ export async function thought(request, env, url, userId) {
       const [page, list] = await Promise.all([livePage(env, userId, id), listVersion(env, userId)]);
       return json(page ? { updated_at: page.updated_at, list } : { updated_at: 0, gone: true, list });
     }
+    if (parts.length === 3 && parts[2] === "summary" && m === "GET") {
+      if (!(await livePage(env, userId, id))) return json({ error: "not found" }, 404);
+      return json({ summary: summaryOut(await latestSummary(env, id)) });
+    }
+    if (parts.length === 3 && parts[2] === "summary" && m === "POST") return summarize(env, userId, id, request);
     if (parts.length === 3 && parts[2] === "scene" && m === "PUT") {
       const raw = await request.text();
       if (raw.length > MAX_SCENE_BYTES) return json({ error: "This page is too large to save." }, 413);
