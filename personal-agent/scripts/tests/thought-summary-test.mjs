@@ -15,6 +15,7 @@ let ck;const cookie=async()=>ck||(ck=(await fetch(B+"/join?t=ADMINTOKEN",{redire
 const api=async(m,p,body)=>{const r=await fetch(B+"/api/thought"+p,{method:m,headers:{cookie:await cookie(),...(body?{"content-type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});return [r.status,await r.json().catch(()=>null)]};
 const errs=`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`;
 const until=async(f,ms)=>{const t=Date.now();while(Date.now()-t<ms){if(await f())return Date.now()-t;await wait(200)}return -1};
+const ED=`(()=>{const b=document.querySelector('.th-board');const k=Object.keys(b).find(k=>k.startsWith('__reactContainer'));const st=[b[k]];while(st.length){const f=st.pop();if(!f)continue;const s=f.stateNode;if(s&&s.scene&&typeof s.getSceneElementsIncludingDeleted==='function')return s;if(f.child)st.push(f.child);if(f.sibling)st.push(f.sibling)}return null})()`;
 const canvasBox=ev=>ev(`(()=>{const c=document.querySelector('#thought-canvas canvas.interactive');const r=c.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}})()`);
 const b1=await launch(pa,{size:"1280,900"});
 try{
@@ -102,6 +103,32 @@ try{
  check("server: only one row per page",JSON.parse(d1(`SELECT COUNT(*) n FROM page_summaries WHERE page_id=${p1}`))[0].results[0].n===1);
  const bk=await api("POST","/backup");
  check("daily backup carries the summaries and the chats",bk[0]===200&&bk[1].summaries>=4&&typeof bk[1].chats==="number",bk[1]);
+ /* 8. what the reader is sent: the content area only, a small margin, white, at 2x */
+ const [,n6]=await api("POST",`/topics/${topic}/pages`);const p6=n6.page.id;await wait(5500);
+ await A.goto(`${B}/`);await boot();await A.clickOn(`[data-page="${p6}"]`);await wait(1200);
+ await ev(`window.__img=null;const f3=window.fetch;window.fetch=(u,o)=>{if(String(u).endsWith('/summary')&&o&&o.method==='POST'){try{window.__img=JSON.parse(o.body).image||null}catch(e){}}return f3(u,o)};true`);
+ await write("Crop",0.7,0.75);
+ await A.clickOn(`[data-page="${p1}"]`);
+ await until(()=>ev(`!!window.__img`),9000);
+ await A.clickOn(`[data-page="${p6}"]`);await wait(1500);
+ const ex=await ev(`(async()=>{const ed=${ED};const els=ed.getSceneElementsIncludingDeleted().filter(e=>!e.isDeleted);const [x1,y1,x2,y2]=ExcalidrawLib.getCommonBounds(els);
+   const im=new Image();im.src=window.__img;await im.decode();const c=document.createElement('canvas');c.width=im.width;c.height=im.height;const g=c.getContext('2d');g.drawImage(im,0,0);
+   const px=(x,y)=>Array.from(g.getImageData(x,y,1,1).data);let dark=0;const d=g.getImageData(0,0,c.width,c.height).data;for(let i=0;i<d.length;i+=4)if(d[i]<128)dark++;
+   const vp=document.querySelector('#thought-canvas canvas.static').getBoundingClientRect();
+   return {w:im.width,h:im.height,cw:x2-x1,ch:y2-y1,corner:px(0,0),corner2:px(c.width-1,c.height-1),dark,vw:vp.width,vh:vp.height}})()`);
+ check("export: PNG of the content area only, far smaller than the view",ex.w<ex.vw&&ex.h<ex.vh,ex);
+ check("export: cropped to content plus a 16 px margin, at 2x",Math.abs(ex.w-2*(ex.cw+32))<=4&&Math.abs(ex.h-2*(ex.ch+32))<=4,ex);
+ check("export: white background, ink present",JSON.stringify(ex.corner)==="[255,255,255,255]"&&JSON.stringify(ex.corner2)==="[255,255,255,255]"&&ex.dark>50,ex);
+ const [,n7]=await api("POST",`/topics/${topic}/pages`);const p7=n7.page.id;await wait(5500);
+ await A.clickOn(`[data-page="${p7}"]`);await wait(1200);
+ await write("Wide",0.3,0.3);
+ await ev(`(async()=>{const ed=${ED};const t=ed.getSceneElementsIncludingDeleted().find(e=>e.type==='text'&&!e.isDeleted);
+   const far=ExcalidrawLib.convertToExcalidrawElements([{type:'rectangle',x:t.x+3000,y:t.y+1500,width:40,height:40}]);ed.updateScene({elements:[...ed.getSceneElementsIncludingDeleted(),...far]});
+   await new Promise(r=>setTimeout(r,600));window.__img=null;return true})()`);
+ await A.clickOn(`[data-page="${p1}"]`);
+ await until(()=>ev(`!!window.__img`),9000);
+ const cap=await ev(`(async()=>{if(!window.__img)return null;const im=new Image();im.src=window.__img;await im.decode();return {w:im.width,h:im.height}})()`);
+ check("export: a large page is scaled down to 2048 px on its longer side",!!cap&&cap.w>=2044&&cap.w<=2048&&cap.h<cap.w,cap);
  check("no page errors",(await ev(`window.__errs`)).length===0,await ev(`window.__errs`));
  await A.clickOn(`[data-page="${p1}"]`);await wait(1500);await A.shot(SP+"/thought-summary.png");
 }catch(e){console.log("FAIL crashed",e.message);bad++}

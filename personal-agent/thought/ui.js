@@ -766,11 +766,19 @@ function pageCapture() {
   const all = xapi.getSceneElementsIncludingDeleted(), files = xapi.getFiles();
   return { all, files, version: window.ExcalidrawLib.getSceneVersion(all), bg: xapi.getAppState().viewBackgroundColor };
 }
+/* What the reader sees: only the area with content, a small margin round
+   it, on white, at twice its size so thin handwriting keeps its shape; a
+   large page is scaled down so its longer side stays within READ_MAX. */
+const READ_SCALE = 2, READ_MAX = 2048, READ_PAD = 16;
+function readDims(w, h) {
+  const scale = Math.min(READ_SCALE, READ_MAX / Math.max(w, h, 1));
+  return { width: Math.round(w * scale), height: Math.round(h * scale), scale };
+}
 async function exportPng(cap) {
   const elements = cap.all.filter((e) => !e.isDeleted && !isAI(e));
   const blob = await window.ExcalidrawLib.exportToBlob({
-    elements, files: cap.files, mimeType: "image/png", maxWidthOrHeight: 1600, exportPadding: 24,
-    appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false }
+    elements, files: cap.files, mimeType: "image/png", exportPadding: READ_PAD, getDimensions: readDims,
+    appState: { exportBackground: true, viewBackgroundColor: "#ffffff", exportWithDarkMode: false, exportEmbedScene: false }
   });
   return dataURLOf(blob);
 }

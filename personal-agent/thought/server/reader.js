@@ -90,7 +90,7 @@ export async function askPage(env, { image, texts, summary, history, question })
   return text;
 }
 
-const TIDY = `You transcribe one page of someone's handwritten notes so it can be written out neatly beside the handwriting. You get a picture of the page.
+export const TIDY = `You transcribe one page of someone's handwritten notes so it can be written out neatly beside the handwriting. You get a picture of the page.
 
 Reply with JSON only, in this shape:
 {"lines": [{"text": "...", "unreadable": false}], "boxes": [{"id": "b1", "label": "..."}], "arrows": [{"from": "b1", "to": "b2", "label": ""}]}

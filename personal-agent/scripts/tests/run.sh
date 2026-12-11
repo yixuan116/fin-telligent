@@ -90,6 +90,8 @@ grep -q "Ready on" $RUN/server.log || { echo "the local server did not start:"; 
 # ---- the suites, setup suites first ----
 typeset -a RESULTS
 only=($@)
+# ui-test reads the rows api-test writes: asking for it brings api-test along.
+if (( ${#only} )) && (( ${only[(Ie)ui-test]} )) && ! (( ${only[(Ie)api-test]} )); then only+=(api-test); fi
 TOTAL_OK=0; TOTAL_BAD=0
 wanted() { (( ${#only} == 0 || ${only[(Ie)$1]} )) }
 run() {
