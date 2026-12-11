@@ -416,11 +416,28 @@ const ASKS_WRITE = new RegExp([
 ].join("|"), "i");
 const OFFER_ZH = "要写到画布上吗？", OFFER_EN = "Put this on the page?";
 const YES = /^(?:好|好的|好啊|是|是的|要|可以|行|嗯|写吧|写上|放上去|yes|yep|yeah|sure|ok|okay|please|please do|do it|go ahead)$/i;
-function cleanWrite(o) {
+const DECLINE_ZH = "我现在只会写文字、画框和箭头，画不了图画", DECLINE_EN = "For now I can only write text and draw boxes and arrows, not pictures.";
+/* Never onto the page: the model saying what it cannot do, or drawing with characters. */
+const REFUSAL = /抱歉|对不起|不好意思|(?:无法|没法|不能|不会)(?:画|绘)|画不了|画不出|只能写|只会写|sorry|apolog|i can(?:not|'t) draw|i can only|unable to draw|not able to draw|as an ai/i;
+function asciiArt(t) {
+  const s = String(t).replace(/\s+/g, "");
+  if (s.length < 4) return false;
+  const words = (s.match(/[\p{L}\p{N}]/gu) || []).length;
+  const marks = (s.match(/[\/\\|_()^~=*#<>'`.,:;\-+\[\]{}@o0]/g) || []).length;
+  return marks / s.length > 0.5 && words <= 3;
+}
+/** What to place, or why not. A decline, or content that holds a refusal or ASCII art, places nothing. */
+function cleanWrite(o, zh) {
   o = o && typeof o === "object" ? o : {};
+  const fallback = zh ? DECLINE_ZH : DECLINE_EN;
+  const said = line(o.decline, 120);
+  const decline = (why) => ({ decline: why && isZh(why) === zh && why.length <= 80 ? why : fallback, lines: [], boxes: [], arrows: [] });
+  if (said) return decline(said);
   const lines = (Array.isArray(o.lines) ? o.lines : []).slice(0, MAX_LINES).map((l) => line(typeof l === "string" ? l : l && l.text, 500)).filter(Boolean);
   const r = cleanReading({ lines: [], boxes: o.boxes, arrows: o.arrows });
-  return { say: line(o.say, 60), lines, boxes: r.boxes, arrows: r.arrows };
+  const all = [...lines, ...r.boxes.map((b) => b.label), ...r.arrows.map((a) => a.label)].filter(Boolean);
+  if (all.some((t) => REFUSAL.test(t) || asciiArt(t))) return decline("");
+  return { decline: "", say: line(o.say, 60), lines, boxes: r.boxes, arrows: r.arrows };
 }
 function writtenSay(w, zh) {
   if (w.say) return w.say;
@@ -440,7 +457,8 @@ async function writeTurn(env, page, b, question, zh, texts) {
     ask = before.text; zh = isZh(before.text);
   }
   const out = await writeCanvas(env, { image: b.empty === true ? null : b.image, texts, history, question: ask });
-  const w = cleanWrite(out);
+  const w = cleanWrite(out, zh);
+  if (w.decline) return { model: out.model, answer: w.decline };
   if (!w.lines.length && !w.boxes.length) return { model: out.model, answer: zh ? "没有想到可以写到画布上的内容，所以没有写入。" : "I found nothing to write on the page, so nothing was written." };
   return { model: out.model, answer: `${zh ? "已写到画布：" : "Written to the page: "}${writtenSay(w, zh)}`, write: { run: `write-${page.id}-${Date.now().toString(36)}`, lines: w.lines, boxes: w.boxes, arrows: w.arrows } };
 }

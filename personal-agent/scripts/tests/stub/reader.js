@@ -9,7 +9,8 @@
    readTidy: typed "ZH" reads Chinese lines (one unreadable) and, as a model
    might, the typed "ZH" itself; "EN" reads English lines, a two-box diagram
    and the typed "en"; "QUOTA" is the allowance used up; "BLANK" reads nothing.
-   writeCanvas: "QUOTA" is the allowance used up; a flow like "A → B → C"
+   writeCanvas: "QUOTA" is the allowance used up; 浣熊 or "DECLINE" is
+   declined; "APOLOGY" and "ASCII" return a refusal and ASCII art as content; a flow like "A → B → C"
    gives one box per letter joined by arrows; "NOTHING" writes nothing;
    anything else writes two lines.
    Every result carries the stub's model, "Stub Model · Test Bench".
@@ -65,6 +66,10 @@ export async function writeCanvas(env, { image, texts, history, question }) {
   await new Promise((r) => setTimeout(r, 700));
   if (image != null && !image.startsWith("data:image/png;base64,")) throw new Error("bad png");
   if (question.includes("QUOTA")) throw QUOTA_ERR();
+  /* a picture it cannot draw: declined; and two models that misbehave, an apology and ASCII art written as content */
+  if (question.includes("浣熊") || question.includes("DECLINE")) return { decline: /[㐀-鿿]/.test(question) ? "我现在只会写文字、画框和箭头，画不了图画" : "I can only write text and draw boxes and arrows, not pictures.", model: modelNow() };
+  if (question.includes("APOLOGY")) return { say: "1 行文字", lines: ["抱歉，我只能写文字，没法画图片哦"], boxes: [], arrows: [], model: modelNow() };
+  if (question.includes("ASCII")) return { say: "a raccoon", lines: [" /\\_/\\ ", "( o.o )", " > ^ < "], boxes: [], arrows: [], model: modelNow() };
   if (question.includes("NOTHING")) return { say: "", lines: [], boxes: [], arrows: [], model: modelNow() };
   const flow = question.match(/([A-Z])\s*(?:→|->)\s*([A-Z])(?:\s*(?:→|->)\s*([A-Z]))?/);
   const zh = /[㐀-鿿]/.test(question);

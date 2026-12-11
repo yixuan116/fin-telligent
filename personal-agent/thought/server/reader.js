@@ -134,18 +134,25 @@ export async function readTidy(env, { image, texts }) {
 
 const WRITE = `You write onto one page of someone's notes, because they asked you to in the chat below it. You get their message, the last few turns of the chat, the typed text on the page, and a picture of the page unless it is empty.
 
-Reply with JSON only, in this shape:
+You can place only three things: short lines of text, boxes with a label, and arrows between boxes. You cannot draw pictures.
+
+Reply with JSON only, in one of two shapes. To write:
 {"say": "...", "lines": ["...", "..."], "boxes": [{"id": "b1", "label": "..."}], "arrows": [{"from": "b1", "to": "b2", "label": ""}]}
+To decline:
+{"decline": "..."}
 
 Rules:
+- Decline when the request cannot be met with text, boxes and arrows: a picture or drawing of an animal, a person, an object or a scene, a sketch, a portrait, a map, anything visual. decline is one short line in the language of the message saying what you can do instead, for example "我现在只会写文字、画框和箭头，画不了图画" or "I can only write text and draw boxes and arrows, not pictures."
+- Never answer a picture request with something that only pretends to: no diagram of its parts, no ASCII art, no list describing it. Decline instead.
+- Nothing you write may be an apology, a refusal, an explanation of what you can or cannot do, or ASCII art. Those go in decline, never in lines or labels.
 - Write what the message asks for, nothing more. When it refers to the page or to the chat ("this", "these steps", "what you said"), take the content from there, in their words.
 - Write in the language of the message, unless it asks for another. Keep each item short: a few words or one short line.
 - lines: text to write, one entry per line, in order. A list keeps its numbering or dashes as part of each line.
 - boxes and arrows: when the message asks for boxes, a flow, a diagram or steps joined by arrows. One box per item, with its words as the label; arrows from one box id to another, in the order of the flow. Without a diagram: "boxes": [] and "arrows": [].
 - say: what was written, in a few words, in the language of the message: for example "3 个步骤" or "a three-step flow".
-- If there is nothing sensible to write, reply {"say": "", "lines": [], "boxes": [], "arrows": []}.`;
+- If there is nothing sensible to write, decline and say why in one short line.`;
 
-/** What to write onto the page for a chat message: lines of text, boxes, arrows, and a few words saying what it is. */
+/** What to write onto the page for a chat message: lines of text, boxes, arrows, and a few words saying what it is; or { decline } with one line saying why not. */
 export async function writeCanvas(env, { image, texts, history, question }) {
   const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
   const r = await env.AI.run(MODEL, {

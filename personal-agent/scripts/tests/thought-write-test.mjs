@@ -151,6 +151,26 @@ try{
  check("quota used up: said plainly, nothing written",fail==="Today's free allowance is used up. It comes back tomorrow."&&(await ev(editor)).length===n10,fail);
  const [s0,nothing]=await api("POST",`/pages/${pE}/chat`,{text:"draw NOTHING here",scene_version:1,empty:true,texts:[]});
  check("server: nothing to write is said, and writes nothing",s0===200&&nothing.write===null&&/nothing was written/.test(nothing.turns[1].text)&&nothing.turns[1].model===LABEL,nothing);
+ /* 11. declines: nothing placed, one line in chat, never "已写到画布" */
+ const [,np]=await api("POST",`/topics/${(await api("GET","/tree"))[1].topics[0].id}/pages`);const pD=np.page.id;await wait(5500);
+ await open(pD);
+ await say("画一只浣熊");await settled();await wait(1000);
+ a=await lastAns();
+ check("decline: nothing written to the canvas",(await ev(editor)).length===0,(await ev(editor)).length);
+ check("…the chat says in one line what it can do, without 已写到画布",a.text==="我现在只会写文字、画框和箭头，画不了图画"&&!/已写到画布/.test(a.text)&&a.model===LABEL,a);
+ await say("draw DECLINE here");await settled();await wait(800);
+ a=await lastAns();
+ check("decline in English: one line in English, nothing written",a.text==="I can only write text and draw boxes and arrows, not pictures."&&(await ev(editor)).length===0,a);
+ await say("画 APOLOGY");await settled();await wait(800);
+ a=await lastAns();
+ check("an apology returned as content is not placed; the chat declines instead",(await ev(editor)).length===0&&a.text==="我现在只会写文字、画框和箭头，画不了图画"&&!/已写到画布|抱歉/.test(a.text),a);
+ await say("draw ASCII raccoon");await settled();await wait(800);
+ a=await lastAns();
+ check("ASCII art returned as content is not placed",(await ev(editor)).length===0&&a.text==="For now I can only write text and draw boxes and arrows, not pictures."&&!/Written/.test(a.text),a);
+ await saved();
+ check("…and nothing reached the server's copy of the page",(await serverEls(pD)).filter(e=>!e.isDeleted).length===0);
+ await say("画一个 A → B → C 的流程");await settled();await wait(800);
+ check("a normal A → B → C request still writes",(await ai()).filter(e=>e.type==="rectangle").length===3&&/^已写到画布/.test((await lastAns()).text),await lastAns());
  await A.shot(`${SP}/write-canvas.png`);
  check("no page errors",(await ev(`window.__errs`)).length===0&&(await evB(`window.__errs`)).length===0,[await ev(`window.__errs`),await evB(`window.__errs`)]);
 }catch(e){console.log("FAIL crashed",e.stack);bad++}
