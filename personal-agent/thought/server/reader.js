@@ -4,13 +4,20 @@
  * this file alone. readPage takes the page as a PNG data URL plus the text
  * of its text elements, and returns { readable, title, points, tags };
  * askPage takes the same page, its stored summary and the last turns of its
- * chat, and answers one question about it in plain text.
+ * chat, and answers one question about it in plain text; readTidy
+ * transcribes the handwriting; writeCanvas says what to write onto the page
+ * for a chat message. Every result carries the model that made it, as
+ * { name, provider } from WHO, for the label under each chat answer.
  *
  * Workers AI, through the AI binding: it runs on Cloudflare's own network,
  * so it needs no key and no region.
  */
 
 export const MODEL = "@cf/qwen/qwen3.8-27b";
+/** Who reads, as the chat shows it under each answer: swap the model above and change this with it. */
+export const WHO = { name: "Qwen 3.8 27B", provider: "Workers AI" };
+/** The model behind a turn that made no call of its own (a confirmed tidy reading, say). */
+export const modelNow = () => ({ ...WHO });
 
 const PROMPT = `You read one page of someone's notes: a picture of the page (handwriting, sketches, maybe a photo of paper notes) and the typed text on it, if any. Summarize only what is on the page.
 
@@ -50,7 +57,7 @@ export async function readPage(env, { image, texts }) {
   });
   const msg = r && r.choices && r.choices[0] && r.choices[0].message;
   const content = msg ? msg.content : r && r.response;
-  return firstObject(typeof content === "string" ? content : JSON.stringify(content));
+  return { ...firstObject(typeof content === "string" ? content : JSON.stringify(content)), model: modelNow() };
 }
 
 const ASK = `You answer questions about one page of someone's notes, in the chat box below that page. You get a picture of the page as it is now (handwriting, sketches, maybe photos of paper notes), the typed text on it if any, an earlier summary of the page if there is one, and the last few turns of this page's chat.
@@ -60,9 +67,10 @@ Rules:
 - The picture is the page now; an earlier summary may be out of date, and the picture wins.
 - Reply in the language of the question: a question in Chinese gets a Chinese answer, a question in English an English one. Quote the page's own words as they are written.
 - If the page is empty, only scribbles with no words, or you cannot read it, say so in one sentence.
-- Plain text, short: a few sentences or a short list with "- ". No preamble, no headings, no markdown.`;
+- Plain text, short: a few sentences or a short list with "- ". No preamble, no headings, no markdown.
+- If the person may want something written or drawn on the page but did not clearly say so, answer here, then end with this line exactly: "要写到画布上吗？" for a Chinese question, "Put this on the page?" for an English one. Never ask it after a plain question.`;
 
-/** One answer about the page, in plain text. */
+/** One answer about the page, in plain text: { text, model }. */
 export async function askPage(env, { image, texts, summary, history, question }) {
   const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
   const known = summary && summary.points && summary.points.length
@@ -87,7 +95,7 @@ export async function askPage(env, { image, texts, summary, history, question })
   /* A reasoning model may still show its working; only the answer is kept. */
   const text = String(typeof content === "string" ? content : "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   if (!text) throw new Error("The model gave no answer.");
-  return text;
+  return { text, model: modelNow() };
 }
 
 export const TIDY = `You transcribe one page of someone's handwritten notes so it can be written out neatly beside the handwriting. You get a picture of the page.
@@ -121,7 +129,43 @@ export async function readTidy(env, { image, texts }) {
   });
   const msg = r && r.choices && r.choices[0] && r.choices[0].message;
   const content = msg ? msg.content : r && r.response;
-  return firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content));
+  return { ...firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content)), model: modelNow() };
+}
+
+const WRITE = `You write onto one page of someone's notes, because they asked you to in the chat below it. You get their message, the last few turns of the chat, the typed text on the page, and a picture of the page unless it is empty.
+
+Reply with JSON only, in this shape:
+{"say": "...", "lines": ["...", "..."], "boxes": [{"id": "b1", "label": "..."}], "arrows": [{"from": "b1", "to": "b2", "label": ""}]}
+
+Rules:
+- Write what the message asks for, nothing more. When it refers to the page or to the chat ("this", "these steps", "what you said"), take the content from there, in their words.
+- Write in the language of the message, unless it asks for another. Keep each item short: a few words or one short line.
+- lines: text to write, one entry per line, in order. A list keeps its numbering or dashes as part of each line.
+- boxes and arrows: when the message asks for boxes, a flow, a diagram or steps joined by arrows. One box per item, with its words as the label; arrows from one box id to another, in the order of the flow. Without a diagram: "boxes": [] and "arrows": [].
+- say: what was written, in a few words, in the language of the message: for example "3 个步骤" or "a three-step flow".
+- If there is nothing sensible to write, reply {"say": "", "lines": [], "boxes": [], "arrows": []}.`;
+
+/** What to write onto the page for a chat message: lines of text, boxes, arrows, and a few words saying what it is. */
+export async function writeCanvas(env, { image, texts, history, question }) {
+  const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
+  const r = await env.AI.run(MODEL, {
+    messages: [
+      { role: "system", content: WRITE },
+      ...(history || []).map((t) => ({ role: t.role === "assistant" ? "assistant" : "user", content: t.text })),
+      { role: "user", content: [
+        { type: "text", text: typed ? `Typed text on the page:\n${typed}` : "There is no typed text on this page." },
+        ...(image ? [{ type: "image_url", image_url: { url: image } }] : [{ type: "text", text: "The page is empty." }]),
+        { type: "text", text: `Message: ${question}` }
+      ] }
+    ],
+    response_format: { type: "json_object" },
+    reasoning_effort: "low",
+    temperature: 0.2,
+    max_tokens: 1500
+  });
+  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
+  const content = msg ? msg.content : r && r.response;
+  return { ...firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content)), model: modelNow() };
 }
 
 /** The account's free daily Workers AI allowance is used up (error 3036, "daily free allocation"). */

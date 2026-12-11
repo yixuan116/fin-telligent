@@ -46,6 +46,12 @@
  * layer can be hidden on this device from the toolbar: hidden elements are
  * kept aside here and still saved, so hiding never deletes and other
  * sessions keep them.
+ * Writing from the chat: a message that asks to write or draw on the page
+ * (or a yes to the chat's offer to) adds text, boxes and arrows to the AI
+ * layer the same way (customData.writeRun), to the right of everything or,
+ * on an empty page, at the top left of the view, clear of the toolbar and
+ * any open settings panel; writes add up, and one
+ * undo takes one away. Each answer shows the model that gave it.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -908,7 +914,9 @@ function formatAnswer(text) {
   return out.join("");
 }
 const turnHtml = (cls, html, id) => `<div class="m ${cls}"${id != null ? ` data-turn="${id}"` : ""}>${html}</div>`;
-const turnOf = (t) => t.role === "user" ? turnHtml("me th-turn", esc(t.text), t.id) : turnHtml("ai th-ans", formatAnswer(t.text), t.id);
+/* Under an answer, the model that gave it, as one small muted line; turns from before it was kept show nothing. */
+const modelLine = (t) => (t.model ? `<div class="th-model">${esc(t.model)}</div>` : "");
+const turnOf = (t) => t.role === "user" ? turnHtml("me th-turn", esc(t.text), t.id) : turnHtml("ai th-ans", formatAnswer(t.text) + modelLine(t), t.id);
 
 /* Scrolling: the conversation scrolls inside the dock, which keeps the
    size it was given. A new answer is shown from its start, unless the
@@ -998,7 +1006,8 @@ async function sendChat(text) {
     addTurns(pid, r.turns);
     if (r.summary) summaries.set(pid, r.summary);
     retitle(pid, r.page);
-    if (r.tidy && xapi && cur && cur.id === pid) await applyTidy(r.tidy);
+    if (r.tidy && xapi && cur && cur.id === pid) await applyRun(r.tidy, "tidy");
+    if (r.write && xapi && cur && cur.id === pid) await applyRun(r.write, "write");
   } catch (e) {
     /* The free daily allowance used up is said plainly, in the message's language; anything else stays short. */
     waiting.set(pid, { text, failed: e.quota ? quotaText(/[\u3400-\u9fff]/.test(text)) : "Not answered. Your message is back in the box to send again." });
@@ -1067,12 +1076,14 @@ function setAi(v, quiet) {
   if (!dirty) sentVersion = seenVersion;
 }
 
-/* ---- writing a tidy run onto the page ----
-   To the right of everything the person drew, top-aligned with it, so
-   nothing of theirs is moved, changed or covered. Text lines in the Normal
-   font, one element per line; a simple diagram below them as boxes in a
-   row joined by arrows. The run before it on this page is removed in the
-   same step, and that step is one entry in the undo history. */
+/* ---- writing a run onto the page: a tidy copy, or what the chat was asked to write ----
+   To the right of everything already on the page, top-aligned with it, so
+   nothing is moved, changed or covered; on an empty page, near the top left
+   of the view. Text lines in the Normal font, one element per line; boxes
+   below them in a row joined by arrows, in the default stroke. Everything
+   goes on the AI layer. A tidy run replaces the page's previous tidy run in
+   the same step; a write adds to what is there. Either is one entry in the
+   undo history. */
 const TIDY_GAP = 120, TIDY_FS = 20;
 const frame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 function labelW(t, fs) {
@@ -1080,18 +1091,36 @@ function labelW(t, fs) {
   g.font = `${fs}px Helvetica, Arial, sans-serif`;
   return g.measureText(t || "").width;
 }
-async function applyTidy(t) {
+const VIEW_MARGIN = 48, CLEAR = 24;
+/* The top left of the view that nothing floats over: below our toolbar and
+   the menu button, right of the shape settings when they are open. In
+   scene coordinates. */
+function freeCorner(st, zoom) {
+  const cv = main.querySelector("#thought-canvas canvas.interactive") || main.querySelector("#thought-canvas canvas");
+  const c = cv ? cv.getBoundingClientRect() : { left: 0, top: 0 };
+  const box = (sel) => [...main.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+  let x = c.left + VIEW_MARGIN, y = c.top + VIEW_MARGIN;
+  for (const r of box(".th-tools, #thought-canvas .main-menu-trigger")) y = Math.max(y, r.bottom + CLEAR);
+  for (const r of box("#thought-canvas .App-menu__left, #thought-canvas .main-menu-trigger")) if (r.bottom > y) x = Math.max(x, r.right + CLEAR);
+  return { x: Math.round((x - c.left) / zoom - st.scrollX), y: Math.round((y - c.top) / zoom - st.scrollY) };
+}
+async function applyRun(t, kind) {
   const X = window.ExcalidrawLib;
   if (!xapi || !X || !t || !Array.isArray(t.lines)) return;
+  const tag = kind === "write" ? "writeRun" : "tidyRun";
   if (!aiShown) setAi(true);
   /* The step before, on record, so one undo goes back exactly there. */
   xapi.updateScene({ elements: xapi.getSceneElementsIncludingDeleted(), commitToHistory: true });
   await frame();
   const ed = xapi.getSceneElementsIncludingDeleted();
-  const mine = ed.filter((e) => !e.isDeleted && !isAI(e));
-  let x0 = 0, y0 = 0;
-  if (mine.length) { const [minX, minY, maxX] = X.getCommonBounds(mine); x0 = Math.ceil(maxX) + TIDY_GAP; y0 = Math.floor(minY); }
-  const fs = TIDY_FS, step = Math.round(fs * 1.25 * 1.3), run = String(t.run || `tidy-${Date.now()}`);
+  /* A tidy run takes the place of the last one; a write keeps everything. */
+  const goes = (e) => kind !== "write" && !e.isDeleted && e.customData && e.customData.tidyRun;
+  const stays = ed.filter((e) => !e.isDeleted && !goes(e));
+  const st = xapi.getAppState(), zoom = (st.zoom && st.zoom.value) || 1;
+  let x0, y0;
+  if (stays.length) { const [minX, minY, maxX] = X.getCommonBounds(stays); x0 = Math.ceil(maxX) + TIDY_GAP; y0 = Math.floor(minY); }
+  else ({ x: x0, y: y0 } = freeCorner(st, zoom));
+  const fs = TIDY_FS, step = Math.round(fs * 1.25 * 1.3), run = String(t.run || `${kind}-${Date.now()}`);
   const skel = [];
   let y = y0;
   t.lines.forEach((text, i) => {
@@ -1120,13 +1149,17 @@ async function applyTidy(t) {
   }
   if (!skel.length) return;
   const made = X.convertToExcalidrawElements(skel, { regenerateIds: false })
-    .map((e) => ({ ...e, customData: { ...(e.customData || {}), ai: true, tidyRun: run } }));
-  /* The page's previous run goes in the same step. */
-  const next = ed.map((e) => (isAI(e) && !e.isDeleted ? X.newElementWith(e, { isDeleted: true }) : e));
+    .map((e) => ({ ...e, customData: { ...(e.customData || {}), ai: true, [tag]: run } }));
+  /* The page's previous tidy run goes in the same step. */
+  const next = ed.map((e) => (goes(e) ? X.newElementWith(e, { isDeleted: true }) : e));
   xapi.updateScene({ elements: [...next, ...made], commitToHistory: true });
   await frame();
-  const live = xapi.getSceneElements().filter((e) => e.customData && e.customData.tidyRun === run);
-  if (live.length) xapi.scrollToContent(live, { fitToContent: false, animate: true });
+  const live = xapi.getSceneElements().filter((e) => e.customData && e.customData[tag] === run);
+  if (!live.length) return;
+  /* Brought into view only when it is not all there already. */
+  const [a, b, c, d] = X.getCommonBounds(live), v = xapi.getAppState(), z = (v.zoom && v.zoom.value) || 1;
+  const inView = a >= -v.scrollX && b >= -v.scrollY && c <= -v.scrollX + v.width / z && d <= -v.scrollY + v.height / z;
+  if (!inView) xapi.scrollToContent(live, { fitToContent: false, animate: true });
 }
 
 /* ---- paper notes by photo: each picked picture becomes a page ----

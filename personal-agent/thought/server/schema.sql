@@ -43,13 +43,17 @@ CREATE TABLE IF NOT EXISTS page_summaries (
 
 -- The conversation about each page, from the chat dock below the canvas.
 -- One row per turn: role is 'user' or 'assistant'. A question and its
--- answer are written together, only once the answer exists.
+-- answer are written together, only once the answer exists. model is the
+-- model that answered, as the chat shows it ("Qwen 3.8 27B · Workers AI");
+-- empty on questions and on turns from before it was kept. A database made
+-- before the column existed gets it from migrations/0001-chat-model.sql.
 CREATE TABLE IF NOT EXISTS page_chats (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   page_id    INTEGER NOT NULL REFERENCES pages(id),
   role       TEXT NOT NULL,
   text       TEXT NOT NULL,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  model      TEXT
 );
 CREATE INDEX IF NOT EXISTS page_chats_page ON page_chats (page_id, id);
 

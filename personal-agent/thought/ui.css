@@ -135,6 +135,9 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
 .m.th-ans .th-h{font-weight:500;margin-right:.3em}
 .m.th-ans .th-dot{color:var(--soft);padding:0 .15em}
 .m.th-ans strong{font-weight:500}
+/* The model under an answer: one small muted line at its end, outside the answer's own spacing. */
+.m.th-ans .th-line:has(+ .th-model){margin-bottom:0}
+.m.th-ans .th-model{margin-top:.35em;font-size:11px;line-height:1.3;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:none}
 /* "New reply": shown only while scrolled up when an answer arrives; it rides the bottom of the conversation. */
 .th-newpill{position:sticky;bottom:4px;align-self:center;flex:none;z-index:1;font:400 12.5px Jost,system-ui,sans-serif;color:var(--ink);background:var(--paper);border:1px solid var(--edge);border-radius:999px;padding:3px 12px;min-height:26px;box-shadow:0 1px 6px rgba(0,0,0,.06);cursor:pointer}
 .th-newpill:hover{border-color:var(--soft)}

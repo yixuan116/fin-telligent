@@ -47,7 +47,7 @@
  * reading answers 429 with quota: true, so the page can say so plainly.
  */
 
-import { readPage, askPage, readTidy, isQuota } from "./reader.js";
+import { readPage, askPage, readTidy, writeCanvas, isQuota, modelNow } from "./reader.js";
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
@@ -276,7 +276,9 @@ async function storeSummary(env, page, s, version) {
 
 /* ---- chat about the page ---- */
 const MAX_QUESTION = 2000, MAX_ANSWER = 4000, HISTORY_TURNS = 6, SHOWN_TURNS = 100;
-const chatOut = (r) => ({ id: r.id, role: r.role, text: r.text, created_at: r.created_at });
+const chatOut = (r) => ({ id: r.id, role: r.role, text: r.text, created_at: r.created_at, model: r.model || null });
+/** The model as the chat shows it: "Qwen 3.8 27B · Workers AI". */
+const modelLabel = (m) => (m && m.name ? line([m.name, m.provider].filter(Boolean).join(" · "), 80) : "");
 const lastChat = async (env, pageId) => {
   const r = await db(env).prepare("SELECT MAX(id) AS m FROM page_chats WHERE page_id = ?1").bind(pageId).first();
   return (r && r.m) || 0;
@@ -371,19 +373,20 @@ async function tidyTurn(env, page, b, question, zh) {
   if (ASKS_TIDY.test(question) && question.length <= 80) {
     if (b.empty === true) return { answer: zh ? "这一页还是空的，没有可以整理的内容。" : "This page is empty, so there is nothing to tidy yet." };
     const typed = (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000));
-    const r = cleanReading(await readTidy(env, { image: b.image, texts: typed }));
+    const read = await readTidy(env, { image: b.image, texts: typed });
+    const r = cleanReading(read);
     /* Typed text is already text: a line that only repeats it is not handwriting. */
     const known = new Set(typed.map((t) => t.toLowerCase()));
     r.lines = r.lines.filter((l) => l.unreadable || !known.has(l.text.toLowerCase()));
-    if (!hasContent(r)) return { answer: zh ? "这一页上没有能读出的手写内容，所以没有写入任何东西。" : "I could not read any handwriting on this page, so nothing was written." };
+    if (!hasContent(r)) return { model: read.model, answer: zh ? "这一页上没有能读出的手写内容，所以没有写入任何东西。" : "I could not read any handwriting on this page, so nothing was written." };
     if (readingZh(r)) {
       await db(env).prepare("INSERT INTO page_tidy_pending (page_id, reading, created_at) VALUES (?1, ?2, ?3) ON CONFLICT(page_id) DO UPDATE SET reading = excluded.reading, created_at = excluded.created_at")
         .bind(id, JSON.stringify(r), Date.now()).run();
-      return { answer: `我读到的是：\n${numbered(readingList(r, true))}\n\n回复“确认”按原样写入；或直接回复改正后的文字，我会一字不改地写入（多行可写成“1. … 2. …”）。回复“取消”则不写入。` };
+      return { model: read.model, answer: `我读到的是：\n${numbered(readingList(r, true))}\n\n回复“确认”按原样写入；或直接回复改正后的文字，我会一字不改地写入（多行可写成“1. … 2. …”）。回复“取消”则不写入。` };
     }
     await dropPending(env, id);
     await storeTranscript(env, id, readingList(r, false).join("\n"), "agent");
-    return { answer: `${zh ? "已写入这一页：" : "Written to the page:"}\n${numbered(readingList(r, zh))}`, tidy: toWrite(r, false, run) };
+    return { model: read.model, answer: `${zh ? "已写入这一页：" : "Written to the page:"}\n${numbered(readingList(r, zh))}`, tidy: toWrite(r, false, run) };
   }
   const pending = await pendingOf(env, id);
   if (!pending || ASKS_SUMMARY.test(question)) return null;
@@ -398,6 +401,48 @@ async function tidyTurn(env, page, b, question, zh) {
   await dropPending(env, id);
   await storeTranscript(env, id, lines.join("\n"), "manual");
   return { answer: `${zh ? "已按你的文字写入：" : "Written as you typed it:"}\n${numbered(lines)}`, tidy: { run, lines, boxes: [], arrows: [] } };
+}
+
+/* ---- writing onto the page from the chat ----
+   A message that clearly asks to write or draw on the page gets lines,
+   boxes and arrows back, which the app adds to the AI layer. An answer that
+   ended by asking whether to put it on the page, followed by a yes, writes
+   what the question before it asked for. */
+const ASKS_WRITE = new RegExp([
+  "写下|写上|写出|写到|写在|记下|画一?[个張张幅下]|画出|画成|^\\s*画",
+  "(?:放|加|写|画)(?:到|在|进)(?:画布|页面|这一?页|页上)|(?:画布|页面)上(?:写|画|加|放)",
+  "\\b(?:write|draw|sketch|put|add|place|jot)\\b[^?]{0,60}\\b(?:on|onto|to|in)\\s+(?:the|this)\\s+(?:page|canvas|board)\\b",
+  "^\\s*(?:please\\s+)?(?:draw|sketch|write down)\\b|\\bdraw\\s+(?:a|an|the|me|one|two|three|\\d+)\\b"
+].join("|"), "i");
+const OFFER_ZH = "要写到画布上吗？", OFFER_EN = "Put this on the page?";
+const YES = /^(?:好|好的|好啊|是|是的|要|可以|行|嗯|写吧|写上|放上去|yes|yep|yeah|sure|ok|okay|please|please do|do it|go ahead)$/i;
+function cleanWrite(o) {
+  o = o && typeof o === "object" ? o : {};
+  const lines = (Array.isArray(o.lines) ? o.lines : []).slice(0, MAX_LINES).map((l) => line(typeof l === "string" ? l : l && l.text, 500)).filter(Boolean);
+  const r = cleanReading({ lines: [], boxes: o.boxes, arrows: o.arrows });
+  return { say: line(o.say, 60), lines, boxes: r.boxes, arrows: r.arrows };
+}
+function writtenSay(w, zh) {
+  if (w.say) return w.say;
+  const n = [];
+  if (w.lines.length) n.push(zh ? `${w.lines.length} 行文字` : `${w.lines.length} line${w.lines.length > 1 ? "s" : ""}`);
+  if (w.boxes.length) n.push(zh ? `${w.boxes.length} 个框` : `${w.boxes.length} box${w.boxes.length > 1 ? "es" : ""}`);
+  if (w.arrows.length) n.push(zh ? `${w.arrows.length} 个箭头` : `${w.arrows.length} arrow${w.arrows.length > 1 ? "s" : ""}`);
+  return n.join(zh ? "、" : ", ");
+}
+/** A message that asks to write on the page, or a yes to the offer: what to say and what to write. Null when it is neither. */
+async function writeTurn(env, page, b, question, zh, texts) {
+  let ask = question, history = await chatTurns(env, page.id, HISTORY_TURNS);
+  if (!ASKS_WRITE.test(question)) {
+    const last = history[history.length - 1], before = history[history.length - 2];
+    const offered = last && last.role === "assistant" && (last.text.trim().endsWith(OFFER_ZH) || last.text.trim().endsWith(OFFER_EN));
+    if (!offered || !YES.test(bare(question)) || !before || before.role !== "user") return null;
+    ask = before.text; zh = isZh(before.text);
+  }
+  const out = await writeCanvas(env, { image: b.empty === true ? null : b.image, texts, history, question: ask });
+  const w = cleanWrite(out);
+  if (!w.lines.length && !w.boxes.length) return { model: out.model, answer: zh ? "没有想到可以写到画布上的内容，所以没有写入。" : "I found nothing to write on the page, so nothing was written." };
+  return { model: out.model, answer: `${zh ? "已写到画布：" : "Written to the page: "}${writtenSay(w, zh)}`, write: { run: `write-${page.id}-${Date.now().toString(36)}`, lines: w.lines, boxes: w.boxes, arrows: w.arrows } };
 }
 
 async function chat(env, userId, id, request) {
@@ -417,39 +462,46 @@ async function chat(env, userId, id, request) {
   const texts = (Array.isArray(b.texts) ? b.texts : []).map((t) => line(t, 1000));
   const zh = isZh(question);
   const have = await latestSummary(env, id);
-  let answer, summary = null, named = page, tidy = null;
+  let answer, summary = null, named = page, tidy = null, write = null, model = null;
   try {
-    const t = await tidyTurn(env, page, b, question, zh);
-    if (t) { answer = t.answer; tidy = t.tidy || null; }
+    const t = ASKS_TIDY.test(question) && question.length <= 80 ? null : await writeTurn(env, page, b, question, zh, texts);
+    const t2 = t || await tidyTurn(env, page, b, question, zh);
+    if (t2) { answer = t2.answer; tidy = t2.tidy || null; write = t2.write || null; model = t2.model || modelNow(); }
     else if (ASKS_SUMMARY.test(question)) {
       /* The stored summary when it was made from this very drawing; otherwise read the page now. */
       if (have && have.scene_version === version) summary = summaryOut(have);
       else {
-        const s = empty ? cleanSummary(null) : cleanSummary(await readPage(env, { image: b.image, texts }));
+        const read = empty ? null : await readPage(env, { image: b.image, texts });
+        const s = cleanSummary(read);
+        if (read) model = read.model;
         const out = await storeSummary(env, page, s, version);
         summary = summaryOut(out.row); named = out.named;
       }
       answer = summaryAnswer(summary, zh);
+      if (!model) model = modelNow();
     } else if (empty) {
       answer = zh ? "这一页还是空的，没有可以读的内容。" : "This page is empty, so there is nothing to read yet.";
+      model = modelNow();
     } else {
-      answer = await askPage(env, {
+      const got = await askPage(env, {
         image: b.image, texts, question,
         summary: summaryOut(have),
         history: await chatTurns(env, id, HISTORY_TURNS)
       });
+      answer = typeof got === "string" ? got : got.text;
+      model = (got && got.model) || modelNow();
     }
   } catch (e) {
     if (isQuota(e)) return json({ error: zh ? QUOTA_ZH : QUOTA_EN, quota: true }, 429);
     return json({ error: "Could not read this page right now." }, 502);
   }
   const now = Date.now();
-  const ins = "INSERT INTO page_chats (page_id, role, text, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING *";
+  const ins = "INSERT INTO page_chats (page_id, role, text, created_at, model) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING *";
   const [q, a] = await db(env).batch([
-    db(env).prepare(ins).bind(id, "user", question, now),
-    db(env).prepare(ins).bind(id, "assistant", String(answer).slice(0, MAX_ANSWER), now)
+    db(env).prepare(ins).bind(id, "user", question, now, null),
+    db(env).prepare(ins).bind(id, "assistant", String(answer).slice(0, MAX_ANSWER), now, modelLabel(model) || null)
   ]);
-  return json({ turns: [chatOut(q.results[0]), chatOut(a.results[0])], summary, page: pageOut(named), tidy });
+  return json({ turns: [chatOut(q.results[0]), chatOut(a.results[0])], summary, page: pageOut(named), tidy, write });
 }
 
 /* ---- daily backup ----

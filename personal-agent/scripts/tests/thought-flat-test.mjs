@@ -23,8 +23,10 @@ const LAYOUT=`(()=>{const m=document.getElementById('msgs'),a=[...m.querySelecto
   const r=document.createRange();r.setStartAfter(h);r.setEnd(l,l.childNodes.length);const c=[...r.getClientRects()].filter(x=>x.width>1)[0];
   return {h:h.textContent,first:Math.abs(hr.left-lr.left)<2&&Math.abs(hr.top-lr.top)<4,same:!c||Math.abs((c.top+c.bottom)/2-(hr.top+hr.bottom)/2)<4}});
  const room=m.clientHeight-12-parseFloat(cs.paddingBottom);
+ /* the answer's own text: the model line under it is not part of the fit */
+ const textBottom=Math.max(...lines.map(l=>R(l).bottom));
  return {cols:lefts.length,colsCss,lists,heads,lineW:Math.round(Math.min(...lines.map(l=>R(l).width))),aw:Math.round(ar.width),mw:Math.round(mr.width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)),
-  ah:Math.round(ar.height),room,inView:ar.top>=mr.top-1&&ar.bottom<=mr.bottom+1,scroll:m.scrollHeight>m.clientHeight+1,hscroll:document.documentElement.scrollWidth>innerWidth||m.scrollWidth>m.clientWidth+1,uls:a.querySelectorAll('ul,ol,li').length}})()`;
+  ah:Math.round(textBottom-ar.top),room,inView:ar.top>=mr.top-1&&textBottom<=mr.bottom+1,model:a.querySelector(".th-model")?.textContent||null,scroll:m.scrollHeight>m.clientHeight+1,hscroll:document.documentElement.scrollWidth>innerWidth||m.scrollWidth>m.clientWidth+1,uls:a.querySelectorAll('ul,ol,li').length}})()`;
 const b1=await launch(pa,{size:"1280,900"});
 try{
  const A=await b1.page("about:blank"),ev=mk(A);await A.emulate({width:1280,height:900,dpr:1,mobile:false});

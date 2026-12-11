@@ -30,7 +30,7 @@ try{
  const answered=async n=>until(async()=>(await nAi())>=n&&!(await ev(`!!document.querySelector('#msgs .wait')`)),10000);
  const dockH=()=>ev(`Math.round(document.getElementById('dock').getBoundingClientRect().height)`);
  /* The long answer: its start shows on arrival; its last line can be scrolled to, inside the dock, above the input. */
- const geo=`(()=>{const m=document.getElementById('msgs'),f=document.getElementById('form'),d=document.getElementById('dock');const ans=[...m.querySelectorAll('.m.th-ans')].pop();const lastEl=[...ans.querySelectorAll('p,li')].pop();const R=x=>x.getBoundingClientRect();const mr=R(m),fr=R(f),dr=R(d),ar=R(ans);return {mt:mr.top,mb:mr.bottom,ft:fr.top,fb:fr.bottom,db:dr.bottom,vh:innerHeight,at:ar.top,sh:m.scrollHeight,ch:m.clientHeight,st:m.scrollTop,last:lastEl.textContent,lt:R(lastEl).top,lb:R(lastEl).bottom,sw:document.documentElement.scrollWidth,vw:innerWidth,aw:ar.width,mw:mr.width}})()`;
+ const geo=`(()=>{const m=document.getElementById('msgs'),f=document.getElementById('form'),d=document.getElementById('dock');const ans=[...m.querySelectorAll('.m.th-ans')].pop();const lastEl=[...ans.querySelectorAll('p,li,.th-model')].pop();const R=x=>x.getBoundingClientRect();const mr=R(m),fr=R(f),dr=R(d),ar=R(ans);return {mt:mr.top,mb:mr.bottom,ft:fr.top,fb:fr.bottom,db:dr.bottom,vh:innerHeight,at:ar.top,sh:m.scrollHeight,ch:m.clientHeight,st:m.scrollTop,last:lastEl.textContent,lt:R(lastEl).top,lb:R(lastEl).bottom,sw:document.documentElement.scrollWidth,vw:innerWidth,aw:ar.width,mw:mr.width}})()`;
  async function fitCase(label,n){
   const h0=await dockH();
   await say("LONG answer please");
@@ -43,7 +43,7 @@ try{
   check(`${label}: answers wrap to the width, nothing sideways`,g1.sw<=g1.vw&&g1.aw<=g1.mw+1,g1);
   await ev(`(()=>{const m=document.getElementById('msgs');m.scrollTop=m.scrollHeight;return true})()`);await wait(200);
   const g2=await ev(geo);
-  check(`${label}: the last line is reachable by scrolling and not under the input`,g2.last==="END-LINE"&&g2.lt>=g2.mt-1&&g2.lb<=g2.mb+1&&g2.lb<=g2.ft,g2);
+  check(`${label}: the last line, the model under the answer, is reachable by scrolling and not under the input`,g2.last==="Stub Model · Test Bench"&&g2.lt>=g2.mt-1&&g2.lb<=g2.mb+1&&g2.lb<=g2.ft,g2);
   check(`${label}: dock height still unchanged after scrolling`,(await dockH())===h0,[h0,await dockH()]);
  }
 
