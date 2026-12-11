@@ -29,6 +29,8 @@ Test in an isolated profile instead: headless Chrome with its own
 protocol (`scripts/cdp.mjs` in `personal-agent/` does this for the agent app).
 Delete the profile directory when the run is over.
 
+Test scripts live in `personal-agent/scripts/tests/` and are committed; never keep test scripts only in a temporary folder.
+
 ## Data safety (personal-agent)
 
 Never delete, overwrite or lose anything the user or Alex has entered: events,

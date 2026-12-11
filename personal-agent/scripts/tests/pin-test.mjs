@@ -1,0 +1,62 @@
+import { launch } from "../cdp.mjs";
+import { rmSync } from "node:fs";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+const prof=SP+"/chrome-prof-p";rmSync(prof,{recursive:true,force:true});
+const b=await launch(prof,{size:"1440,900"});
+const geo=`(()=>{const m=document.querySelector('#pipe-canvas').getBoundingClientRect(),bar=document.querySelector('.ppbar').getBoundingClientRect(),h=document.querySelector('.pptitle').getBoundingClientRect(),th=document.querySelector('.pt thead th');const t=th&&th.getBoundingClientRect();return {mTop:m.top,barTop:bar.top,barBot:bar.bottom,titleBot:h.bottom,thTop:t?t.top:null,stuck:document.querySelector('.ppbar').classList.contains('stuck'),scroll:document.querySelector('#pipe-canvas').scrollTop,max:document.querySelector('#pipe-canvas').scrollHeight-document.querySelector('#pipe-canvas').clientHeight,barBg:getComputedStyle(document.querySelector('.ppbar')).backgroundColor,barLine:getComputedStyle(document.querySelector('.ppbar')).boxShadow}})()`;
+try{
+ const p=await b.page("about:blank");
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+ await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
+ await ev(p,`localStorage.setItem('shsf-pipe','1');localStorage.setItem('shsf-pipe-view','table');true`);
+ await p.goto(`${B}/`);await wait(1800);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
+ check("bar holds search, companies, toggle, + Add person; pills scroll",await ev(p,`(()=>{const b=document.querySelector('.ppbar');return !!b.querySelector('.psq')&&!!b.querySelector('.pcob')&&!!b.querySelector('[data-pp=view]')&&!!b.querySelector('[data-pp=add]')&&!b.querySelector('[data-pp=filter]')&&!!document.querySelector('.pslot [data-pp=filter]')&&!b.contains(document.querySelector('.pptitle'))})()`));
+ let g=await ev(p,geo);
+ check("at rest: no hairline, title visible",!g.stuck&&g.barLine==='none'&&g.titleBot>g.mTop,g);
+ check("enough rows to scroll",g.max>400,g);
+ await ev(p,`(()=>{const m=document.querySelector('#pipe-canvas');m.scrollTop=Math.round((m.scrollHeight-m.clientHeight)/2);return true})()`);await wait(400);
+ g=await ev(p,geo);
+ check("table: bar pinned at top of the area",Math.abs(g.barTop-g.mTop)<1,g);
+ check("table: title scrolled away",g.titleBot<=g.mTop+1,g);
+ check("table: header pinned directly under bar (no gap, no overlap)",Math.abs(g.thTop-g.barBot)<1,g);
+ check("bar has page background and hairline when pinned",g.stuck&&g.barBg!=='rgba(0, 0, 0, 0)'&&g.barLine!=='none',g);
+ check("rows pass under, not over, the bar",await ev(p,`(()=>{const b=document.querySelector('.ppbar').getBoundingClientRect();const el=document.elementFromPoint(b.left+b.width-60,b.top+b.height/2);return !!el.closest('.ppbar')})()`));
+ // search still usable while pinned
+ await p.clickOn('.psq');await p.type("acme");await wait(300);
+ check("typing in pinned search filters",await ev(p,`document.activeElement.classList.contains('psq')&&[...document.querySelectorAll('.pt tbody tr')].length>0&&[...document.querySelectorAll('.pt td[data-pe$=":company"]')].every(t=>/acme/i.test(t.textContent))`));
+ await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
+ await ev(p,`(()=>{const m=document.querySelector('#pipe-canvas');m.scrollTop=Math.round((m.scrollHeight-m.clientHeight)/2);return true})()`);await wait(400);
+ await ev(p,`(()=>{const s=document.createElement('style');s.id='__shot';s.textContent='#dock{display:none!important}';document.head.append(s);return true})()`);await wait(200);
+ await p.shot(SP+"/pin-table.png");
+ await ev(p,`document.getElementById('__shot').remove();true`);
+ // org
+ await ev(p,`document.querySelector('#pipe-canvas').scrollTop=0;true`);await wait(200);
+ await p.clickOn('[data-pp=view][data-v=org]');await wait(900);
+ check("org: one pinned line (search, companies, view, + Add person), nothing else",await ev(p,`(()=>{const b=document.querySelector('.ppbar');const tops=[b.querySelector('.psq'),b.querySelector('.pcob'),b.querySelector('[data-pp=view]'),b.querySelector('[data-pp=add]')].map(e=>Math.round(e.getBoundingClientRect().top+e.getBoundingClientRect().height/2));return !b.querySelector('[data-pp=co],[data-pp=filter],.pills')&&Math.max(...tops)-Math.min(...tops)<=2})()`));
+ g=await ev(p,geo);
+ check("org: no hairline at rest",!g.stuck,g);
+ await ev(p,`(()=>{const m=document.querySelector('#pipe-canvas');m.scrollTop=Math.round((m.scrollHeight-m.clientHeight)/2);return true})()`);await wait(400);
+ g=await ev(p,geo);
+ check("org: bar pinned, title gone, hairline",Math.abs(g.barTop-g.mTop)<1&&g.titleBot<=g.mTop+1&&g.stuck,g);
+ await p.clickOn('.pcob');await wait(300);await p.clickOn('.pcoi input');await wait(400);
+ check("org: dropdown works while pinned",await ev(p,`document.querySelector('.pcol-l').textContent==='1 company'&&document.querySelectorAll('.otree').length===1`));
+ await p.clickOn('.pcoclr');await wait(300);await p.clickOn('h1');await wait(300);
+ await ev(p,`(()=>{const m=document.querySelector('#pipe-canvas');m.scrollTop=Math.round((m.scrollHeight-m.clientHeight)/2);return true})()`);await wait(400);
+ await ev(p,`(()=>{const s=document.createElement('style');s.id='__shot';s.textContent='#dock{display:none!important}';document.head.append(s);return true})()`);await wait(200);
+ await p.shot(SP+"/pin-org.png");
+ await ev(p,`document.getElementById('__shot').remove();true`);
+ await ev(p,`document.querySelector('#pipe-canvas').scrollTop=0;true`);await wait(300);
+ check("back at top: hairline gone",!(await ev(p,geo)).stuck);
+ // phone
+ await p.emulate({width:390,height:844});await wait(500);await ev(p,`dispatchEvent(new Event('resize'));true`);await wait(300);
+ await ev(p,`(()=>{const m=document.querySelector('#pipe-canvas');m.scrollTop=600;return true})()`);await wait(400);
+ g=await ev(p,geo);
+ check("phone: bar pinned, no sideways overflow",Math.abs(g.barTop-g.mTop)<1&&await ev(p,`document.documentElement.scrollWidth<=390`),g);
+ await p.shot(SP+"/pin-phone.png");
+ check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
+}finally{await b.close();rmSync(prof,{recursive:true,force:true});}
+console.log(`${ok} passed, ${bad} failed`);

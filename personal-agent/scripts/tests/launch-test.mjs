@@ -1,0 +1,74 @@
+import { launch } from "../cdp.mjs";
+import { rmSync } from "node:fs";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+const prof=SP+"/chrome-prof-l";rmSync(prof,{recursive:true,force:true});
+const b=await launch(prof,{size:"1300,950"});
+const grp=i=>`.agrp:nth-of-type(${i+1})`;
+const lines=i=>ev(p,`[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('.tk span').length`);
+const texts=i=>ev(p,`[...[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('.tk span')].map(s=>s.textContent)`);
+const heads=i=>ev(p,`[...[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('h4')].map(s=>s.textContent)`);
+let p;
+try{
+ p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center'});true`);await wait(120);return _c(q,o)};
+ await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
+ await ev(p,`localStorage.setItem('shsf-pipe','0');localStorage.removeItem('shsf-tagent-shut');['shsf-tgroup','shsf-tsort','shsf-tfirst'].forEach(k=>localStorage.removeItem(k));true`);
+ await p.goto(`${B}/`);await wait(1800);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ const st=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state)`);
+ const old=st.tasks.launch.filter(t=>!t.agent), ss=st.tasks.launch.filter(t=>t.agent==="🏹 Sweet Spot");
+ await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
+ check("three agent groups, in order",JSON.stringify(await ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]));
+ check("Train of Thought: one section, 8 to do then 6 done",JSON.stringify(await heads(2))===JSON.stringify(["Build with Claude Code"])&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk:not(.done)').length`))===8&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk.done').length`))===6&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelector('.agc').textContent`))==='6 of 14 done');
+ check("Train of Thought done dates: Dec 8 once, Dec 9 five times",JSON.stringify(await ev(p,`[...[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk.done .dd')].map(d=>d.textContent).sort()`))===JSON.stringify(["Dec 8","Dec 9","Dec 9","Dec 9","Dec 9","Dec 9"]));
+ check("each group has its own bar and count",await ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp')];return g.length===3&&g.every(x=>x.querySelector('.prog i'))&&g[0].querySelector('.agc').textContent==='${old.filter(t=>t.done).length} of ${old.length} done'&&g[1].querySelector('.agc').textContent==='6 of 10 done'&&g[1].querySelector('.prog i').style.width==='60%'})()`));
+ check("Calendar group holds every existing item",(await lines(0))===old.length&&old.length===39,await lines(0));
+ const secOld=[...new Set(old.map(t=>t.group||''))].filter(Boolean);
+ check("Calendar group sections as before",JSON.stringify(await heads(0))===JSON.stringify(secOld),await heads(0));
+ check("Sweet Spot: one section, 4 to do first then 6 done",JSON.stringify(await heads(1))===JSON.stringify(["Build with Claude Code"])&&(await texts(1))[0]==="Work email (multiple per person) and one row per person"&&(await ev(p,`[...document.querySelectorAll('.agrp')][1].querySelectorAll('.tk.done').length`))===6);
+ check("done items dated Dec 8",await ev(p,`[...[...document.querySelectorAll('.agrp')][1].querySelectorAll('.tk.done .dd')].every(d=>d.textContent==='Dec 8')`));
+ await p.shot(SP+"/launch-groups.png");
+ // toggles inside each group
+ await p.clickOn('[data-tg=status]');await wait(300);
+ check("Status works in each group",JSON.stringify(await heads(0))==='["To do","Done"]'&&JSON.stringify(await heads(1))==='["To do","Done"]');
+ await p.clickOn('[data-tf=done]');await wait(300);
+ check("Done first works in each group",JSON.stringify(await heads(1))==='["Done","To do"]'&&JSON.stringify(await heads(0))==='["Done","To do"]');
+ await p.clickOn('[data-tg=section]');await wait(300);
+ const n1=await texts(1);
+ await p.clickOn('[data-ts=oldest]');await wait(300);
+ const o1=await texts(1);
+ check("Oldest reverses within the group",JSON.stringify(o1)!==JSON.stringify(n1)&&o1.length===10,{n1,o1});
+ await p.clickOn('[data-ts=newest]');await wait(200);await p.clickOn('[data-tf=todo]');await wait(200);
+ // collapse
+ await p.clickOn('.agrp [data-agt="0"]');await wait(300);
+ check("group collapses",await ev(p,`(()=>{const g=document.querySelectorAll('.agrp');return g[0].classList.contains('agshut')&&!g[0].querySelector('.tk')&&g[1].querySelectorAll('.tk').length===10&&g[0].querySelector('.agh').getAttribute('aria-expanded')==='false'})()`));
+ await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
+ check("collapsed state remembered on reload",await ev(p,`document.querySelectorAll('.agrp')[0].classList.contains('agshut')&&!document.querySelectorAll('.agrp')[1].classList.contains('agshut')`));
+ await p.clickOn('.agrp [data-agt="0"]');await wait(300);
+ check("reopens",(await lines(0))===39);
+ // add in Sweet Spot group, then in Calendar group
+ await p.clickOn('.addtk[data-agent="1"]');await ev(p,`document.activeElement.value='zz test ss';true`);await p.key("Enter");await wait(500);
+ await p.clickOn('.addtk[data-agent="0"]');await ev(p,`document.activeElement.value='zz test cal';true`);await p.key("Enter");await wait(2500);
+ let s2=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch)`);
+ const a=s2.find(t=>t.text==='zz test ss'),c=s2.find(t=>t.text==='zz test cal');
+ check("+ Task in a group lands in that group",a&&a.agent==="🏹 Sweet Spot"&&c&&!('agent' in c)&&(await texts(1)).includes('zz test ss')&&(await texts(0)).includes('zz test cal'),{a,c});
+ // tick one in Sweet Spot, then undo
+ await ev(p,`window.confirm=()=>true;true`);
+ for(const id of [a.id,c.id]){await p.clickOn(`[data-rmtk="${id}"]`);await wait(400);}
+ await wait(2500);
+ s2=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch)`);
+ check("test items removed again, 63 left",s2.length===63&&!s2.some(t=>/^zz test/.test(t.text)),s2.length);
+ // other canvases
+ await p.clickOn('#tabs .tab[data-id="c1795812602618608"]');await wait(600);
+ check("Key Materials page unaffected",await ev(p,`!!document.querySelector('#canvas .page')&&!document.querySelector('.agrp')`));
+ await p.clickOn('#tabs .tab[data-id="cal"]');await wait(600);
+ check("Calendar renders",await ev(p,`document.querySelectorAll('#canvas .day').length>=28`));
+ await p.clickOn('#tabs .tab[data-id="launch"]');await wait(500);
+ await p.emulate({width:390,height:844});await wait(500);
+ check("phone: no sideways overflow",await ev(p,`document.documentElement.scrollWidth<=390`));
+ await p.shot(SP+"/launch-phone.png");
+ check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
+}finally{await b.close();rmSync(prof,{recursive:true,force:true});}
+console.log(`${ok} passed, ${bad} failed`);

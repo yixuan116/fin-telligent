@@ -1,0 +1,93 @@
+import { launch } from "../cdp.mjs";
+import { rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+const W=process.env.PA_WRANGLER;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const join=async t=>{const r=await fetch(`${B}/join?t=${t}`,{redirect:"manual"});return r.headers.get("set-cookie").split(";")[0]};
+const A=await join("ADMINTOKEN");
+const call=(m,p,b)=>fetch(B+"/api/pipeline"+p,{method:m,headers:{cookie:A,"content-type":"application/json"},body:b&&JSON.stringify(b)}).then(async r=>[r.status,await r.json()]);
+let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+const list=async()=>(await call("GET",""))[1];
+const who=async n=>(await list()).people.find(p=>p.full_name===n);
+/* API */
+let L=await list();
+check("people carry found_via (empty before the backfill)",L.people.length>=5&&L.people.every(p=>"found_via" in p),L.people.map(p=>p.found_via));
+execFileSync(W,["d1","execute","a-y-pipeline","--local","--persist-to",SP+"/wr","--file",SP+"/found-backfill.sql"],{cwd:SP+"/dev",stdio:"ignore"});
+L=await list();
+check("backfill: every person LinkedIn post, counted as agent",L.people.every(p=>p.found_via==="LinkedIn post"&&p.field_sources.found_via==="agent"),L.people.map(p=>[p.found_via,p.field_sources.found_via]));
+const dana=await who("Dana Lee");
+let r=await call("PATCH",`/people/${dana.id}`,{found_via:"X post"});
+check("agent write replaces an agent value",r[1].row.found_via==="X post",r);
+r=await call("PATCH",`/people/${dana.id}`,{found_via:"Referral",by:"manual"});
+check("a value set by hand is kept as manual",r[1].row.found_via==="Referral"&&r[1].row.field_sources.found_via==="manual",r);
+r=await call("PATCH",`/people/${dana.id}`,{found_via:"LinkedIn post"});
+check("agent write never overwrites it",r[1].row.found_via==="Referral"&&(r[1].kept||[]).includes("found_via"),r);
+r=await call("POST","/people",{full_name:"Dana Lee",company:"Acme",found_via:"X post"});
+check("agent create that matches the person: still kept",(await who("Dana Lee")).found_via==="Referral"&&r[1].matched,r);
+execFileSync(W,["d1","execute","a-y-pipeline","--local","--persist-to",SP+"/wr","--file",SP+"/found-backfill.sql"],{cwd:SP+"/dev",stdio:"ignore"});
+check("backfill run again leaves a manual value alone",(await who("Dana Lee")).found_via==="Referral");
+r=await call("POST","/import",{people:[{full_name:"Nia Cole",company:"Initech",title:"Head of FP&A",role_type:"hm",found_via:"X post"},{full_name:"Dana Lee",company:"Acme",found_via:"LinkedIn suggested"},{full_name:"Sam Ortiz",company:"Acme",found_via:"LinkedIn suggested"}]});
+check("import: new person gets found_via, as agent",(await who("Nia Cole"))?.found_via==="X post"&&(await who("Nia Cole")).field_sources.found_via==="agent",r);
+check("import: manual value kept, agent value updated",(await who("Dana Lee")).found_via==="Referral"&&(await who("Sam Ortiz")).found_via==="LinkedIn suggested",r[1]);
+check("no format check: any text is taken",(await call("PATCH",`/people/${(await who("Nia Cole")).id}`,{found_via:"  x.com/some/post?id=1 !!  "}))[1].row.found_via==="x.com/some/post?id=1 !!");
+await call("PATCH",`/people/${(await who("Nia Cole")).id}`,{found_via:"X post"});
+/* page */
+const prof=SP+"/chrome-prof-fv";rmSync(prof,{recursive:true,force:true});
+const b=await launch(prof,{size:"1400,950"});
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+try{
+ const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center',inline:'nearest'});true`);await wait(150);return _c(q,o)};
+ await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));localStorage.setItem('shsf-pipe-view','table');true`);
+ await p.goto(`${B}/`);await wait(1200);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
+ if(!(await ev(p,`document.body.classList.contains('pipe-open')`)))await p.clickOn('[data-pipe]');await wait(1200);
+ if(await ev(p,`!!document.querySelector('[data-pp=view][data-v=table][aria-pressed=false]')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(500);}
+ const heads=await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent.trim())`);
+ check("Table: Found via column right after Full name",heads[0]==="Full name"&&heads[1]==="Found via",heads);
+ const tagOf=n=>ev(p,`(()=>{const tr=[...document.querySelectorAll('.pt tbody tr')].find(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim()===${JSON.stringify(n)});const t=tr&&tr.querySelector('td.pfv .ptag');return t?{t:t.textContent,c:getComputedStyle(t).color,fs:getComputedStyle(t).fontSize}:null})()`);
+ const tg=await tagOf("Dana Lee");
+ check("shown as a small grey tag",tg&&tg.t==="Referral"&&parseFloat(tg.fs)<=12,tg);
+ const rows=()=>ev(p,`[...document.querySelectorAll('.pt tbody tr')].map(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim())`);
+ const all=await rows();
+ await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='X post';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
+ const xs=await rows(),want=(await list()).people.filter(x=>/x post/i.test(x.found_via||"")).map(x=>x.full_name);
+ check("search 'X post' narrows to those people",xs.length>0&&xs.length<all.length&&xs.length===want.length&&xs.every(n=>want.includes(n)),{xs,want});
+ await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
+ /* edit in the table: pick from the list */
+ const jo=(await who("Jo Wu")).id;
+ await p.clickOn(`td.pfv[data-pe="people:${jo}:found_via"]`);await wait(300);
+ const opts=await ev(p,`[...document.querySelectorAll('.psrcl .psrco')].map(o=>o.textContent)`);
+ check("the cell opens a box with the short list (3 usual + values in use)",["LinkedIn suggested","X post","Referral"].every(x=>opts.includes(x))&&!opts.includes("LinkedIn post"),opts);
+ await ev(p,`(()=>{const o=[...document.querySelectorAll('.psrcl .psrco')].find(o=>o.textContent==='LinkedIn suggested');o.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));o.click();return true})()`);await wait(150);
+ await ev(p,`(()=>{const i=document.querySelector('td.pfv input.pin');i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return true})()`);await wait(800);
+ check("picked value saved, as manual",(await who("Jo Wu")).found_via==="LinkedIn suggested"&&(await who("Jo Wu")).field_sources.found_via==="manual");
+ check("...and shown as its tag",(await tagOf("Jo Wu"))?.t==="LinkedIn suggested");
+ /* a typed value joins the list next time */
+ const kim=(await who("Kim Park")).id;
+ await p.clickOn(`td.pfv[data-pe="people:${kim}:found_via"]`);await wait(200);
+ await ev(p,`(()=>{const i=document.querySelector('td.pfv input.pin');i.value='Conference';i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return true})()`);await wait(800);
+ check("any typed value is kept",(await who("Kim Park")).found_via==="Conference");
+ await p.clickOn(`td.pfv[data-pe="people:${(await who("Ana Ruiz")).id}:found_via"]`);await wait(300);
+ check("...and joins the list next time",(await ev(p,`[...document.querySelectorAll('.psrcl .psrco')].map(o=>o.textContent)`)).includes("Conference"));
+ await ev(p,`(()=>{const i=document.querySelector('td.pfv input.pin');i.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true})()`);await wait(300);
+ check("Escape leaves the value as it was",(await who("Ana Ruiz")).found_via==="LinkedIn post");
+ /* org chart panel */
+ await p.clickOn('[data-pp=view][data-v=org]');await wait(700);
+ await p.clickOn(`[data-pp=open][data-id="${jo}"]`);await wait(700);
+ const pf=await ev(p,`(()=>{const i=document.querySelector('#pppanel [data-pf=found_via]');return i?{v:i.value,lab:i.closest('label').querySelector('span').textContent,prev:i.closest('label').previousElementSibling.querySelector('span').textContent}:null})()`);
+ check("Org chart panel: Found via field after Full name, with the value",pf&&pf.v==="LinkedIn suggested"&&pf.lab==="Found via"&&pf.prev==="Full name",pf);
+ await ev(p,`(()=>{const i=document.querySelector('#pppanel [data-pf=found_via]');i.focus();i.value='';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(200);
+ const popts=await ev(p,`[...document.querySelectorAll('.psrcl .psrco')].map(o=>o.textContent)`);
+ check("panel: same short list",["LinkedIn post","LinkedIn suggested","X post","Conference"].every(x=>popts.includes(x)),popts);
+ await ev(p,`(()=>{const o=[...document.querySelectorAll('.psrcl .psrco')].find(o=>o.textContent==='X post');o.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));o.click();return true})()`);await wait(150);
+ await ev(p,`(()=>{const i=document.querySelector('#pppanel [data-pf=found_via]');i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));return true})()`);await wait(900);
+ check("panel: picked value saved",(await who("Jo Wu")).found_via==="X post");
+ await p.shot(SP+"/found-panel.png");
+ await ev(p,`document.querySelector('#pppanel [data-pq=close]').click();true`);
+ await p.clickOn('[data-pp=view][data-v=table]');await wait(600);
+ await p.shot(SP+"/found-table.png");
+ check("no page errors",await ev(p,`__errs.length===0`),await ev(p,`__errs`));
+}finally{await b.close();rmSync(prof,{recursive:true,force:true});}
+console.log(`${ok} passed, ${bad} failed`);
