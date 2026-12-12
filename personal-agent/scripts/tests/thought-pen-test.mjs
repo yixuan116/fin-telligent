@@ -78,6 +78,38 @@ try{
  check("reload: a finger pans straight away, draws nothing",(await live()).length===n,(await live()).length);
  await pen(0.7,0.6);await wait(2800);
  check("reload: the pencil draws",(await live()).length===n+1);n++;
+ /* a palm lands and moves while the pen is down: no element of its own, and the pen's stroke is not pulled toward it */
+ const strokes=()=>api("GET",`/pages/${pid}`).then(([,j])=>j.scene.elements.filter(e=>!e.isDeleted&&e.type==="freedraw"));
+ {const x=X(0.25),y=Y(0.85),o={pointerType:"pen"};const px=X(0.8),py=Y(0.3);
+  await p.mouse("mouseMoved",x,y,{buttons:0,...o});await p.mouse("mousePressed",x,y,{buttons:1,clickCount:1,...o,force:0.4});
+  for(let i=1;i<=5;i++){await p.mouse("mouseMoved",x+i*9,y,{buttons:1,...o,force:0.5});await wait(12)}
+  await touch("touchStart",[{x:px,y:py,radiusX:30,radiusY:30,force:0.3,id:7}]);
+  for(let i=1;i<=8;i++){await touch("touchMove",[{x:px+i*6,y:py+i*3,radiusX:30,radiusY:30,force:0.3,id:7}]);await p.mouse("mouseMoved",x+45+i*6,y,{buttons:1,...o,force:0.5});await wait(16)}
+  await touch("touchEnd",[]);
+  await p.mouse("mouseReleased",x+93,y,{buttons:0,clickCount:1,...o});}
+ await wait(2800);
+ const fd=await strokes(),lastPen=fd[fd.length-1];
+ check("a palm landing while the pen is down adds no element",(await live()).length===n+1,(await live()).length);n++;
+ check("…and does not stretch the pen's stroke toward it",lastPen&&lastPen.width<140&&lastPen.height<40,lastPen&&[lastPen.width,lastPen.height]);
+ check("the canvas container has touch-action: none",await ev(`getComputedStyle(document.querySelector('.th-board')).touchAction==='none'`),await ev(`getComputedStyle(document.querySelector('.th-board')).touchAction`));
+ /* pen mode survives a page switch and a Calendar round trip */
+ const ck2=await cookie();const np=await (await fetch(B+"/api/thought/topics/"+t.topics[0].id+"/pages",{method:"POST",headers:{cookie:ck2}})).json();const pid2=np.page.id;
+ await wait(5500);
+ await until(()=>ev(`!!document.querySelector('[data-page="${pid2}"]')`),15000);
+ await ev(`document.querySelector('[data-page="${pid2}"]').click();true`);await wait(2000);
+ const live2=async()=>(await api("GET",`/pages/${pid2}`))[1].scene.elements.filter(e=>!e.isDeleted);
+ await finger(0.4,0.4);await wait(2800);
+ check("page switch: a finger still draws nothing",(await live2()).length===0,(await live2()).length);
+ await ev(`[...document.querySelectorAll('nav .tab')].find(t=>/Calendar/.test(t.textContent)).click();true`);await wait(1200);
+ await ev(`document.querySelector('[data-thought]').click();true`);await wait(2000);
+ await finger(0.4,0.6);await wait(2800);
+ check("Calendar round trip: a finger still draws nothing",(await live2()).length===0,(await live2()).length);
+ await mouse(0.4,0.7);await wait(2800);
+ check("…and the mouse still draws",(await live2()).length===1,(await live2()).length);
+ await p.clickOn('.th-tools [data-tool="text"]');await wait(300);
+ {const x=X(0.6),y=Y(0.5);await touch("touchStart",[{x,y,radiusX:8,radiusY:8,force:0.5,id:3}]);await touch("touchEnd",[]);await wait(150);await touch("touchStart",[{x,y,radiusX:8,radiusY:8,force:0.5,id:4}]);await touch("touchEnd",[]);}
+ await wait(600);await p.key("Escape");await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(2800);
+ check("text tool in pen mode: finger taps add no text",(await live2()).length===1,(await live2()).map(e=>e.type));
  tws.close();
  check("no page errors",(await ev(`window.__errs`)).length===0,await ev(`window.__errs`));
 }catch(e){console.log("FAIL crashed",e.message);bad++}

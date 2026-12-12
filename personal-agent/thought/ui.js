@@ -158,7 +158,7 @@ function setOn(v) {
   document.body.classList.toggle("thought-open", shown());
   syncTab();
   dockMode();
-  if (shown()) start();
+  if (shown()) { start(); keepPen(); }
 }
 
 /* ---- server ---- */
@@ -422,13 +422,58 @@ function mount(scene) {
   const app = h(X.Excalidraw, {
     initialData,
     langCode: "en",
-    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; addSceneFiles(scene.files); xapi.setActiveTool({ type: "freedraw" }); if (tools) tools.sync(xapi.getAppState()); settle(); }, 0); },
+    excalidrawAPI: (a) => { xapi = a; setTimeout(() => { if (!xapi) return; addSceneFiles(scene.files); xapi.setActiveTool({ type: "freedraw" }); keepPen(); if (tools) tools.sync(xapi.getAppState()); settle(); }, 0); },
     onChange,
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
   window.ReactDOM.createRoot(board).render(app);
   if (!tools) { tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi }); window.ThoughtAutoShape.attach({ board, api: () => xapi }); aiButton(); }
 }
+/* ---- pen mode, kept ----
+   Excalidraw's own pen mode only stops a finger from starting a stroke;
+   every touch still goes into its pointer and gesture tracking, so a palm
+   that lands while the pencil draws joins the stroke as a second pointer.
+   This guard sits ahead of it, on the window, once a pencil has been seen
+   on this device: a touch that starts while the pen is down is never
+   passed on, for as long as it lasts; a finger never reaches the tools
+   that add an element on a tap (text, image); touch and gesture events
+   are held back while the pen is down. Fingers still pan and pinch-zoom.
+   The mouse is never touched. */
+let penDown = null;
+const palms = new Set(), TAP_ADDS = new Set(["text", "image"]);
+function keepPen() {
+  if (!xapi || !penOn) return;
+  const st = xapi.getAppState();
+  if (!st.penMode || !st.penDetected) xapi.updateScene({ appState: { penMode: true, penDetected: true } });
+}
+function penSeen() {
+  if (!penOn) { penOn = true; store.set(KEY_PEN, "1"); }
+  keepPen();
+}
+const onCanvas = (e) => !!(e.target && e.target.closest && e.target.closest(".th-board")) && shown();
+function penGuard(e) {
+  const end = e.type === "pointerup" || e.type === "pointercancel";
+  if (e.pointerType === "pen") {
+    if (e.type === "pointerdown" && onCanvas(e)) { penDown = e.pointerId; penSeen(); }
+    else if (end && e.pointerId === penDown) penDown = null;
+    return;
+  }
+  if (e.pointerType !== "touch") return;
+  if (palms.has(e.pointerId)) { if (end) palms.delete(e.pointerId); e.stopImmediatePropagation(); return; }
+  if (e.type !== "pointerdown" || !penOn || !onCanvas(e)) return;
+  const tool = xapi && xapi.getAppState().activeTool.type;
+  if (penDown != null || TAP_ADDS.has(tool)) { palms.add(e.pointerId); e.stopImmediatePropagation(); e.preventDefault(); }
+}
+function touchGuard(e) {
+  if (!penOn || !onCanvas(e)) return;
+  /* While the pen is down, the palm's touches and gestures go nowhere; with
+     the pen up, a finger's taps are held back so they cannot add text. */
+  const fingers = !e.touches || [...(e.changedTouches || [])].every((t) => t.touchType !== "stylus");
+  if (penDown != null || (fingers && (e.type === "touchstart" || e.type === "touchend") && TAP_ADDS.has(xapi && xapi.getAppState().activeTool.type))) e.stopImmediatePropagation();
+}
+["pointerdown", "pointermove", "pointerup", "pointercancel"].forEach((t) => window.addEventListener(t, penGuard, true));
+["touchstart", "touchmove", "touchend", "gesturestart", "gesturechange", "gestureend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: true }));
+
 /* The drawing just loaded is not a change. */
 function settle() {
   seenVersion = sceneVersion(); sentVersion = dirty ? -1 : seenVersion; ready = true;
@@ -476,6 +521,7 @@ function show(scene) {
   const els = xapi.getSceneElements();
   if (els.length) xapi.scrollToContent(els, { fitToContent: false });
   else xapi.updateScene({ appState: { scrollX: 0, scrollY: 0 } });
+  keepPen();
   setTimeout(settle, 0);
 }
 
@@ -487,6 +533,8 @@ function onChange(elements, appState) {
      and palms pan and pinch-zoom. Mouse drawing is untouched. Remembered on
      this device, so the next visit starts in pen mode. */
   if (appState && appState.penMode && !penOn) { penOn = true; store.set(KEY_PEN, "1"); }
+  /* Once a pencil is seen here, pen mode stays on: nothing switches it off again. */
+  if (penOn && appState && appState.penMode === false) setTimeout(keepPen, 0);
   if (!ready || switching || applying) return;   /* a drawing being loaded is not a change */
   /* Hidden here, but an undo brought some of the AI layer back: aside again. */
   if (!aiShown && elements && elements.some(isAI)) { setTimeout(() => setAi(false, true), 0); return; }
