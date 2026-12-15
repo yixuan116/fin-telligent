@@ -119,7 +119,8 @@ for t in api-test email-api-test ui-test grow-test email-ui-test cos-test pin-te
 load_state; zsh $RUN/wipe-thought-local.sh
 for t in thought-api-test thought-ui-test thought-list-test thought-pull-test thought-toolbar-test thought-shape-test thought-pen-test thought-sync-test thought-photo-test thought-summary-test thought-chat-test thought-dock-test thought-flat-test thought-calendar-test thought-tidy-test thought-write-test; do run $t; done
 # Sweet Spot table: 40 seeded people and the recruiter-title fix.
-if wanted table-test; then (cd $T && node seed2.mjs >/dev/null 2>&1); d1 a-y-pipeline --file $RUN/recruiter-fix.sql; fi
+# targets-test names one of these people as a hiring manager, so asking for it alone seeds them too.
+if wanted table-test || wanted targets-test; then (cd $T && node seed2.mjs >/dev/null 2>&1); d1 a-y-pipeline --file $RUN/recruiter-fix.sql; fi
 run table-test
 run found-test
 # Launch: the fixture state again.

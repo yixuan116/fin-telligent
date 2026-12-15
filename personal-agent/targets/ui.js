@@ -16,6 +16,10 @@ const VERDICT = { go: "冲", hold: "待定", pass: "不冲" };
 const NEXT = { go: "hold", hold: "pass", pass: "", "": "go" };
 
 let admin = false, on = false, roles = [], people = {};
+/* The role whose Delete is waiting for its confirm, or null. */
+let asking = null;
+/* Verdict saves still on their way; a refresh waits for them. */
+let saving = 0;
 try { on = localStorage.getItem(KEY_ON) === "1"; } catch (e) {}
 const remember = () => { try { localStorage.setItem(KEY_ON, on ? "1" : "0"); } catch (e) {} };
 const shown = () => admin && on;
@@ -74,7 +78,7 @@ async function api(method, path, data) {
 }
 let loading = false;
 async function load() {
-  if (!admin || loading) return;
+  if (!admin || loading || saving) return;
   loading = true;
   try {
     const [t, p] = await Promise.all([
@@ -82,7 +86,9 @@ async function load() {
       /* Hiring managers' names, read from Sweet Spot. */
       fetch("/api/pipeline", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     ]);
-    const next = JSON.stringify(t.roles || []), had = JSON.stringify(roles);
+    if (saving) return;
+    const plain = (k, v) => (k === "_n" ? undefined : v);
+    const next = JSON.stringify(t.roles || [], plain), had = JSON.stringify(roles, plain);
     roles = t.roles || [];
     const names = {};
     if (p && Array.isArray(p.people)) p.people.forEach((x) => { if (!x.deleted_at) names[x.id] = x.full_name || ""; });
@@ -111,8 +117,11 @@ function logo(r) {
   if (!r.company_domain) return `<span class="tg-logo" aria-hidden="true">${ini}</span>`;
   return `<span class="tg-logo" aria-hidden="true"><img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(r.company_domain)}&amp;sz=64" alt="" loading="lazy" referrerpolicy="no-referrer"></span>`;
 }
+/* "Gmail · LinkedIn": where the alert came from, and through which board. */
+const srcOf = (r) => [r.source, r.platform].filter((x) => x && String(x).trim()).join(" · ");
 function line(r) {
   const when = r.received_at || r.created_at;
+  const src = srcOf(r), time = r.received_at ? timeOf(when) : "";
   const title = r.posting_url
     ? `<a class="tg-role" href="${esc(r.posting_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
     : `<span class="tg-role">${esc(r.title)}</span>`;
@@ -122,15 +131,23 @@ function line(r) {
   const mail = r.email_link
     ? `<a class="tg-mail" href="${esc(r.email_link)}" target="_blank" rel="noopener" aria-label="Open the email">${MAIL}</a>`
     : `<span class="tg-mail"></span>`;
-  return `<div class="tg-row" role="listitem" data-tg="${r.id}">${logo(r)}
-   <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}</span>
-   <span class="tg-time">${r.received_at ? esc(timeOf(when)) : ""}</span>
+  const ask = asking === r.id
+    ? `<span class="tg-ask"><button class="tg-yes" data-tg-yes="${r.id}">Delete</button><button class="tg-no" data-tg-no="${r.id}">Keep it</button></span>` : "";
+  return `<div class="tg-row${ask ? " asking" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
+   <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}${src ? `<span class="tg-src">${esc(src)}</span>` : ""}</span>
+   <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
    <button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>
-   <span class="tg-hmc">${hm}</span>${mail}</div>`;
+   <span class="tg-hmc">${hm}</span>${mail}<button class="tg-del" data-tg-del="${r.id}">Delete</button>${ask}</div>`;
 }
+/* Newest day first; inside a day 冲, 待定, none, 不冲, each newest first. */
+const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
+const at = (r) => r.received_at || r.created_at;
+const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+const ordered = () => [...roles].sort((a, b) =>
+  dayStart(at(b)) - dayStart(at(a)) || (RANK[a.verdict || ""] ?? 2) - (RANK[b.verdict || ""] ?? 2) || at(b) - at(a) || b.id - a.id);
 function draw() {
   let out = "", last = null;
-  for (const r of roles) {
+  for (const r of ordered()) {
     const t = r.received_at || r.created_at, k = dayKey(t);
     if (k !== last) { out += `<div class="tg-day" role="presentation">${esc(dayLabel(t))}</div>`; last = k; }
     out += line(r);
@@ -149,18 +166,33 @@ main.addEventListener("click", async (ev) => {
   const v = ev.target.closest("[data-tg-v]");
   if (v) {
     const r = roles.find((x) => x.id === +v.dataset.tgV); if (!r) return;
-    const was = r.verdict || "";
-    r.verdict = NEXT[was]; draw();
-    try {
-      const b = await api("PATCH", `/roles/${r.id}`, { verdict: r.verdict, by: "manual" });
-      if (b.row) Object.assign(r, b.row);
-    } catch (e) { r.verdict = was; }
-    draw();
+    /* Shown at once. Clicks can outrun the server: only the answer to
+       the latest one counts, and the line is redrawn only if it differs. */
+    const was = r.verdict || "", want = NEXT[was], n = (r._n = (r._n || 0) + 1);
+    r.verdict = want; draw();
+    let back = null;
+    saving++;
+    try { back = (await api("PATCH", `/roles/${r.id}`, { verdict: want, by: "manual" })).row; } catch (e) {} finally { saving--; }
+    if (r._n !== n) return;
+    const got = back ? back.verdict || "" : was;
+    if (back) Object.assign(r, back, { _n: n });
+    if (got !== want) { r.verdict = got; draw(); }
     return;
   }
   const h = ev.target.closest("[data-tg-hm]");
-  if (h) openPerson(+h.dataset.tgHm);
+  if (h) { openPerson(+h.dataset.tgHm); return; }
+  /* Delete asks once, in the line itself; Keep it puts the line back. */
+  const d = ev.target.closest("[data-tg-del]");
+  if (d) { asking = +d.dataset.tgDel; draw(); return; }
+  if (ev.target.closest("[data-tg-no]")) { asking = null; draw(); return; }
+  const y = ev.target.closest("[data-tg-yes]");
+  if (y) {
+    const id = +y.dataset.tgYes;
+    try { await api("DELETE", `/roles/${id}`); roles = roles.filter((x) => x.id !== id); } catch (e) {}
+    asking = null; draw();
+  }
 });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
 
 /* Sweet Spot, in Org chart, with that person open: through its own tab
    and buttons, as a click would. */

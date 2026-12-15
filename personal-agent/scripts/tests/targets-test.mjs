@@ -29,6 +29,13 @@ check("a role without company or title is refused, the rest go on",(await imp([{
 check("only http and https links are taken",(await imp([{company:"Bad Co",title:"T",email_link:"javascript:alert(1)"}])).body.errors.length===1);
 check("no session: the other routes stay closed",(await fetch(`${B}/api/targets`)).status===401);
 
+// Three more today, each with a verdict, for the order inside a day.
+const TODAY=[
+ {company:"Pied Piper",title:"FP&A Manager",received_at:now-5*60000,verdict:"go",source:"Gmail",platform:"Wellfound"},
+ {company:"Hooli",title:"Finance Manager",received_at:now-4*60000,verdict:"pass",source:"Gmail"},
+ {company:"Umbrella",title:"Controller",received_at:now-3*60000,verdict:"hold",source:"Gmail",platform:"Greenhouse"}
+];
+check("three more roles today",(await imp(TODAY)).body.added===3);
 const prof=SP+"/chrome-prof-tg";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
 try{
@@ -46,8 +53,25 @@ try{
  check("Targets open, its own area only",await ev(p,`document.body.classList.contains('targets-open')&&getComputedStyle(document.querySelector('#tg-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'`));
  check("title and the serif-italic line",await ev(p,`document.querySelector('.tg-title').textContent==='Targets'&&document.querySelector('.tg-sub').textContent==='先瞄准，再出手'&&getComputedStyle(document.querySelector('.tg-sub')).fontStyle==='italic'`));
  const lines=await ev(p,`[...document.querySelectorAll('.tg-list > *')].map(e=>e.classList.contains('tg-day')?'#'+e.textContent:e.querySelector('.tg-co').textContent)`);
- check("newest first, with Today and Yesterday dividers",lines[0]==="#Today"&&lines[1]==="Acme Robotics"&&lines[2]==="#Yesterday"&&lines[3]==="Globex"&&lines[4].startsWith("#")&&lines[5]==="Initech Labs",lines);
- check("company stored as first written, not re-cased",lines[1]==="Acme Robotics");
+ check("days newest first, with Today and Yesterday dividers",lines[0]==="#Today"&&lines[5]==="#Yesterday"&&lines[6]==="Globex"&&lines[7].startsWith("#")&&lines[8]==="Initech Labs",lines);
+ check("inside a day: 冲, 待定, none, 不冲",JSON.stringify(lines.slice(1,5))==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',lines);
+ check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
+ const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > *')){if(e.classList.contains('tg-day')){if(on)break;on=e.textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
+ const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > *')){if(e.classList.contains('tg-day')){prev=-1;continue}const r=R[e.querySelector('.tg-v').textContent];if(r<prev)ok=false;prev=r}return ok})()`);
+ check("within every day, 冲 lines above 待定 and 不冲",await ranked());
+ // a click moves the line at once
+ const ap=()=>`.tg-row[data-tg="${ids["Acme Robotics"]}"] .tg-v`;
+ await p.clickOn(ap());await wait(150);
+ check("clicking 冲 moves the line up at once",JSON.stringify(await today())==='["Acme Robotics","Pied Piper","Umbrella","Hooli"]',await today());
+ await wait(700);await p.clickOn(ap());await wait(150);
+ check("and 待定 moves it to the 待定 lines",JSON.stringify(await today())==='["Pied Piper","Acme Robotics","Umbrella","Hooli"]'&&await ranked(),await today());
+ await wait(700);await p.clickOn(ap());await wait(700);await p.clickOn(ap());await wait(900);
+ check("back to none, back to its place",JSON.stringify(await today())==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',await today());
+ // the source tag
+ const tags=await ev(p,`Object.fromEntries([...document.querySelectorAll('.tg-row')].map(r=>[r.querySelector('.tg-co').textContent,r.querySelector('.tg-what .tg-src')?.textContent??null]))`);
+ check("each line shows its source tag",tags["Acme Robotics"]==="Gmail · LinkedIn"&&tags["Pied Piper"]==="Gmail · Wellfound"&&tags["Umbrella"]==="Gmail · Greenhouse"&&tags["Globex"]==="Gmail · Greenhouse"&&tags["Initech Labs"]==="Gmail · Wellfound",tags);
+ check("no platform: the source alone",tags["Hooli"]==="Gmail",tags);
+ check("tag right after the title, in the time's grey and size",await ev(p,`(()=>{const r=document.querySelector('.tg-row');const s=r.querySelector('.tg-what .tg-src'),t=r.querySelector('.tg-time'),cs=getComputedStyle(s),ct=getComputedStyle(t);return s.previousElementSibling.classList.contains('tg-role')&&cs.color===ct.color&&cs.fontSize===ct.fontSize})()`));
  check("every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  const row=id=>`.tg-row[data-tg="${id}"]`;
  check("no domain: initials on a grey tile",await ev(p,`(()=>{const l=document.querySelector('${row(ids.Globex)} .tg-logo');return !l.querySelector('img')&&l.querySelector('.tg-ini').textContent==='G'})()`));
@@ -72,11 +96,37 @@ try{
  const r4=await imp([{company:"Globex",title:"Finance Business Partner",verdict:"pass",platform:"LinkedIn"}]);
  const g2=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.id===ids.Globex);
  check("an import does not overwrite the clicked verdict",g2.verdict==="hold"&&g2.platform==="LinkedIn"&&r4.body.updated===1,{g2,r4});
+ // quick clicks: each one counts, and a late answer never undoes a newer click
+ const pp=`.tg-row[data-tg="${ids["Pied Piper"]}"] .tg-v`;
+ const ppc=await ev(p,`(()=>{const e=document.querySelector('${pp}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ for(let i=0;i<3;i++){const c=await ev(p,`(()=>{const r=document.querySelector('${pp}').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);await p.click(c.x,c.y);}
+ await wait(1500);
+ const pps=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.id===ids["Pied Piper"]);
+ check("three quick clicks: 冲 → 待定 → 不冲 → none, on screen and stored",await ev(p,`document.querySelector('${pp}').textContent===''`)&&pps.verdict===""&&pps.field_sources.verdict==="manual",pps);
  // soft delete, then the same role again
  check("delete is soft",(await ev(p,`fetch('/api/targets/roles/${ids["Initech Labs"]}',{method:'DELETE'}).then(r=>r.status)`))===200);
  const r5=await imp([ROLES[2]]);
  const all=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
  check("a soft-deleted role is not recreated",r5.body.added===0&&r5.body.skipped===1&&!all.some(r=>r.company==="Initech Labs"),{r5,n:all.length});
+ // Delete, from the page: hover shows it, one confirm in the line
+ const hrow=`.tg-row[data-tg="${ids.Hooli}"]`;
+ await p.mouse("mouseMoved",5,5);await wait(100);
+ check("Delete hidden until the row is hovered",await ev(p,`getComputedStyle(document.querySelector('${hrow} .tg-del')).opacity==='0'`));
+ const hb=await ev(p,`(()=>{const e=document.querySelector('${hrow}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/3,y:r.y+r.height/2}})()`);
+ await p.mouse("mouseMoved",hb.x,hb.y);await wait(150);
+ const coral=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--f-coral)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
+ check("hovering the row shows a red Delete at the end",await ev(p,`(()=>{const d=document.querySelector('${hrow} .tg-del'),cs=getComputedStyle(d);return cs.opacity==='1'&&cs.color==='${coral}'&&d.textContent==='Delete'&&!d.nextElementSibling&&d.previousElementSibling.classList.contains('tg-mail')})()`));
+ await ev(p,`window.__dlg=0;window.confirm=window.alert=window.prompt=()=>{__dlg++;return true};true`);
+ await p.clickOn(`${hrow} .tg-del`);await wait(200);
+ check("Delete asks once, in the page",await ev(p,`!!document.querySelector('${hrow} .tg-ask .tg-yes')&&!!document.querySelector('${hrow} .tg-ask .tg-no')&&__dlg===0`));
+ await p.clickOn(`${hrow} .tg-no`);await wait(300);
+ check("Keep it keeps the role",await ev(p,`!!document.querySelector('${hrow}')&&!document.querySelector('${hrow} .tg-ask')`)&&(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.id===ids.Hooli));
+ await p.clickOn(`${hrow} .tg-del`);await wait(200);await p.clickOn(`${hrow} .tg-yes`);await wait(800);
+ check("confirm removes the line in place",await ev(p,`!document.querySelector('${hrow}')&&!!document.querySelector('.tg-row[data-tg="${ids.Globex}"]')`));
+ check("and the role is gone from the list",!(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.id===ids.Hooli));
+ const r6=await imp([TODAY[1]]);
+ check("a re-import does not bring it back",r6.body.added===0&&r6.body.skipped===1&&!(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.company==="Hooli"),r6);
+ check("no browser dialog anywhere",await ev(p,`__dlg===0`));
  // HM: a Sweet Spot person's name, which opens Sweet Spot's org chart on them
  const person=before[1].people.find(x=>!x.deleted_at&&x.full_name);
  await imp([{company:"Acme Robotics",title:"Senior FP&A Manager",hm_person_id:person.id}]);
@@ -89,6 +139,9 @@ try{
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
+ check("phone: the source tag sits with the time",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const s2=r.querySelector('.tg-time .tg-src2');return getComputedStyle(r.querySelector('.tg-what .tg-src')).display==='none'&&getComputedStyle(s2).display!=='none'&&r.querySelector('.tg-time').textContent.endsWith('Gmail · LinkedIn')})()`));
+ check("phone: Delete always shown",await ev(p,`[...document.querySelectorAll('.tg-row .tg-del')].every(d=>getComputedStyle(d).opacity==='1'&&d.getBoundingClientRect().right<=391&&d.getBoundingClientRect().width>0)`));
+ check("phone: every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-phone.png");
  // Calendar and Sweet Spot as they were
  const after=await ev(p,`Promise.all([fetch('/api/state').then(r=>r.json()),fetch('/api/pipeline').then(r=>r.json())])`);
