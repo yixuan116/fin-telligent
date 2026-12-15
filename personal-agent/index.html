@@ -547,6 +547,8 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .bl:hover .bh,.bl:focus-within .bh{opacity:.75}
 .bt{flex:1;min-width:0;outline:none;white-space:pre-wrap;word-break:break-word;padding:3px 0;line-height:1.6}
 .bt:empty::before{content:attr(data-hint);color:var(--soft);pointer-events:none}
+.bt a.blink{color:var(--blue);text-decoration:none;cursor:pointer}
+.bt a.blink:hover{text-decoration:underline}
 .bl.h .bt{font:400 clamp(19px,2.4vw,23px)/1.35 var(--fd,'Cormorant Garamond',serif);padding-top:14px}
 .bl.todo input{width:17px;height:17px;margin:7px 0 0;accent-color:var(--done);flex:none}
 .bl.todo.done .bt{color:var(--soft);text-decoration:line-through}
@@ -1452,6 +1454,18 @@ const activeId=()=>S.active;
 let menuFor=null;   /* the block whose slash menu is open */
 let bdrag=null;     /* a block being carried to a new place */
 
+/* Web addresses in a block show as links while it is not being edited.
+   The stored text stays plain: the links are only how it is drawn. */
+const URL_RE=/https?:\/\/[^\s<>"']+/g;
+function linkText(t){
+ t=t||'';let out='',at=0;
+ for(const m of t.matchAll(URL_RE)){
+  const u=m[0].replace(/[.,;:!?)\]}'"]+$/,'');if(!u||!/^https?:\/\/./.test(u))continue;
+  out+=esc(t.slice(at,m.index))+`<a class="blink" href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
+  at=m.index+u.length;
+ }
+ return out+esc(t.slice(at));
+}
 function blockHtml(b,hint){
  const handle=`<button class="bp" data-bp="${b.id}" aria-label="Add a block below" tabindex="-1">+</button>`
   +`<span class="bh" data-bh="${b.id}" aria-label="Drag to reorder" role="button" tabindex="-1"></span>`;
@@ -1460,7 +1474,7 @@ function blockHtml(b,hint){
    ${b.photo?`<img src="/api/photo/${encodeURIComponent(b.photo)}" alt="">`
     :`<label class="bimg">Choose a picture<input type="file" accept="image/*" data-bimg="${b.id}"></label>`}
    <button class="bx" data-bx="${b.id}" aria-label="Remove this block">×</button></div>`;
- const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${esc(b.text||'')}</div>`;
+ const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${linkText(b.text)}</div>`;
  if(b.t==='todo')
   return `<div class="bl todo${b.done?' done':''}" data-b="${b.id}" data-t="todo">${handle}<input type="checkbox" data-bck="${b.id}" ${b.done?'checked':''} aria-label="Done">${box}</div>`;
  if(b.t==='li')
@@ -1693,6 +1707,30 @@ $('#canvas').addEventListener('keydown',ev=>{
   }
   if(mergeBack(cid,bid,txt))ev.preventDefault();
  }
+});
+/* A link in a block that is not being edited opens in a new tab; the
+   press on it does not put the caret in. Entering a block turns its links
+   back into plain text to edit, and leaving it draws them again. */
+const blinkOf=ev=>{const a=ev.target.closest&&ev.target.closest('a.blink');
+ return a&&document.activeElement!==a.closest('[data-bt]')?a:null};
+$('#canvas').addEventListener('mousedown',ev=>{if(blinkOf(ev))ev.preventDefault()});
+$('#canvas').addEventListener('click',ev=>{
+ const a=blinkOf(ev);if(!a)return;
+ ev.preventDefault();ev.stopPropagation();
+ if(/^https?:\/\//i.test(a.href))window.open(a.href,'_blank','noopener');
+},true);
+$('#canvas').addEventListener('focusin',ev=>{
+ const el=ev.target.closest&&ev.target.closest('[data-bt]');if(!el)return;
+ const as=el.querySelectorAll('a.blink');if(!as.length)return;
+ as.forEach(a=>a.replaceWith(...a.childNodes));el.normalize();
+});
+$('#canvas').addEventListener('focusout',ev=>{
+ const el=ev.target.closest&&ev.target.closest('[data-bt]');if(!el)return;
+ setTimeout(()=>{
+  if(!el.isConnected||document.activeElement===el)return;
+  const b=blockById(activeId(),+el.dataset.bt),t=b?b.text||'':blockText(el);
+  if(/https?:\/\//.test(t)&&!el.querySelector('a.blink'))el.innerHTML=linkText(t);
+ },0);
 });
 /* Clicking the room under the last block carries on from there. */
 $('#canvas').addEventListener('click',ev=>{

@@ -117,6 +117,8 @@ run table-test
 run found-test
 # Launch: the fixture state again.
 load_state; run launch-test
+# Links in page blocks: the fixture's Key Materials page.
+load_state; run link-test
 
 print "\n== results"
 print -l $RESULTS
