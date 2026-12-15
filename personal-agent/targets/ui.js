@@ -124,6 +124,16 @@ function logo(r) {
 }
 /* "Gmail · LinkedIn": where the alert came from, and through which board. */
 const srcOf = (r) => [r.source, r.platform].filter((x) => x && String(x).trim()).join(" · ");
+/* "已投 · Dec 3", or "可能已投 · Dec 3" with 是 / 不是 to settle it. */
+function appliedDay(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
+  return m ? dateLabel(new Date(+m[1], +m[2] - 1, +m[3]).getTime()) : s || "";
+}
+function appliedTag(r) {
+  const maybe = r.applied_match === "maybe";
+  return `<span class="tg-at${maybe ? " maybe" : ""}"><span class="tg-atl">${maybe ? "可能已投" : "已投"} · ${esc(appliedDay(r.applied_at))}</span>${maybe
+    ? `<span class="tg-am"><button data-tg-am="yes" data-id="${r.id}">是</button><button data-tg-am="no" data-id="${r.id}">不是</button></span>` : ""}</span>`;
+}
 /* The pieces of a line, shared by both layouts. */
 function parts(r) {
   const when = r.received_at || r.created_at;
@@ -133,7 +143,9 @@ function parts(r) {
     title: r.posting_url
       ? `<a class="tg-role" href="${esc(r.posting_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
       : `<span class="tg-role">${esc(r.title)}</span>`,
-    verdict: `<button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>`,
+    /* Applied already: a grey tag in place of the pill. */
+    verdict: r.applied_at ? appliedTag(r)
+      : `<button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>`,
     hm: r.hm_person_id && people[r.hm_person_id] != null
       ? `<button class="tg-hm" data-tg-hm="${r.hm_person_id}">${esc(people[r.hm_person_id])}</button>` : "",
     mail: r.email_link
@@ -166,7 +178,11 @@ const saveCols = () => { try { localStorage.setItem(KEY_COLS, JSON.stringify(col
 const phone = matchMedia("(max-width:760px)");
 /* HM stays narrow while no role has one. */
 const hasHm = () => roles.some((r) => r.hm_person_id && people[r.hm_person_id] != null);
-const widthOf = (k) => (k in cols.w ? cols.w[k] : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W) : COLS[k].w);
+/* Verdict widens for the applied tags while any line has one. */
+const hasApplied = () => roles.some((r) => r.applied_at);
+const widthOf = (k) => (k in cols.w ? cols.w[k]
+  : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W)
+  : k === "verdict" && hasApplied() ? 156 : COLS[k].w);
 function applyCols() {
   const ws = cols.order.map(widthOf);
   listEl.style.setProperty("--tg-cols", ws.map((w) => (w == null ? `minmax(${MIN_W}px,1fr)` : w + "px")).join(" ") + ` ${DEL_W}px`);
@@ -188,12 +204,12 @@ function wideLine(r) {
     hm: `<span class="tg-c tg-hmc" data-col="hm">${x.hm}</span>`,
     mail: `<span class="tg-c tg-mc" data-col="mail">${x.mail}</span>`
   };
-  return `<div class="tg-row wide${x.ask ? " asking" : ""}" role="listitem" data-tg="${r.id}">${cols.order.map((k) => cell[k]).join("")}${x.del}${x.ask}</div>`;
+  return `<div class="tg-row wide${x.ask ? " asking" : ""}${r.applied_at ? " applied" : ""}" role="listitem" data-tg="${r.id}">${cols.order.map((k) => cell[k]).join("")}${x.del}${x.ask}</div>`;
 }
 /* On a phone: the line as it was, time and source under the title. */
 function line(r) {
   const { src, time, title, verdict, hm, mail, del, ask } = parts(r);
-  return `<div class="tg-row${ask ? " asking" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
+  return `<div class="tg-row${ask ? " asking" : ""}${r.applied_at ? " applied" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
    <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}${src ? `<span class="tg-src">${esc(src)}</span>` : ""}</span>
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
    ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
@@ -204,8 +220,10 @@ const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
 const at = (r) => r.received_at || r.created_at;
 const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
 const dayOf = (r) => dayStart(r.created_at);
+/* Applied lines go last in their day, after 不冲. */
+const rank = (r) => (r.applied_at ? 4 : RANK[r.verdict || ""] ?? 2);
 const ordered = () => [...roles].sort((a, b) =>
-  dayOf(b) - dayOf(a) || (RANK[a.verdict || ""] ?? 2) - (RANK[b.verdict || ""] ?? 2) || at(b) - at(a) || b.id - a.id);
+  dayOf(b) - dayOf(a) || rank(a) - rank(b) || at(b) - at(a) || b.id - a.id);
 /* A day's label, with Clear at its right end, or Clear's one confirm. */
 function dayRow(day) {
   const n = roles.filter((r) => dayOf(r) === day).length;
@@ -300,6 +318,21 @@ main.addEventListener("click", async (ev) => {
   }
   const h = ev.target.closest("[data-tg-hm]");
   if (h) { openPerson(+h.dataset.tgHm); return; }
+  /* 是: the match is right. 不是: not applied after all. Both by hand, so
+     an import never changes them back. */
+  const am = ev.target.closest("[data-tg-am]");
+  if (am) {
+    const r = roles.find((x) => x.id === +am.dataset.id); if (!r) return;
+    const was = { applied_at: r.applied_at, applied_match: r.applied_match };
+    const want = am.dataset.tgAm === "yes" ? { applied_at: r.applied_at, applied_match: "exact" } : { applied_at: null, applied_match: null };
+    Object.assign(r, want); draw();
+    saving++;
+    try { const b = await api("PATCH", `/roles/${r.id}`, { ...want, by: "manual" }); if (b.row) Object.assign(r, b.row); }
+    catch (e) { Object.assign(r, was); }
+    finally { saving--; }
+    draw();
+    return;
+  }
   /* Clear asks once, on the day's own line; then the whole day goes in
      one request. */
   const c = ev.target.closest("[data-tg-clear]");

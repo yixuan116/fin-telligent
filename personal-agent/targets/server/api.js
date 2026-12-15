@@ -21,7 +21,8 @@ const FIELDS = {
   company: "text", company_domain: "domain", title: "text",
   verdict: ["go", "hold", "pass", ""],
   received_at: "time", source: "textnull", platform: "textnull",
-  email_link: "url", posting_url: "url", jd: "long", hm_person_id: "ref"
+  email_link: "url", posting_url: "url", jd: "long", hm_person_id: "ref",
+  applied_at: "date", applied_match: "match"
 };
 const MAX_IMPORT = 500;
 /* A role is soft-deleted this many days after it was written into Targets. */
@@ -62,6 +63,12 @@ function clean(input) {
       if (v == null || v === "") v = null;
       else if (typeof v === "number") v = Math.round(v < 1e12 ? v * 1000 : v);
       else { const t = Date.parse(String(v)); if (Number.isNaN(t)) throw new Bad("received_at must be a time"); v = t; }
+    } else if (kind === "date") {
+      v = v == null || String(v).trim() === "" ? null : String(v).trim().slice(0, 10);
+      if (v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Bad(`${k} must be YYYY-MM-DD`);
+    } else if (kind === "match") {
+      v = v == null || String(v).trim() === "" ? null : String(v).trim().toLowerCase();
+      if (v !== null && v !== "exact" && v !== "maybe") throw new Bad(`${k} must be exact, maybe or empty`);
     } else if (kind === "ref") {
       v = v == null || v === "" ? null : Number(v);
       if (v !== null && !Number.isInteger(v)) throw new Bad(`${k} must be an id`);
@@ -99,7 +106,8 @@ async function insert(env, v, by) {
 async function write(env, row, v, by) {
   const fs = sources(row), sets = {};
   for (const k of Object.keys(v)) {
-    if (v[k] === row[k]) continue;
+    /* A value confirmed by hand is the user's, even unchanged. */
+    if (v[k] === row[k]) { if (by === "manual" && fs[k] !== "manual") { sets[k] = v[k]; fs[k] = by; } continue; }
     if (by !== "manual") {
       if (fs[k] === "manual") continue;
       if (empty(v[k]) && !empty(row[k])) continue;   /* the agent never blanks a field */

@@ -19,6 +19,13 @@ const ROLES=[
  {company:"Initech Labs",company_domain:"initech.example",title:"Strategic Finance Lead",received_at:now-3*DAY,source:"Gmail",platform:"Wellfound"}
 ];
 
+// ---- before the migration: the table as it first shipped, with one row ----
+sql(`DROP TABLE IF EXISTS roles; CREATE TABLE roles (id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL DEFAULT '', company_domain TEXT, title TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('go','hold','pass','')), received_at INTEGER, source TEXT, platform TEXT, email_link TEXT, posting_url TEXT, jd TEXT, hm_person_id INTEGER, field_sources TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS roles_company_title ON roles (lower(trim(company)), lower(trim(title))); INSERT INTO roles (company, title, received_at, source, platform, field_sources, created_at, updated_at) VALUES ('Legacy Co', 'Old Role', ${Date.now()-10*86400000}, 'Gmail', 'LinkedIn', '{"company":"agent","title":"agent"}', ${Date.now()-10*86400000}, ${Date.now()-10*86400000})`);
+execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--file",new URL("../../targets/server/migrations/0001-applied.sql",import.meta.url).pathname],{cwd:SP+"/dev",stdio:"ignore"});
+const colsNow=sql("PRAGMA table_info(roles)").map(c=>c.name);
+const legacy=sql("SELECT * FROM roles WHERE company='Legacy Co'")[0];
+check("migration adds applied_at and applied_match; the old row keeps everything, NULL in both",colsNow.includes("applied_at")&&colsNow.includes("applied_match")&&legacy&&legacy.title==="Old Role"&&legacy.applied_at===null&&legacy.applied_match===null,{colsNow,legacy});
+
 // ---- the endpoint, no browser ----
 check("import without the token: 401",(await imp(ROLES,null)).status===401);
 check("import with a wrong token: 401",(await imp(ROLES,"Bearer nope")).status===401);
@@ -72,7 +79,7 @@ try{
  const g0=await gapVM();
  check("no HM yet: HM at its minimum, a small gap from Verdict to Mail",g0<=40+2*14+1&&(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===40,g0);
  const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.querySelector('.tg-dl').textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
- const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){prev=-1;continue}const r=R[e.querySelector('.tg-v').textContent];if(r<prev)ok=false;prev=r}return ok})()`);
+ const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){prev=-1;continue}const v=e.querySelector('.tg-v'),r=v?R[v.textContent]:4;if(r<prev)ok=false;prev=r}return ok})()`);
  check("within every day, 冲 lines above 待定 and 不冲",await ranked());
  // a click moves the line at once
  const ap=()=>`.tg-row[data-tg="${ids["Acme Robotics"]}"] .tg-v`;
@@ -224,11 +231,56 @@ try{
  const r8=await imp([{company:"Expire Old",title:"T31"}]);
  check("an expired role is not recreated",r8.body.added===0&&r8.body.skipped===1,r8);
  check("a backup by hand does not expire",(await ev(p,`fetch('/api/targets/backup',{method:'POST'}).then(r=>r.json())`)).expired===0);
+ // applied already: greyed, a tag in place of the pill, last in the day
+ const day3=new Date(2026,11,3).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+ const AP=[
+  {company:"Applied Co",title:"FP&A Lead",received_at:now-2*60000,applied_at:"2026-12-03",applied_match:"exact",source:"Gmail",platform:"LinkedIn",email_link:"https://mail.google.com/mail/u/0/#inbox/ap1"},
+  {company:"Maybe Co",title:"Analyst",received_at:now-60000,applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"},
+  {company:"Maybe Two",title:"Planner",received_at:now-3*60000,applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"}
+ ];
+ check("import takes applied_at and applied_match",(await imp(AP)).body.added===3);
+ check("bad applied values are refused",(await imp([{company:"Bad Apply",title:"X",applied_match:"sure"}])).body.errors.length===1&&(await imp([{company:"Bad Apply",title:"Y",applied_at:"Dec 3"}])).body.errors.length===1);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const ids2=Object.fromEntries((await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.map(r=>[r.company,r.id]));
+ const rw=co=>`.tg-row[data-tg="${ids2[co]}"]`;
+ const soft=await ev(p,`getComputedStyle(document.querySelector('.tg-row .tg-time')).color`);
+ check("an applied role is greyed with 已投 · date in place of the pill",await ev(p,`(()=>{const r=document.querySelector('${rw("Applied Co")}');return r.classList.contains('applied')&&!r.querySelector('.tg-v')&&r.querySelector('[data-col=verdict] .tg-at').textContent==='已投 · ${day3}'&&getComputedStyle(r.querySelector('.tg-co')).color==='${soft}'&&getComputedStyle(r.querySelector('.tg-role')).color==='${soft}'})()`));
+ const todayAll=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.querySelector('.tg-dl').textContent==='Today';continue}if(on)out.push([e.querySelector('.tg-co').textContent,e.classList.contains('applied')])}return out})()`);
+ const t1=await todayAll();
+ check("applied lines sit at the bottom of their day, after 不冲",JSON.stringify(t1.slice(-3).map(x=>x[0]))==='["Maybe Co","Applied Co","Maybe Two"]'&&t1.slice(0,-3).every(x=>!x[1])&&await ranked(),t1.slice(-5));
+ check("mail and Delete stay on an applied line",await ev(p,`!!document.querySelector('${rw("Applied Co")} a.tg-mail[href*="ap1"]')&&!!document.querySelector('${rw("Applied Co")} .tg-del')`));
+ check("可能已投 · date for a maybe",await ev(p,`document.querySelector('${rw("Maybe Co")} .tg-atl').textContent==='可能已投 · ${day3}'`));
+ await p.mouse("mouseMoved",5,5);await wait(100);
+ check("是 / 不是 hidden until hover",await ev(p,`getComputedStyle(document.querySelector('${rw("Maybe Co")} .tg-am')).opacity==='0'`));
+ const mb=await ev(p,`(()=>{const e=document.querySelector('${rw("Maybe Co")}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
+ await p.mouse("mouseMoved",mb.x,mb.y);await wait(150);
+ check("hovering shows 是 and 不是",await ev(p,`(()=>{const a=document.querySelector('${rw("Maybe Co")} .tg-am');return getComputedStyle(a).opacity==='1'&&a.textContent==='是不是'})()`));
+ await p.clickOn(`${rw("Maybe Co")} [data-tg-am=yes]`);await wait(800);
+ check("是 makes it 已投",await ev(p,`(()=>{const r=document.querySelector('${rw("Maybe Co")}');return r.querySelector('.tg-atl').textContent==='已投 · ${day3}'&&!r.querySelector('.tg-am')})()`));
+ const m2=await ev(p,`(()=>{const e=document.querySelector('${rw("Maybe Two")}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
+ await p.mouse("mouseMoved",m2.x,m2.y);await wait(150);
+ await p.clickOn(`${rw("Maybe Two")} [data-tg-am=no]`);await wait(800);
+ check("不是 clears it: a normal line with its pill, back among the others",await ev(p,`(()=>{const r=document.querySelector('${rw("Maybe Two")}');return !r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&!r.querySelector('.tg-at')})()`)&&!(await todayAll()).slice(-2).some(x=>x[0]==="Maybe Two"));
+ const st2=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
+ const mc=st2.find(r=>r.company==="Maybe Co"),mt=st2.find(r=>r.company==="Maybe Two");
+ check("both stored by hand",mc.applied_match==="exact"&&mc.field_sources.applied_match==="manual"&&mc.field_sources.applied_at==="manual"&&mt.applied_at===null&&mt.applied_match===null&&mt.field_sources.applied_at==="manual"&&mt.field_sources.applied_match==="manual",{mc,mt});
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ check("是 and 不是 survive a reload",await ev(p,`(()=>{const a=document.querySelector('${rw("Maybe Co")}'),b=document.querySelector('${rw("Maybe Two")}');return a.querySelector('.tg-atl').textContent==='已投 · ${day3}'&&!b.classList.contains('applied')&&!!b.querySelector('.tg-v')})()`));
+ const r9=await imp([{company:"Maybe Co",title:"Analyst",applied_match:"maybe",applied_at:"2026-12-04"},{company:"Maybe Two",title:"Planner",applied_at:"2026-12-05",applied_match:"maybe"}]);
+ const st3=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
+ const mc3=st3.find(r=>r.company==="Maybe Co"),mt3=st3.find(r=>r.company==="Maybe Two");
+ check("a later import does not override a manual choice",mc3.applied_match==="exact"&&mc3.applied_at==="2026-12-03"&&mt3.applied_at===null&&mt3.applied_match===null,{r9,mc3,mt3});
+ check("rows from before the migration still render",await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Legacy Co');return !!r&&!r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&r.querySelector('.tg-src').textContent==='Gmail · LinkedIn'})()`));
+ await imp([{company:"Maybe Three",title:"Lead",applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"}]);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const id3=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Maybe Three").id;
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
  check("phone: the source tag sits with the time",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const s2=r.querySelector('.tg-time .tg-src2');return getComputedStyle(r.querySelector('.tg-what .tg-src')).display==='none'&&getComputedStyle(s2).display!=='none'&&r.querySelector('.tg-time').textContent.endsWith('Gmail · LinkedIn')})()`));
  check("phone: Delete always shown",await ev(p,`[...document.querySelectorAll('.tg-row .tg-del')].every(d=>getComputedStyle(d).opacity==='1'&&d.getBoundingClientRect().right<=391&&d.getBoundingClientRect().width>0)`));
+ check("phone: the applied tag shows, 是 / 不是 always visible",await ev(p,`(()=>{const r=document.querySelector('.tg-row[data-tg="${id3}"]'),a=r.querySelector('.tg-at'),b=a.getBoundingClientRect(),rb=r.getBoundingClientRect();return getComputedStyle(r.querySelector('.tg-am')).opacity==='1'&&b.width>0&&b.right<=rb.right&&b.bottom<=rb.bottom+1&&a.querySelector('.tg-atl').textContent.startsWith('可能已投')})()`));
  check("phone: no header, no dragging",await ev(p,`!document.querySelector('.tg-head')&&!document.querySelector('[data-tg-grip],[data-tg-drag]')`));
  check("phone: every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-phone.png");
