@@ -119,25 +119,79 @@ function logo(r) {
 }
 /* "Gmail · LinkedIn": where the alert came from, and through which board. */
 const srcOf = (r) => [r.source, r.platform].filter((x) => x && String(x).trim()).join(" · ");
-function line(r) {
+/* The pieces of a line, shared by both layouts. */
+function parts(r) {
   const when = r.received_at || r.created_at;
-  const src = srcOf(r), time = r.received_at ? timeOf(when) : "";
-  const title = r.posting_url
-    ? `<a class="tg-role" href="${esc(r.posting_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
-    : `<span class="tg-role">${esc(r.title)}</span>`;
   const v = r.verdict || "";
-  const hm = r.hm_person_id && people[r.hm_person_id] != null
-    ? `<button class="tg-hm" data-tg-hm="${r.hm_person_id}">${esc(people[r.hm_person_id])}</button>` : "";
-  const mail = r.email_link
-    ? `<a class="tg-mail" href="${esc(r.email_link)}" target="_blank" rel="noopener" aria-label="Open the email">${MAIL}</a>`
-    : `<span class="tg-mail"></span>`;
-  const ask = asking === r.id
-    ? `<span class="tg-ask"><button class="tg-yes" data-tg-yes="${r.id}">Delete</button><button class="tg-no" data-tg-no="${r.id}">Keep it</button></span>` : "";
+  return {
+    src: srcOf(r), time: r.received_at ? timeOf(when) : "",
+    title: r.posting_url
+      ? `<a class="tg-role" href="${esc(r.posting_url)}" target="_blank" rel="noopener">${esc(r.title)}</a>`
+      : `<span class="tg-role">${esc(r.title)}</span>`,
+    verdict: `<button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>`,
+    hm: r.hm_person_id && people[r.hm_person_id] != null
+      ? `<button class="tg-hm" data-tg-hm="${r.hm_person_id}">${esc(people[r.hm_person_id])}</button>` : "",
+    mail: r.email_link
+      ? `<a class="tg-mail" href="${esc(r.email_link)}" target="_blank" rel="noopener" aria-label="Open the email">${MAIL}</a>`
+      : `<span class="tg-mail"></span>`,
+    del: `<button class="tg-del" data-tg-del="${r.id}">Delete</button>`,
+    ask: asking === r.id
+      ? `<span class="tg-ask"><button class="tg-yes" data-tg-yes="${r.id}">Delete</button><button class="tg-no" data-tg-no="${r.id}">Keep it</button></span>` : ""
+  };
+}
+
+/* ---- columns, on a wide screen ----
+   The user's own order and widths, on this device. Every line and the
+   header share one grid template, so they always line up; Delete is a
+   fixed last column of its own. */
+const COLS = {
+  company: { label: "Company", w: 190 }, role: { label: "Role", w: null },   /* null: takes the room left */
+  src: { label: "Source", w: 140 }, time: { label: "Time", w: 76 },
+  verdict: { label: "Verdict", w: 64 }, hm: { label: "HM", w: 120 }, mail: { label: "Mail", w: 44 }
+};
+const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "hm", "mail"];
+const MIN_W = 40, DEL_W = 52, GAP = 14, KEY_COLS = "shsf-targets-cols";
+let cols = { order: [...DEFAULT_ORDER], w: {} };
+try {
+  const c = JSON.parse(localStorage.getItem(KEY_COLS) || "null");
+  if (c && Array.isArray(c.order) && c.order.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => c.order.includes(k))) cols.order = c.order;
+  if (c && c.w && typeof c.w === "object") for (const k of DEFAULT_ORDER) if (Number.isFinite(c.w[k])) cols.w[k] = Math.max(MIN_W, Math.round(c.w[k]));
+} catch (e) {}
+const saveCols = () => { try { localStorage.setItem(KEY_COLS, JSON.stringify(cols)); } catch (e) {} };
+const phone = matchMedia("(max-width:760px)");
+/* HM stays narrow while no role has one. */
+const hasHm = () => roles.some((r) => r.hm_person_id && people[r.hm_person_id] != null);
+const widthOf = (k) => (k in cols.w ? cols.w[k] : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W) : COLS[k].w);
+function applyCols() {
+  const ws = cols.order.map(widthOf);
+  listEl.style.setProperty("--tg-cols", ws.map((w) => (w == null ? `minmax(${MIN_W}px,1fr)` : w + "px")).join(" ") + ` ${DEL_W}px`);
+  /* Wider than the page: the page scrolls sideways rather than squeeze. */
+  listEl.style.minWidth = phone.matches ? "" : ws.reduce((a, w) => a + (w == null ? MIN_W : w), 0) + DEL_W + GAP * cols.order.length + "px";
+}
+function head() {
+  return `<div class="tg-head" role="row">${cols.order.map((k) =>
+    `<span class="tg-h${dragKey === k ? " dragging" : ""}" data-col="${k}"><span class="tg-hl" data-tg-drag="${k}">${COLS[k].label}</span><i class="tg-grip" data-tg-grip="${k}" aria-hidden="true"></i></span>`).join("")}<span class="tg-h"></span></div>`;
+}
+function wideLine(r) {
+  const x = parts(r);
+  const cell = {
+    company: `<span class="tg-c tg-cc" data-col="company">${logo(r)}<span class="tg-co">${esc(r.company)}</span></span>`,
+    role: `<span class="tg-c tg-rc" data-col="role">${x.title}</span>`,
+    src: `<span class="tg-c tg-src" data-col="src">${esc(x.src)}</span>`,
+    time: `<span class="tg-c tg-time" data-col="time">${esc(x.time)}</span>`,
+    verdict: `<span class="tg-c tg-vc" data-col="verdict">${x.verdict}</span>`,
+    hm: `<span class="tg-c tg-hmc" data-col="hm">${x.hm}</span>`,
+    mail: `<span class="tg-c tg-mc" data-col="mail">${x.mail}</span>`
+  };
+  return `<div class="tg-row wide${x.ask ? " asking" : ""}" role="listitem" data-tg="${r.id}">${cols.order.map((k) => cell[k]).join("")}${x.del}${x.ask}</div>`;
+}
+/* On a phone: the line as it was, time and source under the title. */
+function line(r) {
+  const { src, time, title, verdict, hm, mail, del, ask } = parts(r);
   return `<div class="tg-row${ask ? " asking" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
    <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}${src ? `<span class="tg-src">${esc(src)}</span>` : ""}</span>
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
-   <button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>
-   <span class="tg-hmc">${hm}</span>${mail}<button class="tg-del" data-tg-del="${r.id}">Delete</button>${ask}</div>`;
+   ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
 }
 /* Newest day first; inside a day 冲, 待定, none, 不冲, each newest first. */
 const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
@@ -146,12 +200,14 @@ const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear()
 const ordered = () => [...roles].sort((a, b) =>
   dayStart(at(b)) - dayStart(at(a)) || (RANK[a.verdict || ""] ?? 2) - (RANK[b.verdict || ""] ?? 2) || at(b) - at(a) || b.id - a.id);
 function draw() {
-  let out = "", last = null;
+  const wide = !phone.matches;
+  let out = wide ? head() : "", last = null;
   for (const r of ordered()) {
     const t = r.received_at || r.created_at, k = dayKey(t);
     if (k !== last) { out += `<div class="tg-day" role="presentation">${esc(dayLabel(t))}</div>`; last = k; }
-    out += line(r);
+    out += wide ? wideLine(r) : line(r);
   }
+  applyCols();
   listEl.innerHTML = out;
   /* A logo that does not load is the initials. */
   listEl.querySelectorAll(".tg-logo img").forEach((img) => {
@@ -160,6 +216,54 @@ function draw() {
     if (img.complete && !img.naturalWidth) fall();
   });
 }
+
+/* ---- moving and sizing columns, from the header ----
+   A label dragged past the middle of its neighbour swaps with it, and
+   every line follows at once. An edge dragged sets that column's width;
+   a double click on it gives the column its own width back. */
+let dragKey = null;
+phone.addEventListener("change", () => { if (shown()) draw(); });
+main.addEventListener("pointerdown", (ev) => {
+  const grip = ev.target.closest("[data-tg-grip]");
+  const lab = !grip && ev.target.closest("[data-tg-drag]");
+  if ((!grip && !lab) || ev.button !== 0) return;
+  ev.preventDefault();
+  const x0 = ev.clientX;
+  let move, moved = false;
+  if (grip) {
+    const k = grip.dataset.tgGrip, w0 = grip.parentNode.getBoundingClientRect().width;
+    document.body.classList.add("tg-sizing");
+    move = (e) => { cols.w[k] = Math.max(MIN_W, Math.round(w0 + e.clientX - x0)); applyCols(); };
+  } else {
+    const k = lab.dataset.tgDrag;
+    move = (e) => {
+      if (!moved && Math.abs(e.clientX - x0) < 4) return;
+      if (!moved) { moved = true; dragKey = k; document.body.classList.add("tg-moving"); draw(); }
+      const i = cols.order.indexOf(k);
+      const cell = (j) => listEl.querySelector(`.tg-head .tg-h[data-col="${cols.order[j]}"]`);
+      const mid = (el) => { const r = el.getBoundingClientRect(); return r.left + r.width / 2; };
+      let j = i;
+      if (i + 1 < cols.order.length && e.clientX > mid(cell(i + 1))) j = i + 1;
+      else if (i > 0 && e.clientX < mid(cell(i - 1))) j = i - 1;
+      if (j !== i) { cols.order.splice(i, 1); cols.order.splice(j, 0, k); draw(); }
+    };
+  }
+  const up = () => {
+    document.removeEventListener("pointermove", move);
+    document.removeEventListener("pointerup", up);
+    document.removeEventListener("pointercancel", up);
+    document.body.classList.remove("tg-sizing", "tg-moving");
+    if (dragKey) { dragKey = null; draw(); }
+    saveCols();
+  };
+  document.addEventListener("pointermove", move);
+  document.addEventListener("pointerup", up);
+  document.addEventListener("pointercancel", up);
+});
+main.addEventListener("dblclick", (ev) => {
+  const g = ev.target.closest("[data-tg-grip]"); if (!g) return;
+  delete cols.w[g.dataset.tgGrip]; saveCols(); applyCols();
+});
 
 /* ---- clicks ---- */
 main.addEventListener("click", async (ev) => {

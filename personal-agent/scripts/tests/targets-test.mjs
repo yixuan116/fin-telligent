@@ -52,12 +52,22 @@ try{
  await p.clickOn('[data-targets]');await wait(1200);
  check("Targets open, its own area only",await ev(p,`document.body.classList.contains('targets-open')&&getComputedStyle(document.querySelector('#tg-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'`));
  check("title and the serif-italic line",await ev(p,`document.querySelector('.tg-title').textContent==='Targets'&&document.querySelector('.tg-sub').textContent==='先瞄准，再出手'&&getComputedStyle(document.querySelector('.tg-sub')).fontStyle==='italic'`));
- const lines=await ev(p,`[...document.querySelectorAll('.tg-list > *')].map(e=>e.classList.contains('tg-day')?'#'+e.textContent:e.querySelector('.tg-co').textContent)`);
+ const lines=await ev(p,`[...document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')].map(e=>e.classList.contains('tg-day')?'#'+e.textContent:e.querySelector('.tg-co').textContent)`);
  check("days newest first, with Today and Yesterday dividers",lines[0]==="#Today"&&lines[5]==="#Yesterday"&&lines[6]==="Globex"&&lines[7].startsWith("#")&&lines[8]==="Initech Labs",lines);
  check("inside a day: 冲, 待定, none, 不冲",JSON.stringify(lines.slice(1,5))==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',lines);
  check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
- const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > *')){if(e.classList.contains('tg-day')){if(on)break;on=e.textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
- const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > *')){if(e.classList.contains('tg-day')){prev=-1;continue}const r=R[e.querySelector('.tg-v').textContent];if(r<prev)ok=false;prev=r}return ok})()`);
+ // the header and its columns, by default
+ const order=()=>ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.textContent)`);
+ check("a header above the first day, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","HM","Mail"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-day')`),await order());
+ const bgc=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--bg)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
+ check("header pinned, on the page background, small muted labels",await ev(p,`(()=>{const h=document.querySelector('.tg-head'),cs=getComputedStyle(h),l=getComputedStyle(h.querySelector('.tg-hl')),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return cs.position==='sticky'&&cs.top==='0px'&&cs.backgroundColor==='${bgc}'&&l.color===t.color&&l.fontSize===t.fontSize})()`));
+ const aligned=()=>ev(p,`(()=>{const H={};document.querySelectorAll('.tg-head .tg-h[data-col]').forEach(h=>{const r=h.getBoundingClientRect();H[h.dataset.col]=[r.left,r.width]});return [...document.querySelectorAll('.tg-row')].every(r=>[...r.querySelectorAll('[data-col]')].every(c=>{const b=c.getBoundingClientRect();return Math.abs(b.left-H[c.dataset.col][0])<1&&Math.abs(b.width-H[c.dataset.col][1])<1}))})()`);
+ check("every line lines up with the header",await aligned());
+ const gapVM=()=>ev(p,`(()=>{const r=document.querySelector('.tg-row');const v=r.querySelector('[data-col=verdict]').getBoundingClientRect(),m=r.querySelector('[data-col=mail]').getBoundingClientRect();return Math.round(m.left-v.right)})()`);
+ const g0=await gapVM();
+ check("no HM yet: HM at its minimum, a small gap from Verdict to Mail",g0<=40+2*14+1&&(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===40,g0);
+ const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
+ const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){prev=-1;continue}const r=R[e.querySelector('.tg-v').textContent];if(r<prev)ok=false;prev=r}return ok})()`);
  check("within every day, 冲 lines above 待定 and 不冲",await ranked());
  // a click moves the line at once
  const ap=()=>`.tg-row[data-tg="${ids["Acme Robotics"]}"] .tg-v`;
@@ -68,10 +78,10 @@ try{
  await wait(700);await p.clickOn(ap());await wait(700);await p.clickOn(ap());await wait(900);
  check("back to none, back to its place",JSON.stringify(await today())==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',await today());
  // the source tag
- const tags=await ev(p,`Object.fromEntries([...document.querySelectorAll('.tg-row')].map(r=>[r.querySelector('.tg-co').textContent,r.querySelector('.tg-what .tg-src')?.textContent??null]))`);
+ const tags=await ev(p,`Object.fromEntries([...document.querySelectorAll('.tg-row')].map(r=>[r.querySelector('.tg-co').textContent,r.querySelector('.tg-src')?.textContent??null]))`);
  check("each line shows its source tag",tags["Acme Robotics"]==="Gmail · LinkedIn"&&tags["Pied Piper"]==="Gmail · Wellfound"&&tags["Umbrella"]==="Gmail · Greenhouse"&&tags["Globex"]==="Gmail · Greenhouse"&&tags["Initech Labs"]==="Gmail · Wellfound",tags);
  check("no platform: the source alone",tags["Hooli"]==="Gmail",tags);
- check("tag right after the title, in the time's grey and size",await ev(p,`(()=>{const r=document.querySelector('.tg-row');const s=r.querySelector('.tg-what .tg-src'),t=r.querySelector('.tg-time'),cs=getComputedStyle(s),ct=getComputedStyle(t);return s.previousElementSibling.classList.contains('tg-role')&&cs.color===ct.color&&cs.fontSize===ct.fontSize})()`));
+ check("tag right after the title, in the time's grey and size",await ev(p,`(()=>{const r=document.querySelector('.tg-row');const s=r.querySelector('.tg-src'),t=r.querySelector('.tg-time'),cs=getComputedStyle(s),ct=getComputedStyle(t);return s.previousElementSibling.classList.contains('tg-rc')&&cs.color===ct.color&&cs.fontSize===ct.fontSize})()`));
  check("every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  const row=id=>`.tg-row[data-tg="${id}"]`;
  check("no domain: initials on a grey tile",await ev(p,`(()=>{const l=document.querySelector('${row(ids.Globex)} .tg-logo');return !l.querySelector('img')&&l.querySelector('.tg-ini').textContent==='G'})()`));
@@ -115,7 +125,7 @@ try{
  const hb=await ev(p,`(()=>{const e=document.querySelector('${hrow}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/3,y:r.y+r.height/2}})()`);
  await p.mouse("mouseMoved",hb.x,hb.y);await wait(150);
  const coral=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--f-coral)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
- check("hovering the row shows a red Delete at the end",await ev(p,`(()=>{const d=document.querySelector('${hrow} .tg-del'),cs=getComputedStyle(d);return cs.opacity==='1'&&cs.color==='${coral}'&&d.textContent==='Delete'&&!d.nextElementSibling&&d.previousElementSibling.classList.contains('tg-mail')})()`));
+ check("hovering the row shows a red Delete at the end",await ev(p,`(()=>{const d=document.querySelector('${hrow} .tg-del'),cs=getComputedStyle(d);return cs.opacity==='1'&&cs.color==='${coral}'&&d.textContent==='Delete'&&!d.nextElementSibling&&!!d.parentNode.querySelector('.tg-mc .tg-mail')})()`));
  await ev(p,`window.__dlg=0;window.confirm=window.alert=window.prompt=()=>{__dlg++;return true};true`);
  await p.clickOn(`${hrow} .tg-del`);await wait(200);
  check("Delete asks once, in the page",await ev(p,`!!document.querySelector('${hrow} .tg-ask .tg-yes')&&!!document.querySelector('${hrow} .tg-ask .tg-no')&&__dlg===0`));
@@ -136,11 +146,47 @@ try{
  await p.clickOn(`${row(ids["Acme Robotics"])} .tg-hm`);await wait(2500);
  check("clicking the HM opens Sweet Spot, Org chart, that person",await ev(p,`document.body.classList.contains('pipe-open')&&!document.body.classList.contains('targets-open')&&!!document.querySelector('#pipe-canvas .otree,#pipe-canvas .olane')&&document.querySelector('#pppanel')?.classList.contains('open')&&document.querySelector('[data-pipe]').getAttribute('aria-selected')==='true'&&document.querySelector('[data-targets]').getAttribute('aria-selected')==='false'`));
  await p.key("Escape");await wait(300);await p.clickOn('[data-pp=view][data-v=table]');await wait(400);
+ // columns: move Source before Role, size Company, reload, reset
+ await p.clickOn('[data-targets]');await wait(1200);
+ check("with an HM, the HM column takes its own width",(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===120);
+ const hc=k=>ev(p,`(()=>{const r=document.querySelector('.tg-head .tg-h[data-col="${k}"] .tg-hl').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,l:r.x}})()`);
+ const srcAt=await hc("src"),roleAt=await hc("role");
+ await p.drag({x:srcAt.x,y:srcAt.y},{x:roleAt.l+4,y:roleAt.y});await wait(400);
+ check("dragging Source before Role moves the header",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","HM","Mail"]',await order());
+ check("and the column in every line",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>JSON.stringify([...r.querySelectorAll('[data-col]')].map(c=>c.dataset.col))==='["company","src","role","time","verdict","hm","mail"]')`)&&await aligned());
+ check("Delete still last, not a header column",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>r.querySelector('.tg-del')===r.lastElementChild||r.querySelector('.tg-del').nextElementSibling.classList.contains('tg-ask'))&&!document.querySelector('.tg-head [data-tg-drag=del]')`));
+ const cw=()=>ev(p,`Math.round(document.querySelector('.tg-head .tg-h[data-col=company]').getBoundingClientRect().width)`);
+ const w0=await cw();
+ const grip=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=company]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await p.drag(grip,{x:grip.x+70,y:grip.y});await wait(300);
+ const w1=await cw();
+ check("dragging the edge widens the column",w0===190&&Math.abs(w1-260)<=2,{w0,w1});
+ check("every line follows the new width",await aligned());
+ await p.drag({x:grip.x+70,y:grip.y},{x:grip.x-400,y:grip.y});await wait(300);
+ check("narrowest is about 40px, text cut with an ellipsis",(await cw())===40&&await ev(p,`(()=>{const c=document.querySelector('.tg-row [data-col=company] .tg-co'),cs=getComputedStyle(c);return cs.textOverflow==='ellipsis'&&c.scrollWidth>c.clientWidth})()`));
+ const gn=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=company]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await p.drag(gn,{x:gn.x+220,y:gn.y});await wait(300);
+ const w2=await cw();
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ check("order and width survive a reload",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","HM","Mail"]'&&(await cw())===w2&&w2>190,{o:await order(),w2,now:await cw()});
+ const gr2=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=company]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await p.click(gr2.x,gr2.y,{count:2});await wait(300);
+ check("a double click on the edge resets that column",(await cw())===190&&await aligned());
+ check("every line the same height, with the header",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
+ await p.shot(SP+"/targets-desk.png");
+ // the header stays at the top while the list scrolls
+ const OLD=Array.from({length:30},(_,i)=>({company:`Old Co ${i}`,title:`Analyst ${i}`,received_at:now-(10+i)*DAY,source:"Gmail",platform:"LinkedIn"}));
+ await imp(OLD);await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ await ev(p,`document.querySelector('#tg-canvas').scrollTop=600;true`);await wait(200);
+ check("the header stays pinned while the list scrolls",await ev(p,`(()=>{const m=document.querySelector('#tg-canvas'),h=document.querySelector('.tg-head').getBoundingClientRect(),c=m.getBoundingClientRect();return m.scrollTop>0&&Math.abs(h.top-c.top)<2&&document.elementFromPoint(h.left+60,h.top+h.height/2).closest('.tg-head')!==null})()`));
+ await ev(p,`document.querySelector('#tg-canvas').scrollTop=0;true`);
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
  check("phone: the source tag sits with the time",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const s2=r.querySelector('.tg-time .tg-src2');return getComputedStyle(r.querySelector('.tg-what .tg-src')).display==='none'&&getComputedStyle(s2).display!=='none'&&r.querySelector('.tg-time').textContent.endsWith('Gmail · LinkedIn')})()`));
  check("phone: Delete always shown",await ev(p,`[...document.querySelectorAll('.tg-row .tg-del')].every(d=>getComputedStyle(d).opacity==='1'&&d.getBoundingClientRect().right<=391&&d.getBoundingClientRect().width>0)`));
+ check("phone: no header, no dragging",await ev(p,`!document.querySelector('.tg-head')&&!document.querySelector('[data-tg-grip],[data-tg-drag]')`));
  check("phone: every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-phone.png");
  // Calendar and Sweet Spot as they were
