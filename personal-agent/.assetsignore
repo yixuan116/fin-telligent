@@ -2,6 +2,7 @@
 worker.js
 pipeline/server/
 thought/server/
+targets/server/
 thought/vendor/README.md
 wrangler.toml
 schema.sql

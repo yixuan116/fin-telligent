@@ -34,7 +34,7 @@ rm -rf $RUN && mkdir -p $RUN/dev
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
 print -r -- 'name = "personal-agent-test"
 main = "worker.js"
@@ -54,6 +54,10 @@ database_id = "00000000-0000-0000-0000-000000000002"
 binding = "THOUGHT_DB"
 database_name = "a-y-thought"
 database_id = "00000000-0000-0000-0000-000000000003"
+[[d1_databases]]
+binding = "TARGETS_DB"
+database_name = "a-y-targets"
+database_id = "00000000-0000-0000-0000-000000000004"
 [vars]
 ADMIN_INVITES = "yixuan,yixuan-mac,yixuan-ipad"
 [[r2_buckets]]
@@ -70,6 +74,9 @@ d1() { (cd $RUN/dev && $W d1 execute $1 --local --persist-to $RUN/wr "${@:2}" >/
 d1 personal-agent-db --file $P/schema.sql
 d1 a-y-pipeline --file $P/pipeline/server/schema.sql
 d1 a-y-thought --file $P/thought/server/schema.sql
+d1 a-y-targets --file $P/targets/server/schema.sql
+# Targets' write token, for this local server only.
+print -r -- 'TARGETS_WRITE_TOKEN=test-targets-token' > $RUN/dev/.dev.vars
 hash() { printf %s $1 | shasum -a 256 | cut -d' ' -f1 }
 d1 personal-agent-db --command "INSERT INTO invites (token_hash, user_id, label, created_at) VALUES ('$(hash ADMINTOKEN)', '$TEST_USER', 'yixuan-mac', 1), ('$(hash ALEXTOKEN)', '$TEST_USER', 'alex-phone', 1)"
 node $T/fixtures/state.mjs $TEST_USER > $RUN/state.sql
@@ -119,6 +126,8 @@ run found-test
 load_state; run launch-test
 # Links in page blocks: the fixture's Key Materials page.
 load_state; run link-test
+# Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
+load_state; run targets-test
 
 print "\n== results"
 print -l $RESULTS

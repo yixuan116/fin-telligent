@@ -35,6 +35,14 @@ binding = "THOUGHT_DB"
 database_name = "a-y-thought"
 database_id = "32287a9f-ed19-4c9e-98df-41d43f11abfd"
 
+# Targets (admin only): roles from job alerts, in a database of their own.
+# Claude writes through /api/targets/import with the TARGETS_WRITE_TOKEN
+# secret. See targets/server/api.js.
+[[d1_databases]]
+binding = "TARGETS_DB"
+database_name = "a-y-targets"
+database_id = "b88163f9-5577-4fd0-9529-788109353b8a"
+
 # Train of Thought page summaries: Workers AI, on Cloudflare's own network,
 # so no key and no region. Only thought/server/reader.js calls it.
 [ai]

@@ -13,6 +13,7 @@
 
 import { pipeline, backupPipeline } from "./pipeline/server/api.js";
 import { thought, backupThought } from "./thought/server/api.js";
+import { targets, targetsImport, backupTargets } from "./targets/server/api.js";
 
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
@@ -234,11 +235,16 @@ export default {
 
     if (url.pathname === "/join") return join(request, env, url);
 
+    /* Claude's write path for Targets: a bearer token, checked there, in
+       place of a session. Only this one route. */
+    if (url.pathname === "/api/targets/import") return targetsImport(request, env);
+
     if (url.pathname.startsWith("/api/")) {
       const userId = await userFor(request, env);
       if (!userId) return json({ error: "no session" }, 401);
       if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) return pipeline(request, env, url);
       if (url.pathname === "/api/thought" || url.pathname.startsWith("/api/thought/")) return thought(request, env, url, userId);
+      if (url.pathname === "/api/targets" || url.pathname.startsWith("/api/targets/")) return targets(request, env, url);
 
       if (url.pathname === "/api/state") {
         if (request.method === "GET") return getState(userId, env);
@@ -269,5 +275,6 @@ export default {
     ctx.waitUntil(backup(env));
     ctx.waitUntil(backupPipeline(env));
     ctx.waitUntil(backupThought(env));
+    ctx.waitUntil(backupTargets(env));
   }
 };
