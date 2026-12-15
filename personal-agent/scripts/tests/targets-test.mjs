@@ -70,7 +70,7 @@ try{
  check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
  // the header and its columns, by default
  const order=()=>ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.textContent)`);
- check("a header above the first day, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","HM","Mail"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-day')`),await order());
+ check("a header above the first day, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","Mail","HM"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-day')`),await order());
  const bgc=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--bg)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
  check("header pinned, on the page background, small muted labels",await ev(p,`(()=>{const h=document.querySelector('.tg-head'),cs=getComputedStyle(h),l=getComputedStyle(h.querySelector('.tg-hl')),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return cs.position==='sticky'&&cs.top==='0px'&&cs.backgroundColor==='${bgc}'&&l.color===t.color&&l.fontSize===t.fontSize})()`));
  const aligned=()=>ev(p,`(()=>{const H={};document.querySelectorAll('.tg-head .tg-h[data-col]').forEach(h=>{const r=h.getBoundingClientRect();H[h.dataset.col]=[r.left,r.width]});return [...document.querySelectorAll('.tg-row')].every(r=>[...r.querySelectorAll('[data-col]')].every(c=>{const b=c.getBoundingClientRect();return Math.abs(b.left-H[c.dataset.col][0])<1&&Math.abs(b.width-H[c.dataset.col][1])<1}))})()`);
@@ -164,8 +164,8 @@ try{
  const hc=k=>ev(p,`(()=>{const r=document.querySelector('.tg-head .tg-h[data-col="${k}"] .tg-hl').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,l:r.x}})()`);
  const srcAt=await hc("src"),roleAt=await hc("role");
  await p.drag({x:srcAt.x,y:srcAt.y},{x:roleAt.l+4,y:roleAt.y});await wait(400);
- check("dragging Source before Role moves the header",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","HM","Mail"]',await order());
- check("and the column in every line",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>JSON.stringify([...r.querySelectorAll('[data-col]')].map(c=>c.dataset.col))==='["company","src","role","time","verdict","hm","mail"]')`)&&await aligned());
+ check("dragging Source before Role moves the header",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail","HM"]',await order());
+ check("and the column in every line",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>JSON.stringify([...r.querySelectorAll('[data-col]')].map(c=>c.dataset.col))==='["company","src","role","time","verdict","mail","hm"]')`)&&await aligned());
  check("Delete still last, not a header column",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>r.querySelector('.tg-del')===r.lastElementChild||r.querySelector('.tg-del').nextElementSibling.classList.contains('tg-ask'))&&!document.querySelector('.tg-head [data-tg-drag=del]')`));
  const cw=()=>ev(p,`Math.round(document.querySelector('.tg-head .tg-h[data-col=company]').getBoundingClientRect().width)`);
  const w0=await cw();
@@ -181,7 +181,7 @@ try{
  const w2=await cw();
  await p.goto(`${B}/`);await wait(2500);
  await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
- check("order and width survive a reload",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","HM","Mail"]'&&(await cw())===w2&&w2>190,{o:await order(),w2,now:await cw()});
+ check("order and width survive a reload",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail","HM"]'&&(await cw())===w2&&w2>190,{o:await order(),w2,now:await cw()});
  const gr2=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=company]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
  await p.click(gr2.x,gr2.y,{count:2});await wait(300);
  check("a double click on the edge resets that column",(await cw())===190&&await aligned());
@@ -272,6 +272,36 @@ try{
  const mc3=st3.find(r=>r.company==="Maybe Co"),mt3=st3.find(r=>r.company==="Maybe Two");
  check("a later import does not override a manual choice",mc3.applied_match==="exact"&&mc3.applied_at==="2026-12-03"&&mt3.applied_at===null&&mt3.applied_match===null,{r9,mc3,mt3});
  check("rows from before the migration still render",await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Legacy Co');return !!r&&!r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&r.querySelector('.tg-src').textContent==='Gmail · LinkedIn'})()`));
+ // Verdict never cuts a tag
+ const Y=new Date().getFullYear(),nov28=new Date(Y,10,28).toLocaleDateString(undefined,{month:"short",day:"numeric"}),aug15=new Date(Y,7,15).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+ await imp([{company:"Nov Co",title:"Controller",received_at:now-30000,applied_at:`${Y}-11-28`,applied_match:"exact",source:"Gmail"},{company:"Adyen",title:"Finance Manager",received_at:now-20000,applied_at:`${Y}-08-15`,applied_match:"maybe",source:"Gmail",platform:"LinkedIn"}]);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const full=co=>ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent===${JSON.stringify(co)});if(!r)return null;const c=r.querySelector('[data-col=verdict]').getBoundingClientRect(),t=r.querySelector('.tg-at'),tb=t.getBoundingClientRect(),l=t.querySelector('.tg-atl'),am=t.querySelector('.tg-am');const inside=b=>b.left>=c.left-0.5&&b.right<=c.right+0.5&&b.width>0;return {text:l.textContent,cut:l.scrollWidth>l.clientWidth,inside:inside(tb)&&(!am||inside(am.getBoundingClientRect()))}})()`);
+ const nv=await full("Nov Co"),ad=await full("Adyen");
+ check(`"已投 · ${nov28}" shows in full, no ellipsis`,nv&&nv.text===`已投 · ${nov28}`&&!nv.cut&&nv.inside,nv);
+ check(`"可能已投 · ${aug15}" with 是 / 不是 shows in full`,ad&&ad.text===`可能已投 · ${aug15}`&&!ad.cut&&ad.inside,ad);
+ const widest=()=>ev(p,`Math.max(...[...document.querySelectorAll('.tg-row.wide [data-col=verdict] > *')].map(e=>Math.ceil(e.getBoundingClientRect().width)))`);
+ const vw=()=>ev(p,`Math.round(document.querySelector('.tg-head .tg-h[data-col=verdict]').getBoundingClientRect().width)`);
+ const vg=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=verdict]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await p.drag(vg,{x:vg.x-300,y:vg.y});await wait(300);
+ const wv=await widest(),vNow=await vw();
+ check("dragging Verdict narrower stops at the widest tag",Math.abs(vNow-wv)<=1&&wv>=100&&!(await full("Adyen")).cut&&(await full("Adyen")).inside&&(await full("Nov Co")).inside,{vNow,wv});
+ check("default order ends with Mail, HM, then Delete",JSON.stringify((await order()).slice(-2))==='["Mail","HM"]'&&await ev(p,`[...document.querySelectorAll('.tg-row.wide')].every(r=>{const c=[...r.querySelectorAll('[data-col]')].map(x=>x.dataset.col);return c.at(-2)==='mail'&&c.at(-1)==='hm'&&r.querySelector('[data-col=hm]').nextElementSibling===r.querySelector('.tg-del')})`));
+ await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen');r.scrollIntoView({block:'center'});return true})()`);
+ const adb=await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen').getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
+ await p.mouse("mouseMoved",adb.x,adb.y);await wait(150);
+ await p.shot(SP+"/targets-applied.png");
+ // a layout saved under the old key gives way once to the new default
+ await ev(p,`localStorage.removeItem('shsf-targets-cols2');localStorage.setItem('shsf-targets-cols',JSON.stringify({order:["hm","company","role","src","time","verdict","mail"],w:{company:222,verdict:41}}));true`);
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ const mig=await ev(p,`({o:[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col),cw:Math.round(document.querySelector('.tg-head .tg-h[data-col=company]').getBoundingClientRect().width),old:localStorage.getItem('shsf-targets-cols'),neu:JSON.parse(localStorage.getItem('shsf-targets-cols2')||'null')})`);
+ check("an old saved order is replaced by the new default, its widths kept but Verdict's",JSON.stringify(mig.o)==='["company","role","src","time","verdict","mail","hm"]'&&mig.cw===222&&mig.old===null&&mig.neu&&!('verdict' in mig.neu.w)&&(await vw())>=(await widest())-1,mig);
+ await ev(p,`localStorage.setItem('shsf-targets-cols2',JSON.stringify({order:["role","company","src","time","verdict","mail","hm"],w:{}}));localStorage.setItem('shsf-targets-cols',JSON.stringify({order:["hm","company","role","src","time","verdict","mail"],w:{}}));true`);
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ check("only once: an order saved after that stays",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col)`))==='["role","company","src","time","verdict","mail","hm"]');
+ await ev(p,`localStorage.removeItem('shsf-targets-cols2');localStorage.removeItem('shsf-targets-cols');true`);
  await imp([{company:"Maybe Three",title:"Lead",applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"}]);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
  const id3=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Maybe Three").id;

@@ -166,23 +166,43 @@ const COLS = {
   src: { label: "Source", w: 140 }, time: { label: "Time", w: 76 },
   verdict: { label: "Verdict", w: 64 }, hm: { label: "HM", w: 120 }, mail: { label: "Mail", w: 44 }
 };
-const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "hm", "mail"];
-const MIN_W = 40, DEL_W = 52, GAP = 14, KEY_COLS = "shsf-targets-cols";
+const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "mail", "hm"];
+/* The saved layout's key. -cols2 came with HM moving to the end: a layout
+   saved under the old key gives up its order once, and keeps its widths
+   except Verdict's, which now fits its tags by itself. */
+const MIN_W = 40, DEL_W = 52, GAP = 14, KEY_COLS = "shsf-targets-cols2", OLD_KEY_COLS = "shsf-targets-cols";
 let cols = { order: [...DEFAULT_ORDER], w: {} };
 try {
+  const keepW = (c, skip) => { if (c && c.w && typeof c.w === "object") for (const k of DEFAULT_ORDER) if (k !== skip && Number.isFinite(c.w[k])) cols.w[k] = Math.max(MIN_W, Math.round(c.w[k])); };
   const c = JSON.parse(localStorage.getItem(KEY_COLS) || "null");
-  if (c && Array.isArray(c.order) && c.order.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => c.order.includes(k))) cols.order = c.order;
-  if (c && c.w && typeof c.w === "object") for (const k of DEFAULT_ORDER) if (Number.isFinite(c.w[k])) cols.w[k] = Math.max(MIN_W, Math.round(c.w[k]));
+  if (c) {
+    if (Array.isArray(c.order) && c.order.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => c.order.includes(k))) cols.order = c.order;
+    keepW(c);
+  } else {
+    const old = JSON.parse(localStorage.getItem(OLD_KEY_COLS) || "null");
+    if (old) { keepW(old, "verdict"); localStorage.setItem(KEY_COLS, JSON.stringify(cols)); localStorage.removeItem(OLD_KEY_COLS); }
+  }
 } catch (e) {}
 const saveCols = () => { try { localStorage.setItem(KEY_COLS, JSON.stringify(cols)); } catch (e) {} };
 const phone = matchMedia("(max-width:760px)");
 /* HM stays narrow while no role has one. */
 const hasHm = () => roles.some((r) => r.hm_person_id && people[r.hm_person_id] != null);
-/* Verdict widens for the applied tags while any line has one. */
-const hasApplied = () => roles.some((r) => r.applied_at);
-const widthOf = (k) => (k in cols.w ? cols.w[k]
-  : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W)
-  : k === "verdict" && hasApplied() ? 156 : COLS[k].w);
+/* Verdict never cuts what it shows: at least as wide as its widest tag
+   (a pill, or 已投 / 可能已投 with the date and 是 / 不是), measured on
+   each draw. A narrower width, set or dragged, is raised to fit. */
+let vNeed = 0;
+const widthOf = (k) => {
+  const w = k in cols.w ? cols.w[k] : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W) : COLS[k].w;
+  return k === "verdict" ? Math.max(w, vNeed) : w;
+};
+function measureVerdict() {
+  if (phone.matches || !main.offsetParent) return;
+  let need = 0;
+  listEl.querySelectorAll(".tg-row.wide [data-col=verdict] > *").forEach((e) => { need = Math.max(need, Math.ceil(e.getBoundingClientRect().width)); });
+  if (need !== vNeed) { vNeed = need; applyCols(); }
+}
+/* The tags' width is known for sure once the fonts are in. */
+if (document.fonts) document.fonts.ready.then(() => { if (shown()) measureVerdict(); });
 function applyCols() {
   const ws = cols.order.map(widthOf);
   listEl.style.setProperty("--tg-cols", ws.map((w) => (w == null ? `minmax(${MIN_W}px,1fr)` : w + "px")).join(" ") + ` ${DEL_W}px`);
@@ -242,6 +262,7 @@ function draw() {
   }
   applyCols();
   listEl.innerHTML = out;
+  measureVerdict();
   /* A logo that does not load is the initials. */
   listEl.querySelectorAll(".tg-logo img").forEach((img) => {
     const fall = () => { const s = img.parentNode; if (s) s.innerHTML = `<span class="tg-ini">${esc(initials(roles.find((x) => x.id === +s.closest(".tg-row").dataset.tg)?.company))}</span>`; };
@@ -266,7 +287,7 @@ main.addEventListener("pointerdown", (ev) => {
   if (grip) {
     const k = grip.dataset.tgGrip, w0 = grip.parentNode.getBoundingClientRect().width;
     document.body.classList.add("tg-sizing");
-    move = (e) => { cols.w[k] = Math.max(MIN_W, Math.round(w0 + e.clientX - x0)); applyCols(); };
+    move = (e) => { cols.w[k] = Math.max(MIN_W, k === "verdict" ? vNeed : 0, Math.round(w0 + e.clientX - x0)); applyCols(); };
   } else {
     const k = lab.dataset.tgDrag;
     move = (e) => {
