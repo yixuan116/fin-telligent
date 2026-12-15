@@ -4,10 +4,13 @@
    left as they were. Starts from an empty a-y-targets. */
 import { launch } from "../cdp.mjs";
 import { rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799", TOKEN="test-targets-token";
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
 let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+/* The local a-y-targets, for what only time can do: a role written days ago. */
+const sql=(q)=>{const out=execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--json","--command",q],{cwd:SP+"/dev",encoding:"utf8",stdio:["ignore","pipe","ignore"]});return JSON.parse(out.slice(out.indexOf("[")))[0].results};
 const imp=(roles,auth=`Bearer ${TOKEN}`)=>fetch(`${B}/api/targets/import`,{method:"POST",headers:{"content-type":"application/json",...(auth?{authorization:auth}:{})},body:JSON.stringify({roles})}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}));
 const now=Date.now(), DAY=86400000;
 const ROLES=[
@@ -36,6 +39,8 @@ const TODAY=[
  {company:"Umbrella",title:"Controller",received_at:now-3*60000,verdict:"hold",source:"Gmail",platform:"Greenhouse"}
 ];
 check("three more roles today",(await imp(TODAY)).body.added===3);
+// Days come from when a role was written in: these were "written" when their email came.
+sql("UPDATE roles SET created_at = received_at WHERE received_at IS NOT NULL");
 const prof=SP+"/chrome-prof-tg";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
 try{
@@ -52,7 +57,7 @@ try{
  await p.clickOn('[data-targets]');await wait(1200);
  check("Targets open, its own area only",await ev(p,`document.body.classList.contains('targets-open')&&getComputedStyle(document.querySelector('#tg-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'`));
  check("title and the serif-italic line",await ev(p,`document.querySelector('.tg-title').textContent==='Targets'&&document.querySelector('.tg-sub').textContent==='先瞄准，再出手'&&getComputedStyle(document.querySelector('.tg-sub')).fontStyle==='italic'`));
- const lines=await ev(p,`[...document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')].map(e=>e.classList.contains('tg-day')?'#'+e.textContent:e.querySelector('.tg-co').textContent)`);
+ const lines=await ev(p,`[...document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')].map(e=>e.classList.contains('tg-day')?'#'+e.querySelector('.tg-dl').textContent:e.querySelector('.tg-co').textContent)`);
  check("days newest first, with Today and Yesterday dividers",lines[0]==="#Today"&&lines[5]==="#Yesterday"&&lines[6]==="Globex"&&lines[7].startsWith("#")&&lines[8]==="Initech Labs",lines);
  check("inside a day: 冲, 待定, none, 不冲",JSON.stringify(lines.slice(1,5))==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',lines);
  check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
@@ -66,7 +71,7 @@ try{
  const gapVM=()=>ev(p,`(()=>{const r=document.querySelector('.tg-row');const v=r.querySelector('[data-col=verdict]').getBoundingClientRect(),m=r.querySelector('[data-col=mail]').getBoundingClientRect();return Math.round(m.left-v.right)})()`);
  const g0=await gapVM();
  check("no HM yet: HM at its minimum, a small gap from Verdict to Mail",g0<=40+2*14+1&&(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===40,g0);
- const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
+ const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.querySelector('.tg-dl').textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
  const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){prev=-1;continue}const r=R[e.querySelector('.tg-v').textContent];if(r<prev)ok=false;prev=r}return ok})()`);
  check("within every day, 冲 lines above 待定 and 不冲",await ranked());
  // a click moves the line at once
@@ -181,6 +186,44 @@ try{
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=600;true`);await wait(200);
  check("the header stays pinned while the list scrolls",await ev(p,`(()=>{const m=document.querySelector('#tg-canvas'),h=document.querySelector('.tg-head').getBoundingClientRect(),c=m.getBoundingClientRect();return m.scrollTop>0&&Math.abs(h.top-c.top)<2&&document.elementFromPoint(h.left+60,h.top+h.height/2).closest('.tg-head')!==null})()`));
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=0;true`);
+ check("grouped by the day a role came in, not by its email",await ev(p,`(()=>{let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day'))day=e.querySelector('.tg-dl').textContent;else if(e.querySelector('.tg-co').textContent==='Old Co 0')return day==='Today'}return false})()`));
+ // Clear a whole day
+ const A={company:"Day A Co",title:"Planner",received_at:now-5*DAY,source:"Gmail",platform:"LinkedIn"},A2={company:"Day A Two",title:"Analyst",received_at:now-5*DAY,source:"Gmail"},Bd={company:"Day B Co",title:"Manager",received_at:now-6*DAY,source:"Gmail"};
+ await imp([A,A2,Bd]);
+ sql(`UPDATE roles SET created_at = ${now-5*DAY} WHERE company IN ('Day A Co','Day A Two'); UPDATE roles SET created_at = ${now-6*DAY} WHERE company = 'Day B Co'`);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const groups=()=>ev(p,`(()=>{const g={};let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){day=e.dataset.day;g[day]=[];}else g[day].push(e.querySelector('.tg-co').textContent)}return g})()`);
+ const g1=await groups();
+ const dayA=Object.keys(g1).find(k=>g1[k].includes("Day A Co")),dayB=Object.keys(g1).find(k=>g1[k].includes("Day B Co"));
+ check("imported on two different days: two groups, by import day",dayA&&dayB&&dayA!==dayB&&JSON.stringify([...g1[dayA]].sort())==='["Day A Co","Day A Two"]'&&JSON.stringify(g1[dayB])==='["Day B Co"]',g1);
+ const label=new Date(now-5*DAY).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+ check("an older day is labelled like Dec 13, with a muted Clear at its end",await ev(p,`(()=>{const d=document.querySelector('.tg-day[data-day="${dayA}"]'),c=d.querySelector('.tg-clear'),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return d.querySelector('.tg-dl').textContent===${JSON.stringify(label)}&&c&&c.textContent==='Clear'&&!c.nextElementSibling&&getComputedStyle(c).color===t.color})()`));
+ const live0=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length;
+ await ev(p,`window.__dlg=0;window.confirm=window.alert=window.prompt=()=>{__dlg++;return true};true`);
+ await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-clear`);await wait(200);
+ check("Clear asks first, in the page",await ev(p,`(()=>{const a=document.querySelector('.tg-day[data-day="${dayA}"] .tg-cask');return a&&a.textContent.startsWith(${JSON.stringify(`Clear 2 roles from ${label}?`)})&&__dlg===0})()`));
+ await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-cno`);await wait(300);
+ check("cancel keeps everything",(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length===live0&&JSON.stringify(await groups())===JSON.stringify(g1));
+ await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-clear`);await wait(200);await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-cyes`);await wait(900);
+ const gc2=await groups(),live1=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
+ check("confirm removes only that day, in place",!(dayA in gc2)&&JSON.stringify(gc2[dayB])==='["Day B Co"]'&&live1.length===live0-2&&!live1.some(r=>r.company.startsWith("Day A")),{gc2,n:live1.length,live0});
+ check("the other days untouched",Object.keys(g1).filter(k=>k!==dayA).every(k=>JSON.stringify(g1[k])===JSON.stringify(gc2[k])));
+ check("cleared roles are soft-deleted, still in the table",sql("SELECT COUNT(*) n FROM roles WHERE company LIKE 'Day A%' AND deleted_at IS NOT NULL")[0].n===2);
+ const r7=await imp([A,A2]);
+ check("a re-import of a cleared role does not bring it back",r7.body.added===0&&r7.body.skipped===2&&!(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.company.startsWith("Day A")),r7);
+ check("still no browser dialog",await ev(p,`__dlg===0`));
+ check("Clear is for an admin session only",(await fetch(`${B}/api/targets/clear`,{method:"POST",headers:{"content-type":"application/json"},body:'{"ids":[1]}'})).status===401);
+ // the daily job: expiry after the backup
+ await imp([{company:"Expire Old",title:"T31",source:"Gmail"},{company:"Expire Young",title:"T29",source:"Gmail"}]);
+ sql(`UPDATE roles SET created_at = ${Date.now()-31*DAY} WHERE company = 'Expire Old'; UPDATE roles SET created_at = ${Date.now()-29*DAY} WHERE company = 'Expire Young'`);
+ const before31=sql("SELECT COUNT(*) n FROM roles WHERE deleted_at IS NULL")[0].n;
+ const sch=await fetch(`${B}/__scheduled?cron=17+11+*+*+*`);await wait(2500);
+ const ex=sql("SELECT company, deleted_at FROM roles WHERE company LIKE 'Expire%' ORDER BY company");
+ check("the daily job soft-deletes a role written 31 days ago, keeps one from 29",sch.ok&&ex.length===2&&ex[0].company==="Expire Old"&&ex[0].deleted_at!==null&&ex[1].company==="Expire Young"&&ex[1].deleted_at===null,ex);
+ check("and nothing else",sql("SELECT COUNT(*) n FROM roles WHERE deleted_at IS NULL")[0].n===before31-1);
+ const r8=await imp([{company:"Expire Old",title:"T31"}]);
+ check("an expired role is not recreated",r8.body.added===0&&r8.body.skipped===1,r8);
+ check("a backup by hand does not expire",(await ev(p,`fetch('/api/targets/backup',{method:'POST'}).then(r=>r.json())`)).expired===0);
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));

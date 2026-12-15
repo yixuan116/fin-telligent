@@ -17,6 +17,14 @@ body.targets-open .ticker{display:block!important;height:0;visibility:hidden}
 
 .tg-day{font-size:12px;color:var(--soft);letter-spacing:.02em;padding:18px 0 6px;border-bottom:1px solid var(--rule)}
 .tg-day:first-child,.tg-head+.tg-day{padding-top:6px}
+.tg-day{display:flex;align-items:baseline;gap:12px}
+.tg-dl{flex:1;min-width:0}
+/* Clear: small and muted at the day's right end; its confirm in the app's Delete red. */
+.tg-clear{font:400 12px/1 Jost,system-ui,sans-serif;color:var(--soft);background:none;padding:0;cursor:pointer}
+.tg-clear:hover{color:var(--ink)}
+.tg-cask{display:flex;align-items:baseline;gap:14px;font-size:12px;color:var(--ink)}
+.tg-cask button{font:400 12px/1 Jost,system-ui,sans-serif;background:none;padding:0;cursor:pointer;color:var(--soft)}
+.tg-cask .tg-cyes{color:var(--f-coral)}
 
 /* One line per role, all the same height. On a wide screen the header
    and every line share one template, --tg-cols, set from the saved order

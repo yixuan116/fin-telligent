@@ -24,6 +24,8 @@ const FIELDS = {
   email_link: "url", posting_url: "url", jd: "long", hm_person_id: "ref"
 };
 const MAX_IMPORT = 500;
+/* A role is soft-deleted this many days after it was written into Targets. */
+const EXPIRE_DAYS = 30;
 
 const db = (env) => env.TARGETS_DB;
 const json = (body, status = 200) =>
@@ -132,6 +134,30 @@ async function softDelete(env, id) {
   return { status: 200, body: { ok: true } };
 }
 
+/** Soft-delete many roles at once (Clear, for a whole day). Live ones
+    only; deleted ones stay as they are. */
+async function softDeleteMany(env, body) {
+  const ids = body && body.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 1000 || !ids.every((x) => Number.isInteger(x))) throw new Bad("ids must be a list of role ids");
+  const now = Date.now();
+  const r = await db(env)
+    .prepare(`UPDATE roles SET deleted_at = ?1, updated_at = ?1 WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?2))`)
+    .bind(now, JSON.stringify(ids)).run();
+  return { deleted: (r.meta && r.meta.changes) || 0 };
+}
+
+/** Roles written into Targets more than EXPIRE_DAYS ago are soft-deleted,
+    as Clear does; an import never brings them back. */
+export async function expireTargets(env) {
+  const now = Date.now();
+  const r = await db(env)
+    .prepare("UPDATE roles SET deleted_at = ?1, updated_at = ?1 WHERE deleted_at IS NULL AND created_at < ?2")
+    .bind(now, now - EXPIRE_DAYS * 86400000).run();
+  const n = (r.meta && r.meta.changes) || 0;
+  console.log(`targets: expired ${n} role(s) older than ${EXPIRE_DAYS} days`);
+  return n;
+}
+
 /** Upsert by company + title, as the agent. */
 async function importRoles(env, body) {
   const roles = body && body.roles;
@@ -199,9 +225,11 @@ async function readBody(request) {
   return body;
 }
 
-/* ---- daily backup, its own file: targets/daily/YYYY-MM-DD.json ---- */
+/* ---- daily backup, its own file: targets/daily/YYYY-MM-DD.json ----
+   The daily job (worker.js's cron) calls this, and expiry runs right
+   after the backup is written. A backup asked for by hand skips expiry. */
 const KEEP_DAYS = 365;
-export async function backupTargets(env) {
+export async function backupTargets(env, { expire = true } = {}) {
   const { results } = await db(env).prepare("SELECT * FROM roles ORDER BY id").all();
   const day = new Date().toISOString().slice(0, 10);
   const key = `targets/daily/${day}.json`;
@@ -216,7 +244,8 @@ export async function backupTargets(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = listed.truncated ? listed.cursor : undefined;
   } while (cursor);
-  return { key, roles: results.length };
+  const expired = expire ? await expireTargets(env) : 0;
+  return { key, roles: results.length, expired };
 }
 
 /** POST /api/targets/import : the bearer token, no session. */
@@ -239,7 +268,8 @@ export async function targets(request, env, url) {
   try {
     if (!parts.length && m === "GET") return json(await list(env));
     if (parts[0] === "access" && parts.length === 1 && m === "GET") return json({ admin: true });
-    if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupTargets(env));
+    if (parts[0] === "backup" && parts.length === 1 && m === "POST") return json(await backupTargets(env, { expire: false }));
+    if (parts[0] === "clear" && parts.length === 1 && m === "POST") return json(await softDeleteMany(env, await readBody(request)));
     const id = Number(parts[1]);
     if (parts[0] === "roles" && parts.length === 2 && Number.isInteger(id)) {
       let r;

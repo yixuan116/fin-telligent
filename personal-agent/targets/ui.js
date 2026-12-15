@@ -18,6 +18,8 @@ const NEXT = { go: "hold", hold: "pass", pass: "", "": "go" };
 let admin = false, on = false, roles = [], people = {};
 /* The role whose Delete is waiting for its confirm, or null. */
 let asking = null;
+/* The day (its local midnight, in ms) whose Clear is waiting for its confirm. */
+let clearing = null;
 /* Verdict saves still on their way; a refresh waits for them. */
 let saving = 0;
 try { on = localStorage.getItem(KEY_ON) === "1"; } catch (e) {}
@@ -105,8 +107,11 @@ function dayLabel(t) {
   const now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
   if (dayKey(t) === dayKey(now)) return "Today";
   if (dayKey(t) === dayKey(y)) return "Yesterday";
+  return dateLabel(t);
+}
+function dateLabel(t) {
   const d = new Date(t);
-  return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
 }
 const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const initials = (s) => (String(s || "").trim().split(/[\s&.,-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || "?").toUpperCase();
@@ -193,18 +198,28 @@ function line(r) {
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
    ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
 }
-/* Newest day first; inside a day 冲, 待定, none, 不冲, each newest first. */
+/* Grouped by the day a role came into Targets (created_at), newest day
+   first; inside a day 冲, 待定, none, 不冲, each newest received first. */
 const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
 const at = (r) => r.received_at || r.created_at;
 const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+const dayOf = (r) => dayStart(r.created_at);
 const ordered = () => [...roles].sort((a, b) =>
-  dayStart(at(b)) - dayStart(at(a)) || (RANK[a.verdict || ""] ?? 2) - (RANK[b.verdict || ""] ?? 2) || at(b) - at(a) || b.id - a.id);
+  dayOf(b) - dayOf(a) || (RANK[a.verdict || ""] ?? 2) - (RANK[b.verdict || ""] ?? 2) || at(b) - at(a) || b.id - a.id);
+/* A day's label, with Clear at its right end, or Clear's one confirm. */
+function dayRow(day) {
+  const n = roles.filter((r) => dayOf(r) === day).length;
+  const end = clearing === day
+    ? `<span class="tg-cask">Clear ${n} role${n === 1 ? "" : "s"} from ${esc(dateLabel(day))}?<button class="tg-cyes" data-tg-cyes="${day}">Clear</button><button class="tg-cno" data-tg-cno="${day}">Keep them</button></span>`
+    : `<button class="tg-clear" data-tg-clear="${day}">Clear</button>`;
+  return `<div class="tg-day" role="presentation" data-day="${day}"><span class="tg-dl">${esc(dayLabel(day))}</span>${end}</div>`;
+}
 function draw() {
   const wide = !phone.matches;
   let out = wide ? head() : "", last = null;
   for (const r of ordered()) {
-    const t = r.received_at || r.created_at, k = dayKey(t);
-    if (k !== last) { out += `<div class="tg-day" role="presentation">${esc(dayLabel(t))}</div>`; last = k; }
+    const day = dayOf(r);
+    if (day !== last) { out += dayRow(day); last = day; }
     out += wide ? wideLine(r) : line(r);
   }
   applyCols();
@@ -285,6 +300,18 @@ main.addEventListener("click", async (ev) => {
   }
   const h = ev.target.closest("[data-tg-hm]");
   if (h) { openPerson(+h.dataset.tgHm); return; }
+  /* Clear asks once, on the day's own line; then the whole day goes in
+     one request. */
+  const c = ev.target.closest("[data-tg-clear]");
+  if (c) { clearing = +c.dataset.tgClear; asking = null; draw(); return; }
+  if (ev.target.closest("[data-tg-cno]")) { clearing = null; draw(); return; }
+  const cy = ev.target.closest("[data-tg-cyes]");
+  if (cy) {
+    const day = +cy.dataset.tgCyes, ids = roles.filter((r) => dayOf(r) === day).map((r) => r.id);
+    try { if (ids.length) await api("POST", "/clear", { ids }); roles = roles.filter((r) => !ids.includes(r.id)); } catch (e) {}
+    clearing = null; draw();
+    return;
+  }
   /* Delete asks once, in the line itself; Keep it puts the line back. */
   const d = ev.target.closest("[data-tg-del]");
   if (d) { asking = +d.dataset.tgDel; draw(); return; }
@@ -296,7 +323,7 @@ main.addEventListener("click", async (ev) => {
     asking = null; draw();
   }
 });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && (asking !== null || clearing !== null) && shown()) { asking = null; clearing = null; draw(); } });
 
 /* Sweet Spot, in Org chart, with that person open: through its own tab
    and buttons, as a click would. */
