@@ -442,14 +442,28 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .tk .dd{font-style:normal;font-size:12px;color:var(--soft);white-space:nowrap}
 .donel{margin-top:22px}.donel .dn{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--rule);font-size:15px}.donel .dn b{color:var(--blue);font-weight:500}
 .tk .x{color:var(--soft);opacity:0;font-size:18px;width:28px;height:28px}.tk:hover .x{opacity:1}
-/* A list split by agent: each a group with its own bar, folding shut. */
-.agrp{border-top:1px solid var(--edge);margin-top:26px;padding-top:4px}
-.agh{display:flex;align-items:baseline;gap:12px;width:100%;text-align:left;padding:12px 0 2px;min-height:44px}
-.agh .agn{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;color:var(--ink)}
-.agh .agc{font-size:13px;color:var(--soft);margin-left:auto;white-space:nowrap}
-.agh .agv{width:8px;height:8px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
+/* A list split by agent: each a group with its own bar, folding shut.
+   The groups sit in one grid that reflows with the width: a folded group
+   is a card in it, an open one spans the full width below the cards
+   (order, so the groups keep their own order in the page), and a phone
+   reads one card per row. Such a list takes a wider column, so a wide
+   window holds every card in one row. */
+.tasks.wide{max-width:1080px}
+.aggrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:26px}
+.agrp{border-top:1px solid var(--edge);padding-top:4px;min-width:0}
+.agrp:not(.agshut){grid-column:1/-1;order:1;margin-top:14px}
+.agh{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"n c v" "p p p";align-items:baseline;column-gap:12px;width:100%;text-align:left;padding:12px 0 2px;min-height:44px}
+.agh .agn{grid-area:n;font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;color:var(--ink);overflow-wrap:anywhere}
+.agh .agc{grid-area:c;font-size:13px;color:var(--soft);white-space:nowrap}
+.agh .agv{grid-area:v;align-self:center;width:8px;height:8px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
 .agrp.agshut .agv{transform:rotate(-45deg)}
-.tasks .agrp .prog{margin:8px 0 0}
+.tasks .agrp .prog{grid-area:p;display:block;margin:8px 0 0}
+.agrp.agshut{border:1px solid var(--edge);border-radius:12px;padding:0;transition:border-color .2s}
+.agrp.agshut:hover{border-color:var(--rule)}
+.agshut .agh{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"n v" "p p" "c c";align-content:start;height:100%;padding:14px 16px 12px}
+.agshut .agh .agn{font-size:19px}
+.agshut .agh .agc{font-size:12px;margin-top:8px;white-space:normal}
+.tasks .agshut .prog{margin:10px 0 0}
 .agb h4:first-child{margin-top:20px}
 .addtk{border:0;border-bottom:1px solid var(--rule);background:none;font-size:15px;padding:10px 0;width:100%;outline:none;margin-top:18px}
 .dock.drag{box-shadow:inset 0 0 0 2px var(--blue)}
@@ -1431,17 +1445,16 @@ function renderTasks(c){
  const blocks=!ags?blocksOf(L)+'<input class="addtk" id="addtk" placeholder="+ Task">'
   :ags.map((a,i)=>{
    const M=L.filter(t=>(ags.includes(t.agent)?t.agent:ags[0])===a),md=M.filter(t=>t.done).length,shut=!!tshut[c.id+'|'+i];
-   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(a)}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span></button>
-    <div class="prog"><i style="width:${pct(md,M.length)}%"></i></div>
+   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(a)}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
     ${shut?'':`<div class="agb">${blocksOf(M)}<input class="addtk" data-agent="${i}" placeholder="+ Task"></div>`}</section>`;
   }).join('');
- $('#canvas').innerHTML=`<div class="tasks"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done</p>
+ $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done</p>
  <div class="tsw">
   <div class="seg" role="group" aria-label="Group by"><button data-tg="section" aria-pressed="${tgroup==='section'}">Section</button><button data-tg="status" aria-pressed="${tgroup==='status'}">Status</button></div>
   <div class="seg" role="group" aria-label="What comes first"><button data-tf="todo" aria-pressed="${tfirst==='todo'}">To do first</button><button data-tf="done" aria-pressed="${tfirst==='done'}">Done first</button></div>
   <div class="seg" role="group" aria-label="Sort by"><button data-ts="newest" aria-pressed="${tsort==='newest'}">Newest</button><button data-ts="oldest" aria-pressed="${tsort==='oldest'}">Oldest</button></div>
  </div>
- ${blocks}</div>`;
+ ${ags?`<div class="aggrid">${blocks}</div>`:blocks}</div>`;
 }
 /* ---- a page you write on ----
    Blocks in a list: a kind, some text, sometimes a picture. That is the

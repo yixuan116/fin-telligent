@@ -69,6 +69,38 @@ try{
  await p.emulate({width:390,height:844});await wait(500);
  check("phone: no sideways overflow",await ev(p,`document.documentElement.scrollWidth<=390`));
  await p.shot(SP+"/launch-phone.png");
+ // folded groups as cards, in a grid that reflows with the width. Two empty groups are added
+ // to this LOCAL test state for the run, so five groups can show one row, then 3 + 2.
+ const putState=async f=>ev(p,`(async()=>{const g=await (await fetch('/api/state')).json();const s=g.state;(${f})(s);const r=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:s,baseUpdatedAt:g.updatedAt,owner:g.userId})});return r.status})()`);
+ const agents0=(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.canvases.find(c=>c.id==='launch').agents)`));
+ check("test groups added",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents.push('🧪 Test four','🧪 Test five')}`))===200);
+ await ev(p,`localStorage.setItem('shsf-tagent-shut',JSON.stringify(Object.fromEntries([0,1,2,3,4].map(i=>['launch|'+i,true]))));true`);
+ const cards=()=>ev(p,`(()=>{const g=document.querySelector('.aggrid'),gr=g.getBoundingClientRect();const c=[...g.querySelectorAll('.agrp')].map(x=>{const r=x.getBoundingClientRect();return {shut:x.classList.contains('agshut'),top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),w:Math.round(r.width),tk:x.querySelectorAll('.tk').length,name:x.querySelector('.agn').textContent,count:x.querySelector('.agc').textContent,bar:!!x.querySelector('.prog i'),barColor:getComputedStyle(x.querySelector('.prog i')).backgroundColor}});return {gw:Math.round(gr.width),gl:Math.round(gr.left),c,sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,canvasOver:(()=>{const v=document.getElementById('canvas');return v.scrollWidth>v.clientWidth})()}})()`);
+ const rows=c=>new Set(c.c.filter(x=>x.shut).map(x=>x.top)).size;
+ const at=async(w,h,mobile)=>{await p.emulate({width:w,height:h,dpr:mobile?2:1,mobile});await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);return cards()};
+ let k=await at(1440,900,false);
+ check("1440px: five folded groups, each a card with name, bar and count",k.c.length===5&&k.c.every(x=>x.shut&&x.bar&&x.tk===0&&/^\d+ of \d+ done$/.test(x.count))&&k.c[0].name==="📅 A&Y Calendar",k);
+ check("1440px: all groups fit in one row",rows(k)===1,k);
+ check("1440px: the bar keeps the page's blue",k.c.every(x=>x.barColor===k.c[0].barColor)&&(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--blue)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`))===k.c[0].barColor,k.c[0].barColor);
+ check("1440px: toggles and overall count as they were",await ev(p,`!!document.querySelector('.tasks [data-tg=section]')&&!!document.querySelector('.tasks [data-tf=todo]')&&!!document.querySelector('.tasks [data-ts=newest]')&&/^[0-9]+ of [0-9]+ done$/.test(document.querySelector('.tasks > .pc').textContent)`));
+ await p.shot(SP+"/launch-cards-1440.png");
+ k=await at(900,900,false);
+ check("900px: the cards wrap, 3 then 2",rows(k)===2&&k.c.filter(x=>x.top===k.c[0].top).length===3,k);
+ check("900px: nothing overflows",k.sw<=k.cw&&!k.canvasOver,k);
+ k=await at(390,844,true);
+ check("390px: one card per row, full width",rows(k)===5&&k.c.every(x=>x.w===k.gw),k);
+ check("390px: nothing overflows sideways",k.sw<=390&&!k.canvasOver,k);
+ await p.shot(SP+"/launch-cards-390.png");
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
+ await p.clickOn('.agrp [data-agt="2"]');await wait(500);k=await cards();
+ const open=k.c[2],rest=k.c.filter((_,i)=>i!==2);
+ check("a click on a card opens its items",!open.shut&&open.tk===14&&open.name==="🚂 Train of Thought",open);
+ check("the open group spans the full width, below the cards",open.w===k.gw&&open.left===k.gl&&open.top>=Math.max(...rest.map(x=>x.bottom)),k);
+ check("the other groups stay cards",rest.every(x=>x.shut&&x.tk===0)&&rows({c:rest})===1,rest);
+ await p.shot(SP+"/launch-cards-open.png");
+ await p.clickOn('.agrp [data-agt="2"]');await wait(500);k=await cards();
+ check("a second click folds it back to a card",k.c.every(x=>x.shut&&x.tk===0)&&rows(k)===1,k);
+ check("test groups removed, the list as before",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents=${JSON.stringify(agents0)}}`))===200&&(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>JSON.stringify(d.state.canvases.find(c=>c.id==='launch').agents)+'|'+d.state.tasks.launch.length)`))===JSON.stringify(agents0)+'|63');
  check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
 }finally{await b.close();rmSync(prof,{recursive:true,force:true});}
 console.log(`${ok} passed, ${bad} failed`);
