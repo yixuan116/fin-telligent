@@ -101,6 +101,44 @@ try{
  await p.clickOn('.agrp [data-agt="2"]');await wait(500);k=await cards();
  check("a second click folds it back to a card",k.c.every(x=>x.shut&&x.tk===0)&&rows(k)===1,k);
  check("test groups removed, the list as before",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents=${JSON.stringify(agents0)}}`))===200&&(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>JSON.stringify(d.state.canvases.find(c=>c.id==='launch').agents)+'|'+d.state.tasks.launch.length)`))===JSON.stringify(agents0)+'|63');
+ // a creative highlight: ⭐ on an item, a muted toggle beside Remove, the count under the title.
+ // The item is added to this LOCAL test state for the run and removed again.
+ const SNAME="Launch groups as cards, reflowing with window width";
+ const sline=()=>ev(p,`(()=>{const l=[...document.querySelectorAll('.agrp')][0].querySelectorAll('.tk');const x=[...l].find(e=>e.querySelector('span').textContent.startsWith(${JSON.stringify(SNAME)}));if(!x)return null;const b=x.querySelector('.st');return {text:x.querySelector('span').textContent,star:!!x.querySelector('.sm'),pressed:b&&b.getAttribute('aria-pressed'),glyph:b&&b.textContent,op:b&&getComputedStyle(b).opacity,id:b&&b.dataset.sttk,next:b&&b.nextElementSibling&&b.nextElementSibling.classList.contains('x'),color:b&&getComputedStyle(b).color}})()`);
+ const pc=()=>ev(p,`document.querySelector('.tasks > .pc').textContent`);
+ const savedStar=()=>ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>{const t=d.state.tasks.launch.find(t=>t.text===${JSON.stringify(SNAME)});return t?('star' in t?t.star:'none'):'missing'})`);
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await p.goto(`${B}/`);await wait(1600);
+ await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
+ await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
+ await p.clickOn('.addtk[data-agent="0"]');await ev(p,`document.activeElement.value=${JSON.stringify(SNAME)};true`);await p.key("Enter");await wait(600);
+ let sl=await sline();
+ check("star: off by default, a muted toggle next to Remove",sl&&!sl.star&&sl.pressed==="false"&&sl.glyph==="☆"&&sl.next&&!/⭐/.test(await pc()),sl);
+ check("star: on a computer the toggle shows only on hover",await ev(p,`(()=>{const o=[...document.querySelectorAll('.tk:not(:hover) .st')];return o.length>30&&o.every(b=>getComputedStyle(b).opacity==='0')})()`));
+ check("star: toggle in the page's muted colour",sl.color===(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--soft)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`)),sl.color);
+ await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
+ check("star: a click marks it, ⭐ after the text",sl.star&&sl.text===SNAME+"⭐"&&sl.pressed==="true"&&sl.glyph==="★",sl);
+ check("star: the count line shows ⭐ 1",/^\d+ of \d+ done · ⭐ 1$/.test(await pc()),await pc());
+ await wait(2500);
+ check("star: saved as star true",(await savedStar())===true);
+ await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
+ sl=await sline();
+ check("star: survives a reload",sl&&sl.star&&sl.pressed==="true"&&/ · ⭐ 1$/.test(await pc()),[sl,await pc()]);
+ await p.clickOn('.agrp [data-agt="0"]');await wait(400);
+ check("star: the folded card shows nothing new",await ev(p,`(()=>{const g=document.querySelector('.agrp');return g.classList.contains('agshut')&&!/⭐/.test(g.textContent)})()`));
+ await p.clickOn('.agrp [data-agt="0"]');await wait(400);
+ await p.emulate({width:390,height:844});await wait(500);
+ sl=await sline();
+ check("phone: the star toggle shows without hover",sl&&sl.op==="1",sl);
+ check("phone: nothing overflows sideways",await ev(p,`document.documentElement.scrollWidth<=390`));
+ await p.shot(SP+"/launch-star-phone.png");
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
+ await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
+ check("star: a second click takes it off",!sl.star&&sl.text===SNAME&&sl.pressed==="false"&&!/⭐/.test(await pc()),[sl,await pc()]);
+ await wait(2500);
+ await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
+ check("star: off survives a reload, the field taken away",!(await sline()).star&&(await savedStar())==='none');
+ await p.clickOn(`[data-rmtk="${sl.id}"]`);await wait(2800);
+ check("star: test item removed, 63 left, no star anywhere",(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch.length+'|'+d.state.tasks.launch.filter(t=>'star' in t).length)`))==='63|0');
  check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
 }finally{await b.close();rmSync(prof,{recursive:true,force:true});}
 console.log(`${ok} passed, ${bad} failed`);

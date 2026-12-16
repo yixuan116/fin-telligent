@@ -442,6 +442,11 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .tk .dd{font-style:normal;font-size:12px;color:var(--soft);white-space:nowrap}
 .donel{margin-top:22px}.donel .dn{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--rule);font-size:15px}.donel .dn b{color:var(--blue);font-weight:500}
 .tk .x{color:var(--soft);opacity:0;font-size:18px;width:28px;height:28px}.tk:hover .x{opacity:1}
+/* A creative highlight on a Launch item: ⭐ after its text, and a muted
+   toggle beside Remove, shown on hover, and always on a phone. */
+.tk .sm{margin-left:6px}
+.tk .st{color:var(--soft);opacity:0;font-size:16px;width:28px;height:28px;flex:none}.tk:hover .st,.tk .st:focus-visible{opacity:1}
+@media(hover:none),(max-width:760px){.tk .st{opacity:1}}
 /* A list split by agent: each a group with its own bar, folding shut.
    The groups sit in one grid that reflows with the width: a folded group
    is a card in it, an open one spans the full width below the cards
@@ -1427,7 +1432,8 @@ function taskOrder(list){
 }
 function renderTasks(c){
  const L=S.tasks[c.id]=S.tasks[c.id]||[],n=L.length,d=L.filter(t=>t.done).length;
- const line=t=>`<label class="tk${t.done?' done':''}"><input type="checkbox" data-tk="${t.id}" ${t.done?'checked':''}><span>${esc(t.text)}</span>${t.done&&t.doneAt?`<em class="dd">${fromKey(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</em>`:''}<button class="x" data-rmtk="${t.id}" aria-label="Remove">×</button></label>`;
+ const star=Array.isArray(c.agents)&&c.agents.length>0,ns=star?L.filter(t=>t.star).length:0;
+ const line=t=>`<label class="tk${t.done?' done':''}"><input type="checkbox" data-tk="${t.id}" ${t.done?'checked':''}><span>${esc(t.text)}${star&&t.star?'<i class="sm" aria-label="highlight">⭐</i>':''}</span>${t.done&&t.doneAt?`<em class="dd">${fromKey(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</em>`:''}${star?`<button class="st" data-sttk="${t.id}" aria-pressed="${!!t.star}" aria-label="${t.star?'Remove highlight':'Mark as highlight'}">${t.star?'★':'☆'}</button>`:''}<button class="x" data-rmtk="${t.id}" aria-label="Remove">×</button></label>`;
  /* One list's sections (or To do / Done), with the toggles applied. */
  const blocksOf=L=>{
   const todo=['To do',taskSort(L.filter(t=>!t.done))],fin=['Done',taskSort(L.filter(t=>t.done))];
@@ -1448,7 +1454,7 @@ function renderTasks(c){
    return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(a)}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
     ${shut?'':`<div class="agb">${blocksOf(M)}<input class="addtk" data-agent="${i}" placeholder="+ Task"></div>`}</section>`;
   }).join('');
- $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done</p>
+ $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done${ns?` · ⭐ ${ns}`:''}</p>
  <div class="tsw">
   <div class="seg" role="group" aria-label="Group by"><button data-tg="section" aria-pressed="${tgroup==='section'}">Section</button><button data-tg="status" aria-pressed="${tgroup==='status'}">Status</button></div>
   <div class="seg" role="group" aria-label="What comes first"><button data-tf="todo" aria-pressed="${tfirst==='todo'}">To do first</button><button data-tf="done" aria-pressed="${tfirst==='done'}">Done first</button></div>
@@ -2132,6 +2138,7 @@ $('#canvas').addEventListener('change',ev=>{const c=ev.target.closest('[data-tk]
 $('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-tg],[data-ts],[data-tf]');if(!b)return;
  ev.preventDefault();ev.stopPropagation();
  setTaskView(b.dataset.tg?'g':b.dataset.tf?'f':'s',b.dataset.tg||b.dataset.tf||b.dataset.ts)},true);
+$('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-sttk]');if(!b)return;ev.preventDefault();ev.stopPropagation();const t=(S.tasks[S.active]||[]).find(t=>t.id===+b.dataset.sttk);if(!t)return;if(t.star)delete t.star;else t.star=true;save();render()},true);
 $('#canvas').addEventListener('click',ev=>{const x=ev.target.closest('[data-rmtk]');if(!x)return;ev.preventDefault();ev.stopPropagation();S.tasks[S.active]=(S.tasks[S.active]||[]).filter(t=>t.id!==+x.dataset.rmtk);save();render()},true);
 $('#canvas').addEventListener('keydown',ev=>{const inp=ev.target;if(!inp.classList||!inp.classList.contains('addtk')||ev.key!=='Enter')return;const v=inp.value.trim();if(!v)return;
  /* Typed into an agent's group, the task is that agent's; the first group's need no mark. */
