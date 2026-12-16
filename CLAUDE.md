@@ -42,3 +42,10 @@ change must:
 3. after deploying, verify the row counts against the backup and report them.
 
 Delete user data only when the user explicitly asks for a specific item.
+
+## Claude's write path (personal-agent)
+
+Every page, every agent, now and later, must take Claude's writes from any
+device: any new /api route or access check accepts `isClaude(request, env)`
+from `personal-agent/server/claude.js` (bearer token, Worker secret
+`CLAUDE_WRITE_TOKEN`) alongside the session check. No page is left out.
