@@ -119,7 +119,11 @@ function dayLabel(key) {
   if (key === shiftDay(today, -1)) return "Yesterday";
   return keyLabel(key);
 }
-const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+/* "Dec 13 · 10:14 PM": the date with the time, in Los Angeles time, so a
+   line tells its day even when its day's header has scrolled away. */
+const LA_DATE = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" });
+const LA_TIME = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
+const timeOf = (t) => `${LA_DATE.format(new Date(t))} · ${LA_TIME.format(new Date(t))}`;
 const initials = (s) => (String(s || "").trim().split(/[\s&.,-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || "?").toUpperCase();
 const MAIL = `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor"/><path d="M2 4.5l6 4.5 6-4.5" fill="none" stroke="currentColor"/></svg>`;
 
@@ -169,7 +173,7 @@ function parts(r) {
    fixed last column of its own. */
 const COLS = {
   company: { label: "Company", w: 190 }, role: { label: "Role", w: null },   /* null: takes the room left */
-  src: { label: "Source", w: 140 }, time: { label: "Time", w: 76 },
+  src: { label: "Source", w: 140 }, time: { label: "Time", w: 40 },   /* the minimum: widened to fit its text, below */
   verdict: { label: "Verdict", w: 64 }, hm: { label: "HM", w: 120 }, mail: { label: "Mail", w: 44 }
 };
 const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "mail", "hm"];
@@ -193,19 +197,26 @@ const saveCols = () => { try { localStorage.setItem(KEY_COLS, JSON.stringify(col
 const phone = matchMedia("(max-width:760px)");
 /* HM stays narrow while no role has one. */
 const hasHm = () => roles.some((r) => r.hm_person_id && people[r.hm_person_id] != null);
-/* Verdict never cuts what it shows: at least as wide as its widest tag
-   (a pill, or 已投 / 可能已投 with the date and 是 / 不是), measured on
-   each draw. A narrower width, set or dragged, is raised to fit. */
-let vNeed = 0;
+/* Verdict and Time never cut what they show: each is at least as wide as
+   its widest entry (a pill, or 已投 / 可能已投 with the date and 是 / 不是;
+   "Dec 13 · 10:14 PM"), measured on each draw. A narrower width, set or
+   dragged, is raised to fit. */
+const FIT = ["verdict", "time"];
+const need = { verdict: 0, time: 0 };
+const MIN_COL = (k) => Math.max(MIN_W, need[k] || 0);
 const widthOf = (k) => {
   const w = k in cols.w ? cols.w[k] : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W) : COLS[k].w;
-  return k === "verdict" ? Math.max(w, vNeed) : w;
+  return FIT.includes(k) && w != null ? Math.max(w, need[k]) : w;
 };
 function measureVerdict() {
   if (phone.matches || !main.offsetParent) return;
-  let need = 0;
-  listEl.querySelectorAll(".tg-row.wide [data-col=verdict] > *").forEach((e) => { need = Math.max(need, Math.ceil(e.getBoundingClientRect().width)); });
-  if (need !== vNeed) { vNeed = need; applyCols(); }
+  let changed = false;
+  for (const k of FIT) {
+    let n = 0;
+    listEl.querySelectorAll(`.tg-row.wide [data-col=${k}] > *`).forEach((e) => { n = Math.max(n, Math.ceil(e.getBoundingClientRect().width)); });
+    if (n !== need[k]) { need[k] = n; changed = true; }
+  }
+  if (changed) applyCols();
 }
 /* The tags' width is known for sure once the fonts are in. */
 if (document.fonts) document.fonts.ready.then(() => { if (shown()) measureVerdict(); });
@@ -225,7 +236,7 @@ function wideLine(r) {
     company: `<span class="tg-c tg-cc" data-col="company">${logo(r)}<span class="tg-co">${esc(r.company)}</span></span>`,
     role: `<span class="tg-c tg-rc" data-col="role">${x.title}</span>`,
     src: `<span class="tg-c tg-src" data-col="src">${esc(x.src)}</span>`,
-    time: `<span class="tg-c tg-time" data-col="time">${esc(x.time)}</span>`,
+    time: `<span class="tg-c tg-time" data-col="time"><span class="tg-tt">${esc(x.time)}</span></span>`,
     verdict: `<span class="tg-c tg-vc" data-col="verdict">${x.verdict}</span>`,
     hm: `<span class="tg-c tg-hmc" data-col="hm">${x.hm}</span>`,
     mail: `<span class="tg-c tg-mc" data-col="mail">${x.mail}</span>`
@@ -293,7 +304,7 @@ main.addEventListener("pointerdown", (ev) => {
   if (grip) {
     const k = grip.dataset.tgGrip, w0 = grip.parentNode.getBoundingClientRect().width;
     document.body.classList.add("tg-sizing");
-    move = (e) => { cols.w[k] = Math.max(MIN_W, k === "verdict" ? vNeed : 0, Math.round(w0 + e.clientX - x0)); applyCols(); };
+    move = (e) => { cols.w[k] = Math.max(FIT.includes(k) ? MIN_COL(k) : MIN_W, Math.round(w0 + e.clientX - x0)); applyCols(); };
   } else {
     const k = lab.dataset.tgDrag;
     move = (e) => {

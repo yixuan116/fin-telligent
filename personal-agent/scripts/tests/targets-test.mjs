@@ -295,6 +295,21 @@ try{
  await p.drag(vg,{x:vg.x-300,y:vg.y});await wait(300);
  const wv=await widest(),vNow=await vw();
  check("dragging Verdict narrower stops at the widest tag",Math.abs(vNow-wv)<=1&&wv>=100&&!(await full("Adyen")).cut&&(await full("Adyen")).inside&&(await full("Nov Co")).inside,{vNow,wv});
+ // Time: date and time together, Los Angeles, never cut
+ const laTime=t=>`${new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",month:"short",day:"numeric"}).format(new Date(t))} · ${new Intl.DateTimeFormat("en-US",{timeZone:"America/Los_Angeles",hour:"numeric",minute:"2-digit"}).format(new Date(t))}`;
+ const allR=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
+ const shownT=await ev(p,`Object.fromEntries([...document.querySelectorAll('.tg-row.wide')].map(r=>[r.dataset.tg,r.querySelector('[data-col=time]').textContent]))`);
+ const withR=allR.filter(r=>r.received_at&&shownT[r.id]!==undefined);
+ check("every line's Time is its own Los Angeles date and time",withR.length>5&&withR.every(r=>shownT[r.id]===laTime(r.received_at)),withR.filter(r=>shownT[r.id]!==laTime(r.received_at)).slice(0,3).map(r=>[r.company,shownT[r.id],laTime(r.received_at)]));
+ const gT=allR.find(r=>r.company==="Globex"),tT=allR.find(r=>r.company==="Pied Piper");
+ check("same format on Today and Yesterday lines",/^[A-Z][a-z]{2} \d{1,2} · \d{1,2}:\d{2} [AP]M$/.test(shownT[tT.id])&&/^[A-Z][a-z]{2} \d{1,2} · \d{1,2}:\d{2} [AP]M$/.test(shownT[gT.id]),[shownT[tT.id],shownT[gT.id]]);
+ const tcut=()=>ev(p,`[...document.querySelectorAll('.tg-row.wide [data-col=time]')].some(c=>c.scrollWidth>c.clientWidth+0.5)`);
+ const twid=()=>ev(p,`({col:Math.round(document.querySelector('.tg-head .tg-h[data-col=time]').getBoundingClientRect().width),text:Math.max(...[...document.querySelectorAll('.tg-row.wide [data-col=time] > *')].map(e=>Math.ceil(e.getBoundingClientRect().width)))})`);
+ const tw0=await twid();
+ check("Time is as wide as its text needs, no more, nothing cut",!(await tcut())&&Math.abs(tw0.col-tw0.text)<=1,tw0);
+ const tg=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=time]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+ await p.drag(tg,{x:tg.x-200,y:tg.y});await wait(300);
+ check("dragging Time narrower stops at its text",!(await tcut())&&Math.abs((await twid()).col-tw0.text)<=1,await twid());
  check("default order ends with Mail, HM, then Delete",JSON.stringify((await order()).slice(-2))==='["Mail","HM"]'&&await ev(p,`[...document.querySelectorAll('.tg-row.wide')].every(r=>{const c=[...r.querySelectorAll('[data-col]')].map(x=>x.dataset.col);return c.at(-2)==='mail'&&c.at(-1)==='hm'&&r.querySelector('[data-col=hm]').nextElementSibling===r.querySelector('.tg-del')})`));
  await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen');r.scrollIntoView({block:'center'});return true})()`);
  const adb=await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen').getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
