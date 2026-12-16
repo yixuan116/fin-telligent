@@ -14,6 +14,7 @@
 import { pipeline, backupPipeline } from "./pipeline/server/api.js";
 import { thought, backupThought } from "./thought/server/api.js";
 import { targets, targetsImport, backupTargets } from "./targets/server/api.js";
+import { isClaude, claudeUser } from "./server/claude.js";
 
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
@@ -240,7 +241,8 @@ export default {
     if (url.pathname === "/api/targets/import") return targetsImport(request, env);
 
     if (url.pathname.startsWith("/api/")) {
-      const userId = await userFor(request, env);
+      /* A session, or Claude's bearer token (server/claude.js). */
+      const userId = (await userFor(request, env)) || ((await isClaude(request, env)) ? await claudeUser(env) : null);
       if (!userId) return json({ error: "no session" }, 401);
       if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) return pipeline(request, env, url);
       if (url.pathname === "/api/thought" || url.pathname.startsWith("/api/thought/")) return thought(request, env, url, userId);

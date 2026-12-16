@@ -17,6 +17,8 @@
  * Deletes are soft: deleted_at is set and the row stays.
  */
 
+import { isClaude } from "../../server/claude.js";
+
 const PEOPLE = {
   full_name: "text", title: "text", company: "text",
   role_type: ["hm", "poster", "recruiter"],
@@ -357,6 +359,7 @@ async function sha256Hex(value) {
 }
 /* Unlabelled sessions predate link labels and are not admin. */
 async function isAdmin(request, env) {
+  if (await isClaude(request, env)) return true;
   const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return false;
   const row = await env.DB

@@ -17,6 +17,8 @@
  * Roles match on lower(trim(company)) + lower(trim(title)).
  */
 
+import { isClaude } from "../../server/claude.js";
+
 const FIELDS = {
   company: "text", company_domain: "domain", title: "text",
   verdict: ["go", "hold", "pass", ""],
@@ -206,6 +208,7 @@ async function sha256Hex(value) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function isAdmin(request, env) {
+  if (await isClaude(request, env)) return true;
   const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return false;
   const row = await env.DB

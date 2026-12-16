@@ -48,6 +48,7 @@
  */
 
 import { readPage, askPage, readTidy, writeCanvas, isQuota, modelNow } from "./reader.js";
+import { isClaude } from "../../server/claude.js";
 
 const db = (env) => env.THOUGHT_DB;
 const MAX_SCENE_BYTES = 25 * 1024 * 1024;
@@ -81,6 +82,7 @@ async function sha256Hex(value) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 async function mayUse(request, env) {
+  if (await isClaude(request, env)) return true;
   const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return false;
   const row = await env.DB
