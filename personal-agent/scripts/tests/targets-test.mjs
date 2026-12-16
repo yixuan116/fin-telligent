@@ -13,6 +13,8 @@ let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,
 const sql=(q)=>{const out=execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--json","--command",q],{cwd:SP+"/dev",encoding:"utf8",stdio:["ignore","pipe","ignore"]});return JSON.parse(out.slice(out.indexOf("[")))[0].results};
 const imp=(roles,auth=`Bearer ${TOKEN}`)=>fetch(`${B}/api/targets/import`,{method:"POST",headers:{"content-type":"application/json",...(auth?{authorization:auth}:{})},body:JSON.stringify({roles})}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}));
 const now=Date.now(), DAY=86400000;
+/* Days on the page are Los Angeles days. */
+const laLabel=t=>new Date(t).toLocaleDateString(undefined,{timeZone:"America/Los_Angeles",month:"short",day:"numeric"});
 const ROLES=[
  {company:"Acme Robotics",company_domain:"acme.example",title:"Senior FP&A Manager",received_at:new Date(now-60000).toISOString(),source:"Gmail",platform:"LinkedIn",email_link:"https://mail.google.com/mail/u/0/#inbox/abc123",posting_url:"https://jobs.example.com/acme/1"},
  {company:"Globex",title:"Finance Business Partner",received_at:now-DAY,source:"Gmail",platform:"Greenhouse",email_link:"https://mail.google.com/mail/u/0/#inbox/def456"},
@@ -188,12 +190,18 @@ try{
  check("every line the same height, with the header",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-desk.png");
  // the header stays at the top while the list scrolls
- const OLD=Array.from({length:30},(_,i)=>({company:`Old Co ${i}`,title:`Analyst ${i}`,received_at:now-(10+i)*DAY,source:"Gmail",platform:"LinkedIn"}));
+ const OLD=Array.from({length:30},(_,i)=>({company:`Old Co ${i}`,title:`Analyst ${i}`,received_at:now-(10+(i%15))*DAY,source:"Gmail",platform:"LinkedIn"}));
  await imp(OLD);await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=600;true`);await wait(200);
  check("the header stays pinned while the list scrolls",await ev(p,`(()=>{const m=document.querySelector('#tg-canvas'),h=document.querySelector('.tg-head').getBoundingClientRect(),c=m.getBoundingClientRect();return m.scrollTop>0&&Math.abs(h.top-c.top)<2&&document.elementFromPoint(h.left+60,h.top+h.height/2).closest('.tg-head')!==null})()`));
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=0;true`);
- check("grouped by the day a role came in, not by its email",await ev(p,`(()=>{let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day'))day=e.querySelector('.tg-dl').textContent;else if(e.querySelector('.tg-co').textContent==='Old Co 0')return day==='Today'}return false})()`));
+ const groupOf=co=>ev(p,`(()=>{let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day'))day=e.querySelector('.tg-dl').textContent;else if(e.querySelector('.tg-co').textContent===${JSON.stringify(co)})return day}return null})()`);
+ check("grouped by the day the email arrived, not the day it was written in",(await groupOf("Old Co 0"))===laLabel(now-10*DAY),await groupOf("Old Co 0"));
+ // a backfill: written now, its email from yesterday, lands in Yesterday
+ await imp([{company:"Backfill Co",title:"Analyst",received_at:now-DAY,source:"Gmail"}]);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ check("a backfilled role sits under the day its email arrived",(await groupOf("Backfill Co"))==="Yesterday",await groupOf("Backfill Co"));
+
  // Clear a whole day
  const A={company:"Day A Co",title:"Planner",received_at:now-5*DAY,source:"Gmail",platform:"LinkedIn"},A2={company:"Day A Two",title:"Analyst",received_at:now-5*DAY,source:"Gmail"},Bd={company:"Day B Co",title:"Manager",received_at:now-6*DAY,source:"Gmail"};
  await imp([A,A2,Bd]);
@@ -203,7 +211,7 @@ try{
  const g1=await groups();
  const dayA=Object.keys(g1).find(k=>g1[k].includes("Day A Co")),dayB=Object.keys(g1).find(k=>g1[k].includes("Day B Co"));
  check("imported on two different days: two groups, by import day",dayA&&dayB&&dayA!==dayB&&JSON.stringify([...g1[dayA]].sort())==='["Day A Co","Day A Two"]'&&JSON.stringify(g1[dayB])==='["Day B Co"]',g1);
- const label=new Date(now-5*DAY).toLocaleDateString(undefined,{month:"short",day:"numeric"});
+ const label=laLabel(now-5*DAY);
  check("an older day is labelled like Dec 13, with a muted Clear at its end",await ev(p,`(()=>{const d=document.querySelector('.tg-day[data-day="${dayA}"]'),c=d.querySelector('.tg-clear'),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return d.querySelector('.tg-dl').textContent===${JSON.stringify(label)}&&c&&c.textContent==='Clear'&&!c.nextElementSibling&&getComputedStyle(c).color===t.color})()`));
  const live0=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length;
  await ev(p,`window.__dlg=0;window.confirm=window.alert=window.prompt=()=>{__dlg++;return true};true`);
@@ -221,13 +229,14 @@ try{
  check("still no browser dialog",await ev(p,`__dlg===0`));
  check("Clear is for an admin session only",(await fetch(`${B}/api/targets/clear`,{method:"POST",headers:{"content-type":"application/json"},body:'{"ids":[1]}'})).status===401);
  // the daily job: expiry after the backup
- await imp([{company:"Expire Old",title:"T31",source:"Gmail"},{company:"Expire Young",title:"T29",source:"Gmail"}]);
+ await imp([{company:"Expire Old",title:"T31",source:"Gmail"},{company:"Expire Young",title:"T29",source:"Gmail"},{company:"Expire Recv",title:"R31",received_at:now-31*DAY,source:"Gmail"},{company:"Expire Keep",title:"R29",received_at:now-29*DAY,source:"Gmail"}]);
  sql(`UPDATE roles SET created_at = ${Date.now()-31*DAY} WHERE company = 'Expire Old'; UPDATE roles SET created_at = ${Date.now()-29*DAY} WHERE company = 'Expire Young'`);
  const before31=sql("SELECT COUNT(*) n FROM roles WHERE deleted_at IS NULL")[0].n;
  const sch=await fetch(`${B}/__scheduled?cron=17+11+*+*+*`);await wait(2500);
- const ex=sql("SELECT company, deleted_at FROM roles WHERE company LIKE 'Expire%' ORDER BY company");
- check("the daily job soft-deletes a role written 31 days ago, keeps one from 29",sch.ok&&ex.length===2&&ex[0].company==="Expire Old"&&ex[0].deleted_at!==null&&ex[1].company==="Expire Young"&&ex[1].deleted_at===null,ex);
- check("and nothing else",sql("SELECT COUNT(*) n FROM roles WHERE deleted_at IS NULL")[0].n===before31-1);
+ const ex=Object.fromEntries(sql("SELECT company, deleted_at FROM roles WHERE company LIKE 'Expire%'").map(r=>[r.company,r.deleted_at]));
+ check("the daily job soft-deletes a role written 31 days ago, keeps one from 29",sch.ok&&ex["Expire Old"]!==null&&ex["Expire Young"]===null,ex);
+ check("expiry counts from the email: received 31 days ago goes, 29 stays, both written today",ex["Expire Recv"]!==null&&ex["Expire Recv"]!==undefined&&ex["Expire Keep"]===null,ex);
+ check("and nothing else",sql("SELECT COUNT(*) n FROM roles WHERE deleted_at IS NULL")[0].n===before31-2);
  const r8=await imp([{company:"Expire Old",title:"T31"}]);
  check("an expired role is not recreated",r8.body.added===0&&r8.body.skipped===1,r8);
  check("a backup by hand does not expire",(await ev(p,`fetch('/api/targets/backup',{method:'POST'}).then(r=>r.json())`)).expired===0);

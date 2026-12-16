@@ -102,16 +102,22 @@ setInterval(() => { if (shown() && !document.hidden) load(); }, 10000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && shown()) load(); });
 
 /* ---- drawing ---- */
-const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
-function dayLabel(t) {
-  const now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
-  if (dayKey(t) === dayKey(now)) return "Today";
-  if (dayKey(t) === dayKey(y)) return "Yesterday";
-  return dateLabel(t);
+/* Days are California days, wherever this device is: a role's day is the
+   Los Angeles date its alert email arrived, "YYYY-MM-DD". */
+const TZ = "America/Los_Angeles";
+const LA = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+const laDay = (t) => LA.format(new Date(t));
+const shiftDay = (key, n) => { const [y, m, d] = key.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
+/* "Dec 13", with the year when it is not this one. */
+function keyLabel(key) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { timeZone: "UTC", month: "short", day: "numeric", ...(String(y) === laDay(Date.now()).slice(0, 4) ? {} : { year: "numeric" }) });
 }
-function dateLabel(t) {
-  const d = new Date(t);
-  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+function dayLabel(key) {
+  const today = laDay(Date.now());
+  if (key === today) return "Today";
+  if (key === shiftDay(today, -1)) return "Yesterday";
+  return keyLabel(key);
 }
 const timeOf = (t) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 const initials = (s) => (String(s || "").trim().split(/[\s&.,-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("") || "?").toUpperCase();
@@ -127,7 +133,7 @@ const srcOf = (r) => [r.source, r.platform].filter((x) => x && String(x).trim())
 /* "已投 · Dec 3", or "可能已投 · Dec 3" with 是 / 不是 to settle it. */
 function appliedDay(s) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || "");
-  return m ? dateLabel(new Date(+m[1], +m[2] - 1, +m[3]).getTime()) : s || "";
+  return m ? keyLabel(s) : s || "";
 }
 function appliedTag(r) {
   const maybe = r.applied_match === "maybe";
@@ -234,21 +240,21 @@ function line(r) {
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
    ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
 }
-/* Grouped by the day a role came into Targets (created_at), newest day
-   first; inside a day 冲, 待定, none, 不冲, each newest received first. */
+/* Grouped by the Los Angeles day the alert email arrived (received_at, or
+   created_at when there is none), newest day first; inside a day 冲, 待定,
+   none, 不冲, each newest received first, then applied lines last. */
 const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
 const at = (r) => r.received_at || r.created_at;
-const dayStart = (t) => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
-const dayOf = (r) => dayStart(r.created_at);
+const dayOf = (r) => laDay(at(r));
 /* Applied lines go last in their day, after 不冲. */
 const rank = (r) => (r.applied_at ? 4 : RANK[r.verdict || ""] ?? 2);
 const ordered = () => [...roles].sort((a, b) =>
-  dayOf(b) - dayOf(a) || rank(a) - rank(b) || at(b) - at(a) || b.id - a.id);
+  (dayOf(a) < dayOf(b) ? 1 : dayOf(a) > dayOf(b) ? -1 : 0) || rank(a) - rank(b) || at(b) - at(a) || b.id - a.id);
 /* A day's label, with Clear at its right end, or Clear's one confirm. */
 function dayRow(day) {
   const n = roles.filter((r) => dayOf(r) === day).length;
   const end = clearing === day
-    ? `<span class="tg-cask">Clear ${n} role${n === 1 ? "" : "s"} from ${esc(dateLabel(day))}?<button class="tg-cyes" data-tg-cyes="${day}">Clear</button><button class="tg-cno" data-tg-cno="${day}">Keep them</button></span>`
+    ? `<span class="tg-cask">Clear ${n} role${n === 1 ? "" : "s"} from ${esc(keyLabel(day))}?<button class="tg-cyes" data-tg-cyes="${day}">Clear</button><button class="tg-cno" data-tg-cno="${day}">Keep them</button></span>`
     : `<button class="tg-clear" data-tg-clear="${day}">Clear</button>`;
   return `<div class="tg-day" role="presentation" data-day="${day}"><span class="tg-dl">${esc(dayLabel(day))}</span>${end}</div>`;
 }
@@ -357,11 +363,11 @@ main.addEventListener("click", async (ev) => {
   /* Clear asks once, on the day's own line; then the whole day goes in
      one request. */
   const c = ev.target.closest("[data-tg-clear]");
-  if (c) { clearing = +c.dataset.tgClear; asking = null; draw(); return; }
+  if (c) { clearing = c.dataset.tgClear; asking = null; draw(); return; }
   if (ev.target.closest("[data-tg-cno]")) { clearing = null; draw(); return; }
   const cy = ev.target.closest("[data-tg-cyes]");
   if (cy) {
-    const day = +cy.dataset.tgCyes, ids = roles.filter((r) => dayOf(r) === day).map((r) => r.id);
+    const day = cy.dataset.tgCyes, ids = roles.filter((r) => dayOf(r) === day).map((r) => r.id);
     try { if (ids.length) await api("POST", "/clear", { ids }); roles = roles.filter((r) => !ids.includes(r.id)); } catch (e) {}
     clearing = null; draw();
     return;

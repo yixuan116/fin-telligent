@@ -25,7 +25,7 @@ const FIELDS = {
   applied_at: "date", applied_match: "match"
 };
 const MAX_IMPORT = 500;
-/* A role is soft-deleted this many days after it was written into Targets. */
+/* A role is soft-deleted this many days after its alert email arrived. */
 const EXPIRE_DAYS = 30;
 
 const db = (env) => env.TARGETS_DB;
@@ -154,12 +154,13 @@ async function softDeleteMany(env, body) {
   return { deleted: (r.meta && r.meta.changes) || 0 };
 }
 
-/** Roles written into Targets more than EXPIRE_DAYS ago are soft-deleted,
-    as Clear does; an import never brings them back. */
+/** Roles whose alert email arrived more than EXPIRE_DAYS ago (received_at,
+    or created_at when there is none) are soft-deleted, as Clear does; an
+    import never brings them back. */
 export async function expireTargets(env) {
   const now = Date.now();
   const r = await db(env)
-    .prepare("UPDATE roles SET deleted_at = ?1, updated_at = ?1 WHERE deleted_at IS NULL AND created_at < ?2")
+    .prepare("UPDATE roles SET deleted_at = ?1, updated_at = ?1 WHERE deleted_at IS NULL AND COALESCE(received_at, created_at) < ?2")
     .bind(now, now - EXPIRE_DAYS * 86400000).run();
   const n = (r.meta && r.meta.changes) || 0;
   console.log(`targets: expired ${n} role(s) older than ${EXPIRE_DAYS} days`);
