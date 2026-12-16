@@ -13,6 +13,36 @@ body.targets-open .ticker{display:block!important;height:0;visibility:hidden}
    at the top of the scrolling area with nothing showing above it. */
 .tg-canvas{padding-top:0}
 .tg-title{margin:0}
+/* Filters: "Showing N of M · Clear filters" by the title while one is on;
+   on a phone, a small Filter link there too, since there is no header. */
+.tg-top{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+.tg-fl{font-size:12px;color:var(--soft)}
+.tg-fl[hidden]{display:none}
+.tg-fclr,.tg-fbtn{font:400 12px/1 Jost,system-ui,sans-serif;color:var(--soft);background:none;padding:0;cursor:pointer}
+.tg-fclr{text-decoration:underline;text-underline-offset:2px}
+.tg-fclr:hover,.tg-fbtn:hover{color:var(--ink)}
+.tg-fbtn{display:none;margin-left:auto}
+.tg-fbtn.on{color:var(--ink)}
+.tg-fi{flex:none;width:18px;height:18px;margin-left:3px;display:grid;place-items:center;background:none;padding:0;color:var(--soft);opacity:.55;cursor:pointer}
+.tg-fi:hover{opacity:1}
+.tg-fi.on{opacity:1;color:var(--ink);--tg-fill:currentColor}
+.tg-pop{position:fixed;z-index:60;min-width:200px;max-width:min(320px,calc(100vw - 16px));background:var(--paper,var(--bg));border:1px solid var(--rule);border-radius:8px;box-shadow:0 6px 24px rgba(0,0,0,.08);font-size:13px}
+.tg-pop[hidden]{display:none}
+.tg-pb{max-height:min(60vh,420px);overflow:auto;padding:6px 0}
+.tg-fs+.tg-fs{border-top:1px solid var(--rule);margin-top:4px;padding-top:4px}
+.tg-fh{font-size:11px;color:var(--soft);letter-spacing:.02em;padding:6px 12px 4px}
+.tg-fo{display:flex;align-items:center;gap:8px;padding:4px 12px;cursor:pointer;color:var(--ink)}
+.tg-fo:hover{background:var(--rule)}
+.tg-fo input{margin:0;accent-color:var(--soft)}
+.tg-fv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tg-fv.none{color:var(--soft);font-style:italic}
+.tg-fn{font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+.tg-pop.sheet{left:0;right:0;bottom:0;top:auto;max-width:none;border-radius:12px 12px 0 0;border-bottom:0}
+.tg-pop.sheet .tg-pb{max-height:65vh;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
+.tg-ph{display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px 6px;font-size:12px;color:var(--soft)}
+.tg-ph button{font:400 13px/1 Jost,system-ui,sans-serif;color:var(--ink);background:none;padding:0;cursor:pointer}
+.tg-pop.sheet .tg-fo{padding:8px 14px}
+@media (max-width:760px){.tg-fbtn{display:inline}}
 .tg-sub{margin:4px 0 22px;font:italic 500 18px/1.3 var(--fd,"Cormorant Garamond"),"Songti SC","STSong",serif;color:var(--soft)}
 
 

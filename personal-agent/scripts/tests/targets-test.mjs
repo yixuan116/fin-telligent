@@ -328,6 +328,55 @@ try{
  await imp([{company:"Maybe Three",title:"Lead",applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"}]);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
  const id3=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Maybe Three").id;
+ // column filters: Verdict (+ Category), Company, Source platform
+ await imp([{company:"Filter Go GTM",title:"FP&A",verdict:"go",category:"GTM",received_at:now-7*60000,source:"Gmail",platform:"LinkedIn"},{company:"Filter Go Acct",title:"Accountant",verdict:"go",category:"Accounting",received_at:now-8*60000,source:"Gmail",platform:"Greenhouse"},{company:"Filter Hold GTM",title:"Analyst",verdict:"hold",category:"GTM",received_at:now-9*60000,source:"Gmail",platform:"LinkedIn"}]);
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const fr=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles,N=fr.length;
+ await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
+ const vOf=r=>r.applied_at?(r.applied_match==="maybe"?"可能已投":"已投"):({go:"冲",hold:"待定",pass:"不冲"})[r.verdict]||"";
+ const shownIds=()=>ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>+e.dataset.tg)`);
+ const same=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
+ const fstate=()=>ev(p,`({line:document.querySelector('.tg-fl').hidden?null:document.querySelector('.tg-fl').textContent,on:[...document.querySelectorAll('.tg-fi.on')].map(b=>b.dataset.tgF),pop:!document.querySelector('.tg-pop').hidden})`);
+ check("no filter by default: every role, no Showing line, no icon filled",(await shownIds()).length===N&&(await fstate()).line===null&&(await fstate()).on.length===0,await fstate());
+ check("a small filter icon on Company, Source and Verdict only",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head [data-tg-f]')].map(b=>b.dataset.tgF).sort()`))==='["company","src","verdict"]');
+ await p.clickOn('[data-tg-f=verdict]');await wait(200);
+ const pv=await ev(p,`({heads:[...document.querySelectorAll('.tg-pop .tg-fh')].map(h=>h.textContent),opts:[...document.querySelectorAll('.tg-pop input[data-tg-fk=verdict]')].map(i=>[i.value,+i.closest('label').querySelector('.tg-fn').textContent]),cats:[...document.querySelectorAll('.tg-pop input[data-tg-fk=category]')].map(i=>i.value)})`);
+ const vCount={};fr.forEach(r=>{const v=vOf(r);vCount[v]=(vCount[v]||0)+1});
+ check("Verdict's checklist: the values present with their counts, then Category",JSON.stringify(pv.heads)==='["Verdict","Category"]'&&pv.opts.every(([v,n])=>vCount[v]===n)&&pv.opts.length===Object.keys(vCount).length&&pv.opts[0][0]==="冲"&&pv.cats.includes("GTM")&&pv.cats.at(-1)==="",pv);
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
+ const goIds=fr.filter(r=>vOf(r)==="冲").map(r=>r.id);
+ check("Verdict = 冲 shows only 冲 rows",same(await shownIds(),goIds)&&goIds.length>=2&&await ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].every(r=>r.querySelector('.tg-v')?.textContent==='冲')`),{shown:(await shownIds()).length,goIds:goIds.length});
+ const fs1=await fstate();
+ check("the Verdict icon filled, Showing N of total by the title",fs1.on.join()==="verdict"&&fs1.line===`Showing ${goIds.length} of ${N} · Clear filters`&&fs1.pop,fs1);
+ check("still newest first",await sorted());
+ await p.clickOn('.tg-pop input[data-tg-fk=category][value="GTM"]');await wait(300);
+ const goGtm=fr.filter(r=>vOf(r)==="冲"&&r.category==="GTM").map(r=>r.id);
+ check("冲 + GTM combine with AND",same(await shownIds(),goGtm)&&goGtm.length>=1&&goGtm.length<goIds.length&&(await fstate()).line.startsWith(`Showing ${goGtm.length} of ${N}`),{shown:await shownIds(),goGtm});
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="待定"]');await wait(300);
+ const orIds=fr.filter(r=>["冲","待定"].includes(vOf(r))&&r.category==="GTM").map(r=>r.id);
+ check("inside one column OR: 冲 or 待定, still GTM",same(await shownIds(),orIds)&&orIds.length>goGtm.length,{shown:await shownIds(),orIds});
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="待定"]');await wait(300);
+ await ev(p,`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));true`);await wait(100);
+ check("Escape closes the checklist, the filter stays",!(await fstate()).pop&&same(await shownIds(),goGtm));
+ // Source platform, and an outside click closes
+ await p.clickOn('[data-tg-f=src]');await wait(200);
+ check("Source's checklist lists platforms",await ev(p,`[...document.querySelectorAll('.tg-pop input[data-tg-fk=platform]')].map(i=>i.value).includes('LinkedIn')`));
+ await p.clickOn('.tg-pop input[data-tg-fk=platform][value="Greenhouse"]');await wait(300);
+ check("a third column ANDs too: nothing left",(await shownIds()).length===0&&(await fstate()).line.startsWith(`Showing 0 of ${N}`));
+ await p.clickOn('.tg-pop input[data-tg-fk=platform][value="Greenhouse"]');await wait(300);
+ await p.mouse("mousePressed",600,30);await p.mouse("mouseReleased",600,30);await wait(150);
+ check("a click outside closes it",!(await fstate()).pop);
+ // remembered on this device, with the layout
+ const saved=await ev(p,`JSON.parse(localStorage.getItem('shsf-targets-cols2')).f`);
+ check("saved with the column layout",JSON.stringify(saved)==='{"verdict":["冲"],"category":["GTM"]}',saved);
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ check("filters survive a reload",same(await shownIds(),goGtm)&&(await fstate()).line.startsWith(`Showing ${goGtm.length} of ${N}`)&&(await fstate()).on.join()==="verdict",await fstate());
+ await p.clickOn('[data-tg-f=company]');await wait(200);
+ check("Company's checklist, every company once with its count",await ev(p,`(()=>{const o=[...document.querySelectorAll('.tg-pop input[data-tg-fk=company]')];return o.length===new Set(o.map(i=>i.value)).size&&o.some(i=>i.value==='Filter Go GTM'&&i.closest('label').querySelector('.tg-fn').textContent==='1')})()`));
+ await p.clickOn('.tg-fclr');await wait(300);
+ const fs2=await fstate();
+ check("Clear filters restores every role, the line and the filled icons go",(await shownIds()).length===N&&fs2.line===null&&fs2.on.length===0&&!fs2.pop&&JSON.stringify(await ev(p,`JSON.parse(localStorage.getItem('shsf-targets-cols2')).f`))==='{}',fs2);
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
@@ -336,6 +385,15 @@ try{
  check("phone: the applied tag shows, 是 / 不是 always visible",await ev(p,`(()=>{const r=document.querySelector('.tg-row[data-tg="${id3}"]'),a=r.querySelector('.tg-at'),b=a.getBoundingClientRect(),rb=r.getBoundingClientRect();return getComputedStyle(r.querySelector('.tg-am')).opacity==='1'&&b.width>0&&b.right<=rb.right&&b.bottom<=rb.bottom+1&&a.querySelector('.tg-atl').textContent.startsWith('可能已投')})()`));
  check("phone: the category rides the second line with time and source",await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Globex');return r.querySelector('.tg-time').textContent.endsWith(' · GTM')&&!r.querySelector('.tg-cat')})()`));
  check("phone: no header, no dragging",await ev(p,`!document.querySelector('.tg-head')&&!document.querySelector('[data-tg-grip],[data-tg-drag]')`));
+ check("phone: a Filter link by the title, no header icons",await ev(p,`getComputedStyle(document.querySelector('.tg-fbtn')).display!=='none'&&!document.querySelector('[data-tg-f]')`));
+ await p.clickOn('.tg-fbtn');await wait(250);
+ check("phone: the checklist is a bottom sheet with all four filters",await ev(p,`(()=>{const s=document.querySelector('.tg-pop'),r=s.getBoundingClientRect();return !s.hidden&&s.classList.contains('sheet')&&Math.abs(r.bottom-innerHeight)<1&&r.left===0&&Math.abs(r.width-innerWidth)<1&&[...s.querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Verdict,Category,Company,Source platform'})()`));
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
+ check("phone: 冲 filters the lines too",(await shownIds()).length===goIds.length&&(await fstate()).line.startsWith(`Showing ${goIds.length} of`));
+ await p.clickOn('[data-tg-pclose]');await wait(150);
+ check("phone: Done closes the sheet",!(await fstate()).pop);
+ await p.clickOn('.tg-fclr');await wait(300);
+ check("phone: Clear filters, every line back",(await fstate()).line===null&&(await shownIds()).length===(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length);
  check("phone: every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-phone.png");
  // Calendar and Sweet Spot as they were

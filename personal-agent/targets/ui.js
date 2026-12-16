@@ -29,7 +29,7 @@ const main = document.createElement("main");
 main.className = "canvas tg-canvas";
 main.id = "tg-canvas";
 main.setAttribute("aria-label", "Targets");
-main.innerHTML = `<div class="tg"><h1 class="tg-title">Targets</h1><p class="tg-sub">先瞄准，再出手</p><div class="tg-list" role="list"></div></div>`;
+main.innerHTML = `<div class="tg"><div class="tg-top"><h1 class="tg-title">Targets</h1><span class="tg-fl" hidden></span><button class="tg-fbtn" data-tg-fall-open>Filter</button></div><p class="tg-sub">先瞄准，再出手</p><div class="tg-list" role="list"></div></div>`;
 $("#canvas").after(main);
 const listEl = $(".tg-list", main);
 
@@ -66,7 +66,7 @@ function setOn(v) {
   on = !!v; remember();
   document.body.classList.toggle("targets-open", shown());
   syncTab();
-  if (shown()) { draw(); load(); }
+  if (shown()) { draw(); load(); } else closePop();
 }
 
 /* ---- server ---- */
@@ -172,13 +172,28 @@ const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "mail", "hm"
    saved under the old key gives up its order once, and keeps its widths
    except Verdict's, which now fits its tags by itself. */
 const MIN_W = 40, DEL_W = 52, GAP = 14, KEY_COLS = "shsf-targets-cols2", OLD_KEY_COLS = "shsf-targets-cols";
-let cols = { order: [...DEFAULT_ORDER], w: {} };
+/* ---- filters ----
+   Verdict (with 已投 / 可能已投), Category, Company and Source platform,
+   each a checklist of the values present. OR inside one, AND across them;
+   none checked is no filter. Saved with the column layout. */
+const CATS = ["R&D / Product", "GTM", "Ops / Supply Chain", "Corporate", "Accounting", "Non-finance"];
+const FILTERS = {
+  verdict: { label: "Verdict", of: (r) => (r.applied_at ? (r.applied_match === "maybe" ? "可能已投" : "已投") : VERDICT[r.verdict || ""] || ""), order: ["冲", "待定", "不冲", "已投", "可能已投", ""] },
+  category: { label: "Category", of: (r) => r.category || "", order: [...CATS, ""] },
+  company: { label: "Company", of: (r) => String(r.company || "").trim() },
+  platform: { label: "Source platform", of: (r) => String(r.platform || "").trim() }
+};
+/* Which header carries which filters. Category has no column of its own:
+   its tag sits in Verdict's, so Verdict's checklist holds both. */
+const HEAD_F = { verdict: ["verdict", "category"], company: ["company"], src: ["platform"] };
+let cols = { order: [...DEFAULT_ORDER], w: {}, f: {} };
 try {
   const keepW = (c, skip) => { if (c && c.w && typeof c.w === "object") for (const k of DEFAULT_ORDER) if (k !== skip && Number.isFinite(c.w[k])) cols.w[k] = Math.max(MIN_W, Math.round(c.w[k])); };
   const c = JSON.parse(localStorage.getItem(KEY_COLS) || "null");
   if (c) {
     if (Array.isArray(c.order) && c.order.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => c.order.includes(k))) cols.order = c.order;
     keepW(c);
+    if (c.f && typeof c.f === "object") for (const k in FILTERS) if (Array.isArray(c.f[k])) cols.f[k] = c.f[k].filter((x) => typeof x === "string");
   } else {
     const old = JSON.parse(localStorage.getItem(OLD_KEY_COLS) || "null");
     if (old) { keepW(old, "verdict"); localStorage.setItem(KEY_COLS, JSON.stringify(cols)); localStorage.removeItem(OLD_KEY_COLS); }
@@ -217,9 +232,14 @@ function applyCols() {
   /* Wider than the page: the page scrolls sideways rather than squeeze. */
   listEl.style.minWidth = phone.matches ? "" : ws.reduce((a, w) => a + (w == null ? MIN_W : w), 0) + DEL_W + GAP * cols.order.length + "px";
 }
+const active = (k) => (cols.f[k] || []).length > 0;
+const anyActive = () => Object.keys(FILTERS).some(active);
+const passes = (r) => Object.keys(FILTERS).every((k) => !active(k) || cols.f[k].includes(FILTERS[k].of(r)));
+const FUNNEL = `<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M1.5 2h9L7 6.3V10L5 9V6.3z" fill="var(--tg-fill,none)" stroke="currentColor" stroke-linejoin="round"/></svg>`;
+const fIcon = (k) => (HEAD_F[k] ? `<button class="tg-fi${HEAD_F[k].some(active) ? " on" : ""}" data-tg-f="${k}" aria-label="Filter ${COLS[k].label}">${FUNNEL}</button>` : "");
 function head() {
   return `<div class="tg-head" role="row">${cols.order.map((k) =>
-    `<span class="tg-h${dragKey === k ? " dragging" : ""}" data-col="${k}"><span class="tg-hl" data-tg-drag="${k}">${COLS[k].label}</span><i class="tg-grip" data-tg-grip="${k}" aria-hidden="true"></i></span>`).join("")}<span class="tg-h"></span></div>`;
+    `<span class="tg-h${dragKey === k ? " dragging" : ""}" data-col="${k}"><span class="tg-hl" data-tg-drag="${k}">${COLS[k].label}</span>${fIcon(k)}<i class="tg-grip" data-tg-grip="${k}" aria-hidden="true"></i></span>`).join("")}<span class="tg-h"></span></div>`;
 }
 function wideLine(r) {
   const x = parts(r);
@@ -249,7 +269,12 @@ const ordered = () => [...roles].sort((a, b) => at(b) - at(a) || b.id - a.id);
 function draw() {
   const wide = !phone.matches;
   let out = wide ? head() : "";
-  for (const r of ordered()) out += wide ? wideLine(r) : line(r);
+  const list = ordered().filter(passes);
+  for (const r of list) out += wide ? wideLine(r) : line(r);
+  const fl = $(".tg-fl", main);
+  fl.hidden = !anyActive();
+  fl.innerHTML = anyActive() ? `Showing ${list.length} of ${roles.length} · <button class="tg-fclr" data-tg-fall>Clear filters</button>` : "";
+  $(".tg-fbtn", main).classList.toggle("on", anyActive());
   applyCols();
   listEl.innerHTML = out;
   measureVerdict();
@@ -309,8 +334,59 @@ main.addEventListener("dblclick", (ev) => {
   delete cols.w[g.dataset.tgGrip]; saveCols(); applyCols();
 });
 
+/* ---- the filter checklist: under its icon, or a bottom sheet on a phone ---- */
+const pop = document.createElement("div");
+pop.className = "tg-pop"; pop.hidden = true; pop.setAttribute("role", "dialog");
+document.body.appendChild(pop);
+let popFor = null;
+function closePop() { pop.hidden = true; popFor = null; }
+function section(k) {
+  const F = FILTERS[k], sel = cols.f[k] || [], n = {};
+  roles.forEach((r) => { const v = F.of(r); n[v] = (n[v] || 0) + 1; });
+  sel.forEach((v) => { if (!(v in n)) n[v] = 0; });
+  let vals = Object.keys(n);
+  vals = F.order ? F.order.filter((v) => v in n).concat(vals.filter((v) => !F.order.includes(v)))
+    : vals.sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  return `<div class="tg-fs"><div class="tg-fh">${F.label}</div>${vals.map((v) =>
+    `<label class="tg-fo"><input type="checkbox" data-tg-fk="${k}" value="${esc(v)}"${sel.includes(v) ? " checked" : ""}><span class="tg-fv${v ? "" : " none"}">${v ? esc(v) : "none"}</span><span class="tg-fn">${n[v]}</span></label>`).join("")}</div>`;
+}
+function openPop(key, anchor) {
+  popFor = key;
+  const sheet = phone.matches;
+  const keys = key === "all" ? ["verdict", "category", "company", "platform"] : HEAD_F[key];
+  pop.className = "tg-pop" + (sheet ? " sheet" : "");
+  pop.innerHTML = (sheet ? `<div class="tg-ph"><span>Filter</span><button data-tg-pclose>Done</button></div>` : "") + `<div class="tg-pb">${keys.map(section).join("")}</div>`;
+  pop.hidden = false;
+  pop.style.left = pop.style.top = "";
+  if (!sheet && anchor) {
+    const a = anchor.getBoundingClientRect(), w = pop.offsetWidth;
+    pop.style.left = Math.max(8, Math.min(a.left - 8, innerWidth - w - 8)) + "px";
+    pop.style.top = a.bottom + 6 + "px";
+  }
+}
+pop.addEventListener("change", (ev) => {
+  const c = ev.target.closest("[data-tg-fk]"); if (!c) return;
+  const k = c.dataset.tgFk, sel = new Set(cols.f[k] || []);
+  c.checked ? sel.add(c.value) : sel.delete(c.value);
+  if (sel.size) cols.f[k] = [...sel]; else delete cols.f[k];
+  saveCols(); draw();
+});
+pop.addEventListener("click", (ev) => { if (ev.target.closest("[data-tg-pclose]")) closePop(); });
+document.addEventListener("pointerdown", (ev) => {
+  if (!pop.hidden && !pop.contains(ev.target) && !ev.target.closest("[data-tg-f],[data-tg-fall-open]")) closePop();
+});
+addEventListener("resize", () => { if (!pop.hidden && !phone.matches) closePop(); });
+main.addEventListener("scroll", () => { if (!pop.hidden && !phone.matches) closePop(); }, { passive: true });
+
 /* ---- clicks ---- */
 main.addEventListener("click", async (ev) => {
+  const fi = ev.target.closest("[data-tg-f],[data-tg-fall-open]");
+  if (fi) {
+    const k = fi.dataset.tgF || "all";
+    if (popFor === k) closePop(); else openPop(k, fi);
+    return;
+  }
+  if (ev.target.closest("[data-tg-fall]")) { cols.f = {}; saveCols(); closePop(); draw(); return; }
   const v = ev.target.closest("[data-tg-v]");
   if (v) {
     const r = roles.find((x) => x.id === +v.dataset.tgV); if (!r) return;
@@ -359,7 +435,7 @@ main.addEventListener("click", async (ev) => {
     asking = null; draw();
   }
 });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !pop.hidden) { closePop(); return; } if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
 
 /* Sweet Spot, in Org chart, with that person open: through its own tab
    and buttons, as a click would. */
