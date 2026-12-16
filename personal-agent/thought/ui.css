@@ -5,8 +5,11 @@
 .thought-canvas{display:none}
 body.thought-open .thought-canvas{display:block;position:relative;padding:0;overflow:hidden;min-height:0}
 body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
-.th-board{position:absolute;inset:var(--th-top,0px) 0 0 var(--th-w);touch-action:none}
-/* touch-action none: the browser never scrolls or zooms the page from the canvas; a palm resting on it is no gesture. */
+.th-board{position:absolute;inset:var(--th-top,0px) 0 0 var(--th-w);touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* touch-action none: the browser never scrolls or zooms the page from the canvas; a palm resting on it is no gesture.
+   No text selection or callout from a long press on the canvas, so Scribble has nothing to hold on to. */
+.th-board textarea,.th-board input{-webkit-user-select:text;user-select:text}
+/* ...but Excalidraw's text editor inherits none of that: on iPad it still takes typing and Scribble. */
 .thought-canvas{--th-w:216px;--th-rail:40px}
 
 /* The banner: the Calendar ticker's slot, height and light blue, standing

@@ -426,6 +426,8 @@ function mount(scene) {
     onChange,
     UIOptions: { canvasActions: { loadScene: false, saveToActiveFile: false, export: false, saveAsImage: false, clearCanvas: true, toggleTheme: true, changeViewBackgroundColor: true }, tools: { image: true } }
   }, menu);
+  if (unScribble) unScribble();
+  unScribble = scribbleOff(board);
   window.ReactDOM.createRoot(board).render(app);
   if (!tools) { tools = window.ThoughtToolbar.mount({ main, board, api: () => xapi }); window.ThoughtAutoShape.attach({ board, api: () => xapi }); aiButton(); }
 }
@@ -443,6 +445,22 @@ function mount(scene) {
    so fingers on the paper never reach it here: one finger pans and two
    pinch-zoom about their midpoint, through scrollX, scrollY and zoom in
    appState, whatever tool is active, which stays as it is. */
+/* ---- Scribble ----
+   iPadOS Scribble takes a pencil touch for handwriting before the page
+   sees it, so short and quick strokes never reached the canvas. A touch
+   on the drawing itself is default-prevented at touchstart and touchmove,
+   through a non-passive listener on the canvas container, which Scribble
+   respects. Excalidraw's text editor and its own buttons in the container
+   are left alone (typing and taps still work), and so is every field
+   outside it: the chat dock, the topic list, other tabs. */
+let unScribble = null;
+const drawing = (e) => !!(e.target && e.target.tagName === "CANVAS");
+function noScribble(e) { if ((e.type === "touchstart" || e.type === "touchmove") && e.cancelable && drawing(e)) e.preventDefault(); }
+function scribbleOff(el) {
+  const opt = { passive: false };
+  el.addEventListener("touchstart", noScribble, opt); el.addEventListener("touchmove", noScribble, opt);
+  return () => { el.removeEventListener("touchstart", noScribble, opt); el.removeEventListener("touchmove", noScribble, opt); };
+}
 let penDown = null;
 const palms = new Set(), TAP_ADDS = new Set(["text", "image"]), fingers = new Map();
 const onPaper = (e) => onCanvas(e) && e.target.tagName === "CANVAS";
@@ -503,12 +521,14 @@ function touchGuard(e) {
      sees none of their touches (no double-tap text) nor Safari's gestures
      (no second zoom on top of ours). */
   if (penDown != null || (hand && onPaper(e)) || (hand && (e.type === "touchstart" || e.type === "touchend") && TAP_ADDS.has(xapi && xapi.getAppState().activeTool.type))) {
+    /* Held back here, it never reaches the container's Scribble listener. */
+    noScribble(e);
     e.stopImmediatePropagation();
     if (e.type.startsWith("gesture")) e.preventDefault();
   }
 }
 ["pointerdown", "pointermove", "pointerup", "pointercancel"].forEach((t) => window.addEventListener(t, penGuard, true));
-["touchstart", "touchmove", "touchend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: true }));
+["touchstart", "touchmove", "touchend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: false }));
 ["gesturestart", "gesturechange", "gestureend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: false }));
 
 /* The drawing just loaded is not a change. */

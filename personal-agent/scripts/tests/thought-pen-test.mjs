@@ -10,6 +10,7 @@ execFileSync("zsh",[SP+"/wipe-thought-local.sh"],{stdio:["ignore","ignore","inhe
 let ck;const cookie=async()=>ck||(ck=(await fetch(B+"/join?t=ADMINTOKEN",{redirect:"manual"})).headers.get("set-cookie").split(";")[0]);
 const api=async(m,p,body)=>{const r=await fetch(B+"/api/thought"+p,{method:m,headers:{cookie:await cookie()}});return [r.status,await r.json().catch(()=>null)]};
 const errs=`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`;
+const pdRec=`window.__pd=[];{const o=TouchEvent.prototype.preventDefault;TouchEvent.prototype.preventDefault=function(){o.call(this);__pd.push({t:this.type,tag:this.target&&this.target.tagName,id:this.target&&this.target.id,ok:this.defaultPrevented})}}true`;
 const until=async(f,ms)=>{const t=Date.now();while(Date.now()-t<ms){if(await f())return true;await wait(250)}return false};
 const b=await launch(pa,{size:"1280,900"});
 try{
@@ -19,7 +20,7 @@ try{
  await p.emulate({width:1280,height:900,dpr:1,mobile:false});
  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
  await ev(`localStorage.removeItem('shsf-thought-pen');localStorage.setItem('shsf-thought-list','0');true`);
- const openUp=async()=>{await p.goto(`${B}/`);await wait(1500);await ev(errs);
+ const openUp=async()=>{await p.goto(`${B}/`);await wait(1500);await ev(errs);await ev(pdRec);
   if(!(await ev(`document.body.classList.contains('thought-open')`)))await p.clickOn('[data-thought]');
   await until(()=>ev(`!!document.querySelector('#thought-canvas canvas.static')`),20000);await wait(1200);};
  await openUp();
@@ -29,6 +30,7 @@ try{
  let tws,tid=0;const tw=new Map();
  const conn=async()=>{if(tws)tws.close();const tgt=(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t=>t.type==="page"&&t.url.startsWith(B));
   tws=new WebSocket(tgt.webSocketDebuggerUrl);await new Promise(r=>tws.onopen=r);tws.onmessage=m=>{const d=JSON.parse(m.data);if(d.id&&tw.has(d.id)){tw.get(d.id)(d);tw.delete(d.id)}}};
+ const cdp=(method,params={})=>new Promise(r=>{const id=++tid;tw.set(id,r);tws.send(JSON.stringify({id,method,params}))});
  const touch=(type,pts)=>new Promise(r=>{const id=++tid;tw.set(id,r);tws.send(JSON.stringify({id,method:"Input.dispatchTouchEvent",params:{type,touchPoints:pts}}))});
  const finger=async(fx,fy)=>{const x=X(fx),y=Y(fy);await touch("touchStart",[{x,y,radiusX:8,radiusY:8,force:0.5,id:1}]);
   for(let i=1;i<=16;i++){await touch("touchMove",[{x:x+i*9,y:y+i*4,radiusX:8,radiusY:8,force:0.5,id:1}]);await wait(16)}await touch("touchEnd",[]);};
@@ -40,6 +42,15 @@ try{
   for(let i=1;i<=12;i++){await p.mouse("mouseMoved",x+i*9,y+Math.sin(i/2)*18,{buttons:1});await wait(12)}await p.mouse("mouseReleased",x+108,y,{buttons:0,clickCount:1});};
  await conn();
  let n=(await live()).length;
+ /* Scribble: the canvas container holds non-passive touchstart and touchmove listeners */
+ {const o=(await cdp("Runtime.evaluate",{expression:"document.querySelector('.th-board')"})).result.result.objectId;
+  const ls=(await cdp("DOMDebugger.getEventListeners",{objectId:o})).result.listeners;
+  const has=t=>ls.some(l=>l.type===t&&l.passive===false);
+  check("Scribble: the canvas container has non-passive touchstart and touchmove listeners",has("touchstart")&&has("touchmove"),ls.map(l=>l.type+":"+l.passive));}
+ const prevented=()=>ev(`(()=>{const c=__pd.filter(x=>x.tag==='CANVAS'&&x.ok);__pd.length=0;return {s:c.some(x=>x.t==='touchstart'),m:c.some(x=>x.t==='touchmove')}})()`);
+ const tapOn=async(sel)=>{const r=await ev(`(()=>{const e=document.querySelector(${JSON.stringify(sel)});if(!e)return null;const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
+  if(!r)return null;await ev(`__pd.length=0;true`);await touch("touchStart",[{x:r.x,y:r.y,radiusX:6,radiusY:6,force:0.5,id:9}]);await touch("touchMove",[{x:r.x+2,y:r.y,radiusX:6,radiusY:6,force:0.5,id:9}]);await touch("touchEnd",[]);await wait(200);
+  return ev(`(()=>{const a=__pd.slice();__pd.length=0;return a})()`);};
  check("starts with pen mode off on a new device",await ev(`localStorage.getItem('shsf-thought-pen')===null`));
  /* mouse clicks leave no dots */
  const click=async(fx,fy,{dx=0,hold=0,cc=1}={})=>{const x=X(fx),y=Y(fy);await p.mouse("mouseMoved",x,y,{buttons:0});await p.mouse("mousePressed",x,y,{buttons:1,clickCount:cc});
@@ -56,6 +67,7 @@ try{
  check("a finger tap leaves its dot",(await live()).length===n+1);n++;
  await finger(0.3,0.3);await wait(2800);
  check("before any pencil: a finger draws",(await live()).length===n+1,(await live()).length);n++;
+ {const c=await prevented();check("Scribble: a touch on the canvas is default-prevented at touchstart and touchmove",c.s&&c.m,c);}
  await mouse(0.3,0.5);await wait(2800);
  check("a mouse draws",(await live()).length===n+1);n++;
  {const x=X(0.45),y=Y(0.7),o={pointerType:"pen"};await p.mouse("mouseMoved",x,y,{buttons:0,...o});await p.mouse("mousePressed",x,y,{buttons:1,clickCount:1,...o,force:0.5});await p.mouse("mouseReleased",x,y,{buttons:0,clickCount:1,...o});}await wait(2800);
@@ -64,8 +76,9 @@ try{
  check("the pencil draws",(await live()).length===n+1);n++;
  check("the pencil turns pen mode on, remembered on this device",await ev(`localStorage.getItem('shsf-thought-pen')==='1'`));
  const bg0=await ev(`document.querySelector('#thought-canvas canvas.static').toDataURL().length`);
- await finger(0.55,0.3);await wait(2800);
+ await ev(`__pd.length=0;true`);await finger(0.55,0.3);await wait(2800);
  check("after the pencil: a finger drag draws nothing",(await live()).length===n,(await live()).length);
+ {const c=await prevented();check("Scribble: in pen mode, a finger on the canvas is still default-prevented (touchstart and touchmove)",c.s&&c.m,c);}
  await pinch();await wait(2800);
  check("a two-finger pinch draws nothing",(await live()).length===n,(await live()).length);
  await pen(0.55,0.6);await wait(2800);
@@ -135,6 +148,20 @@ try{
  {const x=X(0.6),y=Y(0.5);await touch("touchStart",[{x,y,radiusX:8,radiusY:8,force:0.5,id:3}]);await touch("touchEnd",[]);await wait(150);await touch("touchStart",[{x,y,radiusX:8,radiusY:8,force:0.5,id:4}]);await touch("touchEnd",[]);}
  await wait(600);await p.key("Escape");await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(2800);
  check("text tool in pen mode: finger taps add no text",(await live2()).length===1,(await live2()).map(e=>e.type));
+ /* Scribble keeps working off the drawing: the chat input and the canvas text editor are never default-prevented */
+ {const a=await tapOn('#q');check("Scribble: a touch on the chat input is not default-prevented",Array.isArray(a)&&a.every(x=>!x.ok),a);}
+ await p.clickOn('.th-tools [data-tool="text"]');await wait(300);
+ await click(0.5,0.4);await wait(500);
+ {const has=await ev(`!!document.querySelector('.th-board textarea')`);
+  const a=has?await tapOn('.th-board textarea'):null;
+  check("Scribble: a touch on the canvas text editor is not default-prevented",has&&Array.isArray(a)&&a.every(x=>!x.ok),[has,a]);
+  check("…and the text editor can still be selected into",await ev(`(()=>{const t=document.querySelector('.th-board textarea');return !!t&&getComputedStyle(t).webkitUserSelect!=='none'})()`));}
+ await p.key("Escape");await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(2800);
+ check("…and the empty text editor left nothing behind",(await live2()).length===1,(await live2()).map(e=>e.type));
+ check("the canvas container has -webkit-user-select and -webkit-touch-callout none",await ev(`(()=>{const s=getComputedStyle(document.querySelector('.th-board'));return s.webkitUserSelect==='none'&&(s.webkitTouchCallout===undefined||s.webkitTouchCallout==='none')})()`));
+ await finger(0.3,0.3);await wait(400);
+ await pen(0.3,0.6);await wait(2800);
+ check("Scribble listener: after all this, the pencil still draws",(await live2()).length===2,(await live2()).length);
  tws.close();
  check("no page errors",(await ev(`window.__errs`)).length===0,await ev(`window.__errs`));
 }catch(e){console.log("FAIL crashed",e.message);bad++}
