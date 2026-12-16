@@ -590,6 +590,7 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .m.ai{align-self:flex-start;color:var(--ink);max-width:100%}
 .m.ai b{font-weight:500;color:var(--blue)}
 .m.ai.wait{color:var(--soft);font-style:italic}
+.m.ai.quota{color:var(--soft);font-size:13px}
 .m img{display:block;max-width:180px;border-radius:8px;margin-bottom:6px}
 .bar{display:flex;align-items:center;gap:10px;padding:10px max(4vw,18px) max(14px,env(safe-area-inset-bottom))}
 .clip{width:44px;height:44px;border-radius:50%;border:1px solid var(--rule);display:grid;place-items:center;flex:none;color:var(--soft);cursor:pointer}
@@ -739,7 +740,7 @@ const seed=()=>({
    forward. Runs on whatever arrives, from the cache or from the server. */
 function prepare(){
  S.settings=Object.assign({name:'Personal Agent',theme:'',themeLabel:'',weekStart:'mon',ticker:true,speed:'normal'},S.settings||{});
- S.msgs=(S.msgs||[]).filter(m=>!m.wait);
+ S.msgs=(S.msgs||[]).filter(m=>!m.wait&&!m.quota);
  if(S.settings.shTime===undefined)S.settings.shTime=false;
  if(S.settings.showTheme===undefined)S.settings.showTheme=false;
  if(!S.m3){if(!S.settings.name)S.settings.name='Personal Agent';S.m3=true}
@@ -1888,50 +1889,8 @@ const chatTab=()=>{const h=window.paChatTab;return h&&h.active()?h:null};
 function renderMsgs(){
  if(!CHAT_LIVE)return;
  const h=chatTab();if(h){h.render();return}
- $('#msgs').innerHTML=S.msgs.slice(-30).map(m=>`<div class="m ${m.who}${m.wait?' wait':''}">${m.img?`<img src="${m.img.startsWith('data:image/')?m.img:''}" alt="Attached image">`:''}${m.html&&m.who==='ai'?m.html:esc(m.text||'')}</div>`).join('');
+ $('#msgs').innerHTML=S.msgs.slice(-30).map(m=>`<div class="m ${m.who}${m.wait?' wait':''}${m.quota?' quota':''}">${m.img?`<img src="${m.img.startsWith('data:image/')?m.img:''}" alt="Attached image">`:''}${m.html&&m.who==='ai'?m.html:esc(m.text||'')}</div>`).join('');
  $('#msgs').scrollTop=1e9;
-}
-
-/* parsing a sentence into an event */
-const WD=['sun','mon','tue','wed','thu','fri','sat'];
-const CNWD={'日':0,'天':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6};
-const MON=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
-function parse(text){
- let s=' '+text+' ',date=null,time=null;
- const cut=re=>{s=s.replace(re,' ')};
- let m;
- if(/\b(today|tonight)\b|今天|今晚/i.test(s)){date=new Date(today);cut(/\b(today|tonight)\b|今天|今晚/ig)}
- else if(/\btomorrow\b|明天/i.test(s)){date=addDays(today,1);cut(/\btomorrow\b|明天/ig)}
- else if(m=s.match(/\b(next\s+)?(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/i)){
-  const t=WD.indexOf(m[2].toLowerCase());let diff=(t-today.getDay()+7)%7;if(m[1])diff+=diff===0?7:7;date=addDays(today,diff);cut(m[0]);
- }else if(m=s.match(/(下)?(?:周|星期|礼拜)([一二三四五六日天])/)){
-  const t=CNWD[m[2]];let diff=(t-today.getDay()+7)%7;if(m[1])diff+=7;date=addDays(today,diff);cut(m[0]);
- }
- if(!date&&(m=s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(st|nd|rd|th)?\b/i))){
-  date=new Date(today.getFullYear(),MON.indexOf(m[1].toLowerCase()),+m[2]);if(date<today)date.setFullYear(date.getFullYear()+1);cut(m[0]);
- }
- if(!date&&(m=s.match(/(\d{1,2})月(\d{1,2})[日号]?/))){date=new Date(today.getFullYear(),m[1]-1,+m[2]);if(date<today)date.setFullYear(date.getFullYear()+1);cut(m[0])}
- if(!date&&(m=s.match(/\b(\d{1,2})\/(\d{1,2})\b/))){date=new Date(today.getFullYear(),m[1]-1,+m[2]);if(date<today)date.setFullYear(date.getFullYear()+1);cut(m[0])}
- if(m=s.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i)){let h=+m[1]%12;if(m[3].toLowerCase()==='pm')h+=12;time=`${pad(h)}:${m[2]||'00'}`;cut(m[0])}
- else if(m=s.match(/(上午|早上|中午|下午|晚上)?(\d{1,2})[点:：](半|(\d{2})分?)?/)){let h=+m[2];if(/下午|晚上/.test(m[1]||'')&&h<12)h+=12;const mm=m[3]==='半'?'30':(m[4]||'00');time=`${pad(h)}:${mm}`;cut(m[0])}
- else if(m=s.match(/\b(\d{1,2}):(\d{2})\b/)){time=`${pad(+m[1])}:${m[2]}`;cut(m[0])}
- const title=s.replace(/\b(at|on|this|next)\b/ig,' ').replace(/\s+/g,' ').replace(/^[\s,.;:]+|[\s,.;:]+$/g,'').trim();
- return {date,time,title};
-}
-
-function reply(text,img){
- const c=S.canvases.find(c=>c.id===S.active);
- if(c.type!=='calendar')return {text:`Noted for ${c.name}. This canvas comes to life in the next build; for now the calendar is listening.`};
- const p=parse(text||'');
- if(img&&!p.date&&!p.time)return {text:'Screenshot received. In the live build, the model reads it and places the event for you. For this preview, add a line such as "Interview Dec 3 2pm".'};
- if(!p.date&&!p.time)return {text:'Yixuan and Alex are getting closer soon',
-  html:`<span class="pair"><img class="av" src="cat.svg" alt="" width="64" height="64"><img class="av" src="raccoon.svg" alt="" width="64" height="64">Yixuan and Alex are getting closer soon</span><span class="soon">Chat opening soon. Stay tuned.</span>`};
- const date=p.date||today,title=p.title||'Untitled';
- const big=/!|\bhighlight\b|大事|重要/i.test(text||'');
- const e={id:nid(),date:key(date),time:p.time,title:title.replace(/!+|\bhighlight\b|大事|重要/ig,'').trim()||'Untitled',big};
- S.events.push(e);sel=e.date;view={y:date.getFullYear(),m:date.getMonth()};
- const dl=date.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
- return {html:`Added <b>${esc(e.title)}</b>${big?' as a highlight':''} · ${esc(dl)} · ${esc(tlabel(e)||'no time')}${shanghai(e.date,e.time)?` <span style="color:var(--soft)">(${esc(shanghai(e.date,e.time))})</span>`:''}`};
 }
 
 /* events */
@@ -1962,12 +1921,30 @@ const TOOLS=()=>[
 ];
 const brief=()=>JSON.stringify({today:key(today),weekday:today.toLocaleDateString('en-US',{weekday:'long'}),timezone:'America/Los_Angeles',
  events:S.events.map(e=>({id:e.id,date:e.date,time:e.time||(e.tmode==='tbd'?'TBD':''),title:e.title,highlight:!!e.big})),page:S.settings,canvases:S.canvases.map(c=>c.name),tasks:S.tasks,fields:S.fields,valuesLast14Days:Object.fromEntries(Object.entries(S.vals).filter(([d])=>d>=key(addDays(today,-14)))),activeCanvas:(S.canvases.find(c=>c.id===S.active)||{}).name});
-const dataBlob=u=>{const [h,b]=u.split(',');const bin=atob(b),a=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return new Blob([a],{type:h.slice(5).split(';')[0]})};
 let busy=false;
+/* The dock asks the app's one model: shared/model.js on the server,
+   through /api/chat. Calendar keeps its own context and its own tools,
+   carried out here by their own rules; every other tab on this dock (a
+   page such as Key Materials, Targets, Sweet Spot) is plain chat, with no
+   write actions. */
+const dockTab=()=>{const b=document.body.classList;
+ if(b.contains('targets-open'))return {name:'🎯 Targets'};
+ if(b.contains('pipe-open'))return {name:'🏹 Sweet Spot'};
+ const c=S.canvases.find(c=>c.id===S.active)||{};return {name:c.name||'this page',calendar:c.type==='calendar'}};
+async function model(messages,tools){
+ const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages,tools})});
+ const b=await r.json().catch(()=>({}));
+ if(!r.ok){const e=new Error(b.error||'no answer');e.quota=!!b.quota;e.line=b.error;throw e}
+ return b;
+}
+const withImg=(text,img)=>img?[{type:'text',text},{type:'image_url',image_url:{url:img}}]:text;
 async function ask(text,img){
- const sample=await (typeof claude!=='undefined'&&claude.use?claude.use('sample'):null);
- if(!sample)return null;
- const hist=S.msgs.filter(m=>!m.wait).slice(-9,-1).map(m=>`${m.who==='me'?'User':'Assistant'}: ${m.text||(m.html?m.html.replace(/<[^>]+>/g,''):'')}`).join('\n');
+ const hist=S.msgs.filter(m=>!m.wait&&!m.quota).slice(-9,-1).map(m=>`${m.who==='me'?'User':'Assistant'}: ${m.text||(m.html?m.html.replace(/<[^>]+>/g,''):'')}`).join('\n');
+ const tab=dockTab();
+ if(!tab.calendar){
+  const sys=`You are the chat box at the bottom of A&Y, a private app, on its ${tab.name} tab. Chat plainly and briefly, in the user's language: a few short sentences, no headings, no markdown. You cannot see or change anything on the page, so never say you did; if asked to change something, say that this tab's chat cannot do that yet.`;
+  return (await model([{role:'system',content:sys},{role:'user',content:withImg(`Recent conversation:\n${hist||'(none)'}\n\nUser: ${text||'(image only)'}`,img)}])).text;
+ }
  const prompt=`You are the conversation box at the bottom of Personal Agent, a private calendar and daily tracking page. Users write in English or Chinese, by typing, voice or screenshot.
 
 What the page itself offers, so you can point people to it: a month grid above; clicking a day opens it on the right; on that day panel (a bottom sheet on phones) there are daily items of several kinds (check, good/bad, a typed time, number, text and photo) with a plus at the end of the row to add more, then Plans (events) and "+ Add to this day". Each day cell shows a short summary of its values. Clicking an event edits title, date, time (Time, TBD or No time) and "Highlight of the month". Events can be dragged to another day. Highlights scroll in the ticker at the top. The gear at top right opens Appearance (name, year theme, ticker, colours, fonts, weekend tint, Shanghai time, week start). The conversation box itself is resized by dragging the handle on its top edge, and folds away with a tap on it. Images can be attached with the paperclip, dragged onto the chat, or pasted. The mic turns speech into text.
@@ -1975,10 +1952,20 @@ What the page itself offers, so you can point people to it: a month grid above; 
 Use the tools to act: events, daily fields and their values (one spoken sentence may set several fields at once, for example sleep range, weight number, exercise text and ticks), and appearance. Match what the user says to existing fields by meaning before creating a new field. Resolve relative dates from today; times are Pacific. If an image is attached, read it and add what it shows. Only state facts you can see in State; never guess where data came from. Act first, then reply in one or two short sentences in the user's language. No apologies beyond a few words, no dashes, no filler. If a request needs something the tools and page do not offer, say so in one sentence and add that it can be built in the next version.
 
 State:\n${brief()}\n\nRecent conversation:\n${hist||'(none)'}\n\nUser: ${text||'(image only)'}`;
- const opts={tools:TOOLS(),cache:false,modelTier:'default'};
- if(img){try{if((await sample.limits()).images)opts.images=[dataBlob(img)]}catch(e){}}
- const r=await sample(prompt,opts);
- return r.text;
+ const defs=TOOLS(),tools=defs.map(t=>({type:'function',function:{name:t.name,description:t.description,parameters:t.inputSchema}}));
+ const messages=[{role:'user',content:withImg(prompt,img)}];
+ let r;
+ for(let round=0;round<6;round++){
+  r=await model(messages,tools);
+  if(!r.tool_calls||!r.tool_calls.length)return r.text;
+  messages.push({role:'assistant',content:r.text||'',tool_calls:r.tool_calls});
+  for(const c of r.tool_calls){
+   let out;
+   try{const t=defs.find(t=>t.name===c.function.name);if(!t)throw new Error('no such tool');out=t.execute(JSON.parse(c.function.arguments||'{}'))}catch(e){out={error:String(e&&e.message||e)}}
+   messages.push({role:'tool',tool_call_id:c.id,content:JSON.stringify(out)});
+  }
+ }
+ return r.text||'Done.';
 }
 $('#form').addEventListener('submit',async ev=>{
  ev.preventDefault();
@@ -1991,11 +1978,12 @@ $('#form').addEventListener('submit',async ev=>{
  const w={who:'ai',wait:true,text:'Thinking…'};S.msgs.push(w);
  $('#q').value='';pendingImg=null;$('#thumb').innerHTML='';
  renderMsgs();busy=true;
- let out=null;
- try{out=await ask(text,img)}catch(e){out=e&&e.code==='rate_limited'?'Too many requests just now. Try again in a minute.':(e&&e.code==='not_granted'?null:'Something went wrong on my side. Try once more.')}
+ let out=null,quota=null;
+ try{out=await ask(text,img)}catch(e){if(e&&e.quota)quota=e.line;else out='Something went wrong on my side. Try once more.'}
  S.msgs=S.msgs.filter(m=>m!==w);
- if(out==null){const r=reply(text,img);S.msgs.push({who:'ai',...r})}
- else S.msgs.push({who:'ai',text:out.trim()});
+ /* The free allowance used up: one muted line, in place of an error; a reload drops it. */
+ if(quota)S.msgs.push({who:'ai',quota:true,text:quota});
+ else S.msgs.push({who:'ai',text:String(out||'').trim()||'…'});
  busy=false;save();let dict=null,base='',spoke=false;
 const use=n=>typeof claude!=='undefined'&&claude.use?claude.use(n):Promise.resolve(null);
 use('dictation').then(d=>{if(!d)return;dict=d;$('#mic').classList.add('ready');

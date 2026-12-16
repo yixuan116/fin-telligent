@@ -1,8 +1,8 @@
 #!/bin/zsh
 # The headless-Chrome test suite for personal-agent, run against a local copy
 # of the app with the model stubbed. Nothing here touches the live site or
-# its data: every database and bucket is local, and the reader is
-# stub/reader.js.
+# its data: every database and bucket is local, and the reader and the
+# model are stub/reader.js and stub/model.js.
 #
 #   zsh scripts/tests/run.sh            # every suite, in order
 #   zsh scripts/tests/run.sh ui-test    # setup, then only the suites named
@@ -30,12 +30,13 @@ trap cleanup EXIT INT TERM
 if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8799/; then echo "port 8799 is in use: stop that server first"; exit 1; fi
 rm -rf $RUN && mkdir -p $RUN/dev
 
-# ---- the app, copied, with the stub reader and a local-only config ----
+# ---- the app, copied, with the stub reader and model and a local-only config ----
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $P/shared $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
+cp $T/stub/model.js $RUN/dev/shared/model.js
 print -r -- 'name = "personal-agent-test"
 main = "worker.js"
 compatibility_date = "2026-11-01"
@@ -115,6 +116,8 @@ run() {
 reset_pipeline; reset_states
 # The shared page, Calendar and Sweet Spot: from empty data; each sets up its own.
 for t in api-test email-api-test ui-test grow-test email-ui-test cos-test pin-test ticker-test; do run $t; done
+# Every chat dock on the one shared model: from the fixture state.
+load_state; run chat-dock-test; reset_states
 # Train of Thought: from the fixture state; each suite clears the Thought tables itself.
 load_state; zsh $RUN/wipe-thought-local.sh
 for t in thought-api-test thought-ui-test thought-list-test thought-pull-test thought-toolbar-test thought-shape-test thought-pen-test thought-sync-test thought-photo-test thought-summary-test thought-chat-test thought-dock-test thought-flat-test thought-calendar-test thought-tidy-test thought-write-test; do run $t; done

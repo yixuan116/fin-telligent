@@ -25,7 +25,7 @@ try{
  await ev(`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
  /* What a person sees: the dock, and whether the last turns are in view inside it. */
  const cal=()=>ev(`JSON.stringify((()=>{const m=document.getElementById('msgs'),mr=m.getBoundingClientRect(),d=document.getElementById('dock');const all=[...m.querySelectorAll('.m')];const vis=x=>{const r=x.getBoundingClientRect();return r.bottom>mr.top+1&&r.top<mr.bottom-1};const pair=[...m.querySelectorAll('.pair')].pop();const pr=pair&&pair.getBoundingClientRect();
-  return {tab:document.body.dataset.tab,thought:document.body.classList.contains('thought-open'),n:all.length,visible:all.filter(vis).length,pairSeen:!!pr&&pr.top>=mr.top-1&&pr.bottom<=mr.bottom+1,soon:!!m.querySelector('.m:last-child .soon'),dock:Math.round(d.getBoundingClientRect().height),down:d.classList.contains('down'),ph:document.getElementById('q').placeholder,thoughtTurns:!!m.querySelector('.th-turn,.th-ans')}})())`).then(JSON.parse);
+  return {tab:document.body.dataset.tab,thought:document.body.classList.contains('thought-open'),n:all.length,visible:all.filter(vis).length,pairSeen:!!pr&&pr.top>=mr.top-1&&pr.bottom<=mr.bottom+1,soon:!!m.querySelector('.m:last-child .soon'),dock:Math.round(d.getBoundingClientRect().height),down:d.classList.contains('down'),ph:document.getElementById('q').placeholder,thoughtTurns:!!m.querySelector('.th-turn,.th-ans'),last:(all[all.length-1]||{}).textContent||'',lastSeen:(()=>{const x=all[all.length-1];if(!x)return false;const r=x.getBoundingClientRect();return r.top>=mr.top-1&&r.bottom<=mr.bottom+1})()}})())`).then(JSON.parse);
 
  let c=await cal();
  check("Calendar after a reload: the earlier conversation shows",c.tab==="calendar"&&!c.thought&&c.n>=27&&c.visible>=2,c);
@@ -35,7 +35,7 @@ try{
 
  await ev(`(()=>{const q=document.getElementById('q');q.value='hi';document.getElementById('form').requestSubmit();return true})()`);await wait(1500);
  c=await cal();
- check("sending hi on Calendar gets the cat and raccoon reply, in view",await ev(`(()=>{const a=[...document.querySelectorAll('#msgs .m.ai')].pop();return !!a.querySelector('.pair img[src="cat.svg"]')&&!!a.querySelector('.pair img[src="raccoon.svg"]')&&/Yixuan and Alex are getting closer soon/.test(a.textContent)&&/Chat opening soon. Stay tuned./.test(a.textContent)})()`)&&c.pairSeen,c);
+ check("sending hi on Calendar gets the shared model's answer, with Calendar's tools, in view",/^Stub answer to "hi" · tools \d+ · tab Calendar/.test(c.last)&&!/tools 0/.test(c.last)&&c.lastSeen&&!c.soon,c);
  const calDock=c.dock,calN=c.n;
 
  /* Calendar -> Train of Thought */
@@ -53,15 +53,15 @@ try{
  await A.clickOn('#tabs .tab[data-id="cal"]');await wait(1000);
  c=await cal();
  check("back on Calendar: Calendar's own dock, same size, not folded",!c.thought&&c.dock===calDock&&!c.down,[c,calDock]);
- check("back on Calendar: the same conversation and the cat and raccoon reply",c.n===calN&&c.pairSeen&&!c.thoughtTurns&&c.ph==="Add a plan, or change the page",c);
+ check("back on Calendar: the same conversation and the model's last answer",c.n===calN&&c.lastSeen&&/^Stub answer to "hi"/.test(c.last)&&!c.thoughtTurns&&c.ph==="Add a plan, or change the page",c);
  await ev(`(()=>{const q=document.getElementById('q');q.value='hi';document.getElementById('form').requestSubmit();return true})()`);await wait(1500);
  c=await cal();
- check("back on Calendar: hi still gets the cat and raccoon reply",c.n===Math.min(30,calN+2)&&c.pairSeen&&c.soon,c);
+ check("back on Calendar: hi still gets the shared model's answer",c.n===Math.min(30,calN+2)&&c.lastSeen&&/^Stub answer to "hi" · tools \d+ · tab Calendar/.test(c.last),c);
 
  /* reloads */
  await A.goto(`${B}/`);await wait(2500);
  c=await cal();
- check("reload on Calendar: own size, conversation and the cat and raccoon",!c.thought&&c.dock===calDock&&c.n===Math.min(30,calN+2)&&c.pairSeen,c);
+ check("reload on Calendar: own size, conversation and the last answer in view",!c.thought&&c.dock===calDock&&c.n===Math.min(30,calN+2)&&c.lastSeen&&/^Stub answer to "hi"/.test(c.last),c);
  await A.clickOn('[data-thought]');await wait(2500);
  c=await cal();
  check("Train of Thought again: its own folded dock, as left",c.thought&&c.down,c);
@@ -70,7 +70,7 @@ try{
  await ev(`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
  await A.clickOn('#tabs .tab[data-id="cal"]');await wait(1000);
  c=await cal();
- check("then Calendar: Calendar's own dock and conversation",!c.thought&&!c.down&&c.dock===calDock&&c.pairSeen,c);
+ check("then Calendar: Calendar's own dock and conversation",!c.thought&&!c.down&&c.dock===calDock&&c.lastSeen&&/^Stub answer to "hi"/.test(c.last),c);
  check("no page errors",(await ev(`JSON.stringify(window.__errs||null)`))==="[]",await ev(`JSON.stringify(window.__errs||null)`));
  await A.shot(SP+"/calendar-dock.png");
 }catch(e){console.log("FAIL crashed",e.stack);bad++}

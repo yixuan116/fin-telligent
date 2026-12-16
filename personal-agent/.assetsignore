@@ -16,3 +16,4 @@ node_modules/
 backups/
 .gitignore
 import/
+shared/

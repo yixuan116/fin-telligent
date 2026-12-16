@@ -43,8 +43,9 @@ binding = "TARGETS_DB"
 database_name = "a-y-targets"
 database_id = "b88163f9-5577-4fd0-9529-788109353b8a"
 
-# Train of Thought page summaries: Workers AI, on Cloudflare's own network,
-# so no key and no region. Only thought/server/reader.js calls it.
+# The app's one model: Workers AI, on Cloudflare's own network, so no key
+# and no region. Only shared/model.js calls it, for every chat dock and for
+# Train of Thought's readings.
 [ai]
 binding = "AI"
 

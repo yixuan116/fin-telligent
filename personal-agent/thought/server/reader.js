@@ -1,23 +1,18 @@
 /**
- * Train of Thought: reading one page. The only place that knows which model
- * reads, and how to ask it. Swapping to another provider means changing
- * this file alone. readPage takes the page as a PNG data URL plus the text
- * of its text elements, and returns { readable, title, points, tags };
- * askPage takes the same page, its stored summary and the last turns of its
- * chat, and answers one question about it in plain text; readTidy
- * transcribes the handwriting; writeCanvas says what to write onto the page
- * for a chat message. Every result carries the model that made it, as
- * { name, provider } from WHO, for the label under each chat answer.
- *
- * Workers AI, through the AI binding: it runs on Cloudflare's own network,
- * so it needs no key and no region.
+ * Train of Thought: reading one page. It knows how to ask about a page;
+ * which model answers, and the call itself, are the app's, in
+ * shared/model.js, which every chat dock shares. readPage takes the page
+ * as a PNG data URL plus the text of its text elements, and returns
+ * { readable, title, points, tags }; askPage takes the same page, its
+ * stored summary and the last turns of its chat, and answers one question
+ * about it in plain text; readTidy transcribes the handwriting; writeCanvas
+ * says what to write onto the page for a chat message. Every result
+ * carries the model that made it, as { name, provider }, for the label
+ * under each chat answer.
  */
 
-export const MODEL = "@cf/qwen/qwen3.8-27b";
-/** Who reads, as the chat shows it under each answer: swap the model above and change this with it. */
-export const WHO = { name: "Qwen 3.8 27B", provider: "Workers AI" };
-/** The model behind a turn that made no call of its own (a confirmed tidy reading, say). */
-export const modelNow = () => ({ ...WHO });
+import { run, messageOf, modelNow } from "../../shared/model.js";
+export { MODEL, WHO, modelNow, isQuota } from "../../shared/model.js";
 
 const PROMPT = `You read one page of someone's notes: a picture of the page (handwriting, sketches, maybe a photo of paper notes) and the typed text on it, if any. Summarize only what is on the page.
 
@@ -43,7 +38,7 @@ function firstObject(text) {
 
 export async function readPage(env, { image, texts }) {
   const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
-  const r = await env.AI.run(MODEL, {
+  const r = await run(env, {
     messages: [
       { role: "system", content: PROMPT },
       { role: "user", content: [
@@ -55,8 +50,7 @@ export async function readPage(env, { image, texts }) {
     reasoning_effort: "low",
     temperature: 0.2
   });
-  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
-  const content = msg ? msg.content : r && r.response;
+  const content = messageOf(r).content;
   return { ...firstObject(typeof content === "string" ? content : JSON.stringify(content)), model: modelNow() };
 }
 
@@ -76,7 +70,7 @@ export async function askPage(env, { image, texts, summary, history, question })
   const known = summary && summary.points && summary.points.length
     ? `Earlier summary of this page (may be out of date):\nTitle: ${summary.title}\n${summary.points.map((p) => "- " + p).join("\n")}\nTags: ${summary.tags.join(", ")}`
     : "There is no earlier summary of this page.";
-  const r = await env.AI.run(MODEL, {
+  const r = await run(env, {
     messages: [
       { role: "system", content: ASK },
       ...(history || []).map((t) => ({ role: t.role === "assistant" ? "assistant" : "user", content: t.text })),
@@ -90,8 +84,7 @@ export async function askPage(env, { image, texts, summary, history, question })
     temperature: 0.2,
     max_tokens: 900
   });
-  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
-  const content = msg ? msg.content : r && r.response;
+  const content = messageOf(r).content;
   /* A reasoning model may still show its working; only the answer is kept. */
   const text = String(typeof content === "string" ? content : "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
   if (!text) throw new Error("The model gave no answer.");
@@ -114,7 +107,7 @@ Rules:
 /** The page's handwriting, transcribed: lines in reading order, and any simple diagram. */
 export async function readTidy(env, { image, texts }) {
   const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
-  const r = await env.AI.run(MODEL, {
+  const r = await run(env, {
     messages: [
       { role: "system", content: TIDY },
       { role: "user", content: [
@@ -127,8 +120,7 @@ export async function readTidy(env, { image, texts }) {
     temperature: 0.1,
     max_tokens: 2000
   });
-  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
-  const content = msg ? msg.content : r && r.response;
+  const content = messageOf(r).content;
   return { ...firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content)), model: modelNow() };
 }
 
@@ -155,7 +147,7 @@ Rules:
 /** What to write onto the page for a chat message: lines of text, boxes, arrows, and a few words saying what it is; or { decline } with one line saying why not. */
 export async function writeCanvas(env, { image, texts, history, question }) {
   const typed = (texts || []).filter(Boolean).join("\n").slice(0, 4000);
-  const r = await env.AI.run(MODEL, {
+  const r = await run(env, {
     messages: [
       { role: "system", content: WRITE },
       ...(history || []).map((t) => ({ role: t.role === "assistant" ? "assistant" : "user", content: t.text })),
@@ -170,13 +162,6 @@ export async function writeCanvas(env, { image, texts, history, question }) {
     temperature: 0.2,
     max_tokens: 1500
   });
-  const msg = r && r.choices && r.choices[0] && r.choices[0].message;
-  const content = msg ? msg.content : r && r.response;
+  const content = messageOf(r).content;
   return { ...firstObject(typeof content === "string" ? content.replace(/<think>[\s\S]*?<\/think>/g, "") : JSON.stringify(content)), model: modelNow() };
-}
-
-/** The account's free daily Workers AI allowance is used up (error 3036, "daily free allocation"). */
-export function isQuota(e) {
-  const s = String((e && (e.message || e)) || "") + " " + String((e && e.code) || "");
-  return /\b3036\b|\b4006\b|daily free allocation|used up your daily|neurons? (?:limit|allocation)/i.test(s);
 }

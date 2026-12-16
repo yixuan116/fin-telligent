@@ -115,18 +115,18 @@ try{
  await until(()=>ev(`!!document.querySelector('#thought-canvas canvas.static')&&document.querySelectorAll('#msgs .m').length===10`),20000);
  check("after a reload the page's history is shown",(await msgs(ev)).length===10);
 
- /* 9. Calendar: the dock is exactly as before */
+ /* 9. Calendar: its own dock, context and tools, on the shared model */
  await ev(errs);
  await ev(`window.__chatPosts=[];const f3=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('/api/thought')&&String(u).includes('/chat')&&o&&o.method==='POST')window.__chatPosts.push(1);return f3(u,o)};true`);
  await A.clickOn('#tabs .tab[data-id="cal"]');await wait(800);
  check("Calendar: placeholder back",await ev(`document.getElementById('q').placeholder==='Add a plan, or change the page'`));
  check("Calendar: its own conversation, none of the page's",!(await msgs(ev)).some(m=>/Budget|Anything about dates/.test(m)),await msgs(ev));
- await say(ev,"Interview Dec 3 2pm");await wait(1500);
+ await say(ev,"Interview Dec 3 2pm");await wait(3000);
  const cal=await ev(`(()=>{const a=[...document.querySelectorAll('#msgs .m.ai')];return a[a.length-1].innerHTML})()`);
- check("Calendar reply unchanged (event added the old way)",/^Added <b>Interview<\/b> · [A-Z][a-z]{2}, Dec 3 · 2:00/.test(cal)||/^Added <b>Interview<\/b>/.test(cal),cal);
+ check("Calendar: the event added through Calendar's own add_event tool",/^Added Interview, Dec 3 at 2pm\.$/.test(cal)&&(await wait(2000),await ev(`fetch('/api/state').then(r=>r.json()).then(d=>d.state.events.some(e=>e.title==='Interview'&&/-12-03$/.test(e.date)&&e.time==='14:00'))`))===true,cal);
  check("Calendar message never reaches the page chat",(await ev(`__chatPosts.length`))===0);
- await say(ev,"hello there");await wait(1200);
- check("Calendar's other reply unchanged",/Chat opening soon/.test(await lastAi(ev)),await lastAi(ev));
+ await say(ev,"hello there");await wait(2000);
+ check("Calendar's other message: the shared model answers, with Calendar's tools",/^Stub answer to "hello there" · tools \d+ · tab Calendar/.test(await lastAi(ev))&&!/tools 0/.test(await lastAi(ev)),await lastAi(ev));
  await A.clickOn('[data-thought]');await wait(1500);
  check("back on Train of Thought: the page's history again",(await msgs(ev)).length===10&&await ev(`document.getElementById('q').placeholder==='Ask about this page'`));
 

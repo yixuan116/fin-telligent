@@ -14,6 +14,7 @@
 import { pipeline, backupPipeline } from "./pipeline/server/api.js";
 import { thought, backupThought } from "./thought/server/api.js";
 import { targets, targetsImport, backupTargets } from "./targets/server/api.js";
+import { chatTurn, isQuota, QUOTA_LINE } from "./shared/model.js";
 
 const YEAR_SECONDS = 31536000;
 const MAX_STATE_BYTES = 1024 * 1024;
@@ -201,6 +202,32 @@ async function deletePhoto(key, userId, env) {
   return json({ ok: true });
 }
 
+/* ---- the chat dock ----
+   The Calendar, Key Materials, Targets and Sweet Spot docks ask the app's
+   one model here (shared/model.js); Train of Thought asks it through its
+   own reader. Each dock sends its own context and, only if it may write,
+   its own tools; tool calls go back to the page, which carries them out
+   by its own rules and asks again with the results. Nothing is stored. */
+const MAX_CHAT_BYTES = 2 * 1024 * 1024;
+const ROLES = new Set(["system", "user", "assistant", "tool"]);
+
+async function dockChat(request, env) {
+  const raw = await request.text();
+  if (raw.length > MAX_CHAT_BYTES) return json({ error: "message too large" }, 413);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: "body must be JSON" }, 400); }
+  const messages = body && body.messages, tools = (body && body.tools) || [];
+  if (!Array.isArray(messages) || !messages.length || messages.length > 40 || !messages.every((m) => m && ROLES.has(m.role)))
+    return json({ error: "messages required" }, 400);
+  if (!Array.isArray(tools) || tools.length > 20) return json({ error: "bad tools" }, 400);
+  try {
+    return json(await chatTurn(env, { messages, tools }));
+  } catch (e) {
+    if (isQuota(e)) return json({ error: QUOTA_LINE, quota: true }, 429);
+    return json({ error: "The model did not answer." }, 502);
+  }
+}
+
 /* ---- daily backup ----
    Every user's full state goes to R2 as daily/YYYY-MM-DD.json. Anything
    older than 365 days is removed in the same run. */
@@ -251,6 +278,7 @@ export default {
         if (request.method === "PUT") return putState(request, userId, env);
         return json({ error: "method not allowed" }, 405);
       }
+      if (url.pathname === "/api/chat") return request.method === "POST" ? dockChat(request, env) : json({ error: "method not allowed" }, 405);
       /* Run today's backup now, e.g. before a risky change. */
       if (url.pathname === "/api/backup" && request.method === "POST") return json(await backup(env));
 
