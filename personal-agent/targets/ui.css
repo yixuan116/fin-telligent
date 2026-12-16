@@ -39,6 +39,9 @@ body.targets-open .ticker{display:block!important;height:0;visibility:hidden}
 /* Verdict's tags keep their own width; the column is sized to the widest. */
 .tg-vc>*{flex:none}
 .tg-vc .tg-at{max-width:none}
+.tg-vw{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+/* The category: small and muted, beside the verdict. */
+.tg-cat{font-size:11px;line-height:18px;padding:0 6px;border:1px solid var(--rule);border-radius:5px;color:var(--soft);white-space:nowrap}
 
 /* The header: slim muted labels, pinned while the list scrolls. A label
    drags its column; the edge to its right sizes it. */

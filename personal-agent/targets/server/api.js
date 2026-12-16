@@ -22,8 +22,10 @@ const FIELDS = {
   verdict: ["go", "hold", "pass", ""],
   received_at: "time", source: "textnull", platform: "textnull",
   email_link: "url", posting_url: "url", jd: "long", hm_person_id: "ref",
-  applied_at: "date", applied_match: "match"
+  applied_at: "date", applied_match: "match", category: "category"
 };
+/* A role's category, exactly one of these; Claude assigns it, no rule here does. */
+const CATEGORIES = ["R&D / Product", "GTM", "Ops / Supply Chain", "Corporate", "Accounting", "Non-finance"];
 const MAX_IMPORT = 500;
 /* A role is soft-deleted this many days after its alert email arrived. */
 const EXPIRE_DAYS = 30;
@@ -69,6 +71,9 @@ function clean(input) {
     } else if (kind === "match") {
       v = v == null || String(v).trim() === "" ? null : String(v).trim().toLowerCase();
       if (v !== null && v !== "exact" && v !== "maybe") throw new Bad(`${k} must be exact, maybe or empty`);
+    } else if (kind === "category") {
+      v = v == null || String(v).trim() === "" ? null : String(v).trim();
+      if (v !== null && !CATEGORIES.includes(v)) throw new Bad(`${k} must be one of ${CATEGORIES.join(", ")}`);
     } else if (kind === "ref") {
       v = v == null || v === "" ? null : Number(v);
       if (v !== null && !Number.isInteger(v)) throw new Bad(`${k} must be an id`);

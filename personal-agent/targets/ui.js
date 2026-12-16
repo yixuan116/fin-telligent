@@ -89,7 +89,7 @@ async function load() {
       fetch("/api/pipeline", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
     ]);
     if (saving) return;
-    const plain = (k, v) => (k === "_n" ? undefined : v);
+    const plain = (k, v) => (k === "_n" || k === "_q" ? undefined : v);
     const next = JSON.stringify(t.roles || [], plain), had = JSON.stringify(roles, plain);
     roles = t.roles || [];
     const names = {};
@@ -161,6 +161,8 @@ function parts(r) {
     mail: r.email_link
       ? `<a class="tg-mail" href="${esc(r.email_link)}" target="_blank" rel="noopener" aria-label="Open the email">${MAIL}</a>`
       : `<span class="tg-mail"></span>`,
+    /* The category Claude gave it, a small muted tag; none, nothing. */
+    cat: r.category ? `<span class="tg-cat">${esc(r.category)}</span>` : "",
     del: `<button class="tg-del" data-tg-del="${r.id}">Delete</button>`,
     ask: asking === r.id
       ? `<span class="tg-ask"><button class="tg-yes" data-tg-yes="${r.id}">Delete</button><button class="tg-no" data-tg-no="${r.id}">Keep it</button></span>` : ""
@@ -237,7 +239,7 @@ function wideLine(r) {
     role: `<span class="tg-c tg-rc" data-col="role">${x.title}</span>`,
     src: `<span class="tg-c tg-src" data-col="src">${esc(x.src)}</span>`,
     time: `<span class="tg-c tg-time" data-col="time"><span class="tg-tt">${esc(x.time)}</span></span>`,
-    verdict: `<span class="tg-c tg-vc" data-col="verdict">${x.verdict}</span>`,
+    verdict: `<span class="tg-c tg-vc" data-col="verdict"><span class="tg-vw">${x.verdict}${x.cat}</span></span>`,
     hm: `<span class="tg-c tg-hmc" data-col="hm">${x.hm}</span>`,
     mail: `<span class="tg-c tg-mc" data-col="mail">${x.mail}</span>`
   };
@@ -245,10 +247,10 @@ function wideLine(r) {
 }
 /* On a phone: the line as it was, time and source under the title. */
 function line(r) {
-  const { src, time, title, verdict, hm, mail, del, ask } = parts(r);
+  const { src, time, title, verdict, hm, mail, del, ask, cat } = parts(r);
   return `<div class="tg-row${ask ? " asking" : ""}${r.applied_at ? " applied" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
    <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}${src ? `<span class="tg-src">${esc(src)}</span>` : ""}</span>
-   <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}</span>
+   <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}${cat ? `<span class="tg-src2"> · ${esc(r.category)}</span>` : ""}</span>
    ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
 }
 /* Grouped by the Los Angeles day the alert email arrived (received_at, or
@@ -347,7 +349,11 @@ main.addEventListener("click", async (ev) => {
     r.verdict = want; draw();
     let back = null;
     saving++;
-    try { back = (await api("PATCH", `/roles/${r.id}`, { verdict: want, by: "manual" })).row; } catch (e) {} finally { saving--; }
+    /* One role's saves go one after another, so the server keeps the
+       last click, not whichever request happened to land last. */
+    const save = (r._q || Promise.resolve()).then(() => api("PATCH", `/roles/${r.id}`, { verdict: want, by: "manual" }));
+    r._q = save.catch(() => {});
+    try { back = (await save).row; } catch (e) {} finally { saving--; }
     if (r._n !== n) return;
     const got = back ? back.verdict || "" : was;
     if (back) Object.assign(r, back, { _n: n });

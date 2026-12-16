@@ -23,10 +23,10 @@ const ROLES=[
 
 // ---- before the migration: the table as it first shipped, with one row ----
 sql(`DROP TABLE IF EXISTS roles; CREATE TABLE roles (id INTEGER PRIMARY KEY AUTOINCREMENT, company TEXT NOT NULL DEFAULT '', company_domain TEXT, title TEXT NOT NULL DEFAULT '', verdict TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('go','hold','pass','')), received_at INTEGER, source TEXT, platform TEXT, email_link TEXT, posting_url TEXT, jd TEXT, hm_person_id INTEGER, field_sources TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER); CREATE UNIQUE INDEX IF NOT EXISTS roles_company_title ON roles (lower(trim(company)), lower(trim(title))); INSERT INTO roles (company, title, received_at, source, platform, field_sources, created_at, updated_at) VALUES ('Legacy Co', 'Old Role', ${Date.now()-10*86400000}, 'Gmail', 'LinkedIn', '{"company":"agent","title":"agent"}', ${Date.now()-10*86400000}, ${Date.now()-10*86400000})`);
-execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--file",new URL("../../targets/server/migrations/0001-applied.sql",import.meta.url).pathname],{cwd:SP+"/dev",stdio:"ignore"});
+for(const m of ["0001-applied.sql","0002-category.sql"])execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--file",new URL("../../targets/server/migrations/"+m,import.meta.url).pathname],{cwd:SP+"/dev",stdio:"ignore"});
 const colsNow=sql("PRAGMA table_info(roles)").map(c=>c.name);
 const legacy=sql("SELECT * FROM roles WHERE company='Legacy Co'")[0];
-check("migration adds applied_at and applied_match; the old row keeps everything, NULL in both",colsNow.includes("applied_at")&&colsNow.includes("applied_match")&&legacy&&legacy.title==="Old Role"&&legacy.applied_at===null&&legacy.applied_match===null,{colsNow,legacy});
+check("migrations add applied_at, applied_match and category; the old row keeps everything, NULL in all three",colsNow.includes("applied_at")&&colsNow.includes("applied_match")&&colsNow.includes("category")&&legacy&&legacy.title==="Old Role"&&legacy.applied_at===null&&legacy.applied_match===null&&legacy.category===null,{colsNow,legacy});
 
 // ---- the endpoint, no browser ----
 check("import without the token: 401",(await imp(ROLES,null)).status===401);
@@ -281,6 +281,26 @@ try{
  const mc3=st3.find(r=>r.company==="Maybe Co"),mt3=st3.find(r=>r.company==="Maybe Two");
  check("a later import does not override a manual choice",mc3.applied_match==="exact"&&mc3.applied_at==="2026-12-03"&&mt3.applied_at===null&&mt3.applied_match===null,{r9,mc3,mt3});
  check("rows from before the migration still render",await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Legacy Co');return !!r&&!r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&r.querySelector('.tg-src').textContent==='Gmail · LinkedIn'})()`));
+ // category: one of six, a muted tag beside the verdict
+ const CATS=["R&D / Product","GTM","Ops / Supply Chain","Corporate","Accounting","Non-finance"];
+ const rc=await imp(CATS.map((c,i)=>({company:`Cat Co ${i}`,title:"Finance Manager",received_at:now-(i+1)*1000,source:"Gmail",category:c})));
+ check("import takes each of the six categories",rc.body.added===6&&rc.body.errors.length===0,rc.body);
+ const bad=await imp([{company:"Cat Bad",title:"A",category:"Finance"},{company:"Cat Bad",title:"B",category:"gtm"},{company:"Cat Bad",title:"C",category:"R&D/Product"}]);
+ check("any other value is refused",bad.body.added===0&&bad.body.errors.length===3&&/must be one of/.test(bad.body.errors[0].error),bad.body);
+ const gb=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Globex");
+ const rg=await imp([{company:"Globex",title:"Finance Business Partner",category:"Corporate"}]);
+ const ga=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Globex");
+ const diff=Object.keys(ga).filter(k=>JSON.stringify(ga[k])!==JSON.stringify(gb[k]));
+ check("an existing role gets its category and nothing else changes",rg.body.updated===1&&ga.category==="Corporate"&&ga.verdict===gb.verdict&&JSON.stringify(diff.sort())==='["category","field_sources","updated_at"]'&&JSON.stringify({...ga.field_sources,category:undefined})===JSON.stringify({...gb.field_sources,category:undefined}),{diff,gb,ga});
+ await imp([{company:"Globex",title:"Finance Business Partner",category:"GTM"}]);
+ check("a later import can set another category",(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Globex").category==="GTM");
+ await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
+ const catOf=co=>ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row.wide')].find(x=>x.querySelector('.tg-co').textContent===${JSON.stringify(co)});if(!r)return 'no row';const t=r.querySelector('.tg-cat');return t?{text:t.textContent,nextToVerdict:!!t.closest('[data-col=verdict]')&&(t.previousElementSibling?.classList.contains('tg-v')||t.previousElementSibling?.classList.contains('tg-at')),color:getComputedStyle(t).color,size:getComputedStyle(t).fontSize}:null})()`);
+ const cg=await catOf("Globex"),cn=await catOf("Pied Piper");
+ check("the tag shows beside the verdict, small and muted",cg&&cg.text==="GTM"&&cg.nextToVerdict&&cg.color===soft&&parseFloat(cg.size)<=12,cg);
+ check("no category: nothing shown",cn===null,cn);
+ const six=[];for(let i=0;i<CATS.length;i++){const x=await catOf(`Cat Co ${i}`);six.push(x&&x.text)}check("all six show as given",JSON.stringify(six)===JSON.stringify(CATS),six);
+ check("the tag is never cut: Verdict widens for it",await ev(p,`[...document.querySelectorAll('.tg-row.wide [data-col=verdict]')].every(c=>c.scrollWidth<=c.clientWidth+0.5)`));
  // Verdict never cuts a tag
  const Y=new Date().getFullYear(),nov28=new Date(Y,10,28).toLocaleDateString(undefined,{month:"short",day:"numeric"}),aug15=new Date(Y,7,15).toLocaleDateString(undefined,{month:"short",day:"numeric"});
  await imp([{company:"Nov Co",title:"Controller",received_at:now-30000,applied_at:`${Y}-11-28`,applied_match:"exact",source:"Gmail"},{company:"Adyen",title:"Finance Manager",received_at:now-20000,applied_at:`${Y}-08-15`,applied_match:"maybe",source:"Gmail",platform:"LinkedIn"}]);
@@ -335,6 +355,7 @@ try{
  check("phone: the source tag sits with the time",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const s2=r.querySelector('.tg-time .tg-src2');return getComputedStyle(r.querySelector('.tg-what .tg-src')).display==='none'&&getComputedStyle(s2).display!=='none'&&r.querySelector('.tg-time').textContent.endsWith('Gmail · LinkedIn')})()`));
  check("phone: Delete always shown",await ev(p,`[...document.querySelectorAll('.tg-row .tg-del')].every(d=>getComputedStyle(d).opacity==='1'&&d.getBoundingClientRect().right<=391&&d.getBoundingClientRect().width>0)`));
  check("phone: the applied tag shows, 是 / 不是 always visible",await ev(p,`(()=>{const r=document.querySelector('.tg-row[data-tg="${id3}"]'),a=r.querySelector('.tg-at'),b=a.getBoundingClientRect(),rb=r.getBoundingClientRect();return getComputedStyle(r.querySelector('.tg-am')).opacity==='1'&&b.width>0&&b.right<=rb.right&&b.bottom<=rb.bottom+1&&a.querySelector('.tg-atl').textContent.startsWith('可能已投')})()`));
+ check("phone: the category rides the second line with time and source",await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Globex');return r.querySelector('.tg-time').textContent.endsWith(' · GTM')&&!r.querySelector('.tg-cat')})()`));
  check("phone: no header, no dragging",await ev(p,`!document.querySelector('.tg-head')&&!document.querySelector('[data-tg-grip],[data-tg-drag]')`));
  check("phone: every line the same height",await ev(p,`new Set([...document.querySelectorAll('.tg-row')].map(r=>r.getBoundingClientRect().height)).size===1`));
  await p.shot(SP+"/targets-phone.png");
