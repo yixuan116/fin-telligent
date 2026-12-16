@@ -18,8 +18,6 @@ const NEXT = { go: "hold", hold: "pass", pass: "", "": "go" };
 let admin = false, on = false, roles = [], people = {};
 /* The role whose Delete is waiting for its confirm, or null. */
 let asking = null;
-/* The day (its local midnight, in ms) whose Clear is waiting for its confirm. */
-let clearing = null;
 /* Verdict saves still on their way; a refresh waits for them. */
 let saving = 0;
 try { on = localStorage.getItem(KEY_ON) === "1"; } catch (e) {}
@@ -102,25 +100,16 @@ setInterval(() => { if (shown() && !document.hidden) load(); }, 10000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && shown()) load(); });
 
 /* ---- drawing ---- */
-/* Days are California days, wherever this device is: a role's day is the
-   Los Angeles date its alert email arrived, "YYYY-MM-DD". */
+/* Dates are California dates, wherever this device is, "YYYY-MM-DD". */
 const TZ = "America/Los_Angeles";
 const LA = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 const laDay = (t) => LA.format(new Date(t));
-const shiftDay = (key, n) => { const [y, m, d] = key.split("-").map(Number); return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10); };
 /* "Dec 13", with the year when it is not this one. */
 function keyLabel(key) {
   const [y, m, d] = key.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(undefined, { timeZone: "UTC", month: "short", day: "numeric", ...(String(y) === laDay(Date.now()).slice(0, 4) ? {} : { year: "numeric" }) });
 }
-function dayLabel(key) {
-  const today = laDay(Date.now());
-  if (key === today) return "Today";
-  if (key === shiftDay(today, -1)) return "Yesterday";
-  return keyLabel(key);
-}
-/* "Dec 13 · 10:14 PM": the date with the time, in Los Angeles time, so a
-   line tells its day even when its day's header has scrolled away. */
+/* "Dec 13 · 10:14 PM": the date with the time, in Los Angeles time. */
 const LA_DATE = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", month: "short", day: "numeric" });
 const LA_TIME = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit" });
 const timeOf = (t) => `${LA_DATE.format(new Date(t))} · ${LA_TIME.format(new Date(t))}`;
@@ -253,32 +242,14 @@ function line(r) {
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}${cat ? `<span class="tg-src2"> · ${esc(r.category)}</span>` : ""}</span>
    ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
 }
-/* Grouped by the Los Angeles day the alert email arrived (received_at, or
-   created_at when there is none), newest day first; inside a day 冲, 待定,
-   none, 不冲, each newest received first, then applied lines last. */
-const RANK = { go: 0, hold: 1, "": 2, pass: 3 };
+/* One flat list, newest alert email first (received_at, or created_at
+   when there is none); applied lines stay in their place, greyed. */
 const at = (r) => r.received_at || r.created_at;
-const dayOf = (r) => laDay(at(r));
-/* Applied lines go last in their day, after 不冲. */
-const rank = (r) => (r.applied_at ? 4 : RANK[r.verdict || ""] ?? 2);
-const ordered = () => [...roles].sort((a, b) =>
-  (dayOf(a) < dayOf(b) ? 1 : dayOf(a) > dayOf(b) ? -1 : 0) || rank(a) - rank(b) || at(b) - at(a) || b.id - a.id);
-/* A day's label, with Clear at its right end, or Clear's one confirm. */
-function dayRow(day) {
-  const n = roles.filter((r) => dayOf(r) === day).length;
-  const end = clearing === day
-    ? `<span class="tg-cask">Clear ${n} role${n === 1 ? "" : "s"} from ${esc(keyLabel(day))}?<button class="tg-cyes" data-tg-cyes="${day}">Clear</button><button class="tg-cno" data-tg-cno="${day}">Keep them</button></span>`
-    : `<button class="tg-clear" data-tg-clear="${day}">Clear</button>`;
-  return `<div class="tg-day" role="presentation" data-day="${day}"><span class="tg-dl">${esc(dayLabel(day))}</span>${end}</div>`;
-}
+const ordered = () => [...roles].sort((a, b) => at(b) - at(a) || b.id - a.id);
 function draw() {
   const wide = !phone.matches;
-  let out = wide ? head() : "", last = null;
-  for (const r of ordered()) {
-    const day = dayOf(r);
-    if (day !== last) { out += dayRow(day); last = day; }
-    out += wide ? wideLine(r) : line(r);
-  }
+  let out = wide ? head() : "";
+  for (const r of ordered()) out += wide ? wideLine(r) : line(r);
   applyCols();
   listEl.innerHTML = out;
   measureVerdict();
@@ -377,18 +348,6 @@ main.addEventListener("click", async (ev) => {
     draw();
     return;
   }
-  /* Clear asks once, on the day's own line; then the whole day goes in
-     one request. */
-  const c = ev.target.closest("[data-tg-clear]");
-  if (c) { clearing = c.dataset.tgClear; asking = null; draw(); return; }
-  if (ev.target.closest("[data-tg-cno]")) { clearing = null; draw(); return; }
-  const cy = ev.target.closest("[data-tg-cyes]");
-  if (cy) {
-    const day = cy.dataset.tgCyes, ids = roles.filter((r) => dayOf(r) === day).map((r) => r.id);
-    try { if (ids.length) await api("POST", "/clear", { ids }); roles = roles.filter((r) => !ids.includes(r.id)); } catch (e) {}
-    clearing = null; draw();
-    return;
-  }
   /* Delete asks once, in the line itself; Keep it puts the line back. */
   const d = ev.target.closest("[data-tg-del]");
   if (d) { asking = +d.dataset.tgDel; draw(); return; }
@@ -400,7 +359,7 @@ main.addEventListener("click", async (ev) => {
     asking = null; draw();
   }
 });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && (asking !== null || clearing !== null) && shown()) { asking = null; clearing = null; draw(); } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
 
 /* Sweet Spot, in Org chart, with that person open: through its own tab
    and buttons, as a click would. */

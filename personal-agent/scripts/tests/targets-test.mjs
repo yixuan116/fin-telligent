@@ -13,8 +13,6 @@ let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,
 const sql=(q)=>{const out=execFileSync(process.env.PA_WRANGLER,["d1","execute","a-y-targets","--local","--persist-to",SP+"/wr","--json","--command",q],{cwd:SP+"/dev",encoding:"utf8",stdio:["ignore","pipe","ignore"]});return JSON.parse(out.slice(out.indexOf("[")))[0].results};
 const imp=(roles,auth=`Bearer ${TOKEN}`)=>fetch(`${B}/api/targets/import`,{method:"POST",headers:{"content-type":"application/json",...(auth?{authorization:auth}:{})},body:JSON.stringify({roles})}).then(async r=>({status:r.status,body:await r.json().catch(()=>null)}));
 const now=Date.now(), DAY=86400000;
-/* Days on the page are Los Angeles days. */
-const laLabel=t=>new Date(t).toLocaleDateString(undefined,{timeZone:"America/Los_Angeles",month:"short",day:"numeric"});
 const ROLES=[
  {company:"Acme Robotics",company_domain:"acme.example",title:"Senior FP&A Manager",received_at:new Date(now-60000).toISOString(),source:"Gmail",platform:"LinkedIn",email_link:"https://mail.google.com/mail/u/0/#inbox/abc123",posting_url:"https://jobs.example.com/acme/1"},
  {company:"Globex",title:"Finance Business Partner",received_at:now-DAY,source:"Gmail",platform:"Greenhouse",email_link:"https://mail.google.com/mail/u/0/#inbox/def456"},
@@ -41,14 +39,13 @@ check("a role without company or title is refused, the rest go on",(await imp([{
 check("only http and https links are taken",(await imp([{company:"Bad Co",title:"T",email_link:"javascript:alert(1)"}])).body.errors.length===1);
 check("no session: the other routes stay closed",(await fetch(`${B}/api/targets`)).status===401);
 
-// Three more today, each with a verdict, for the order inside a day.
+// Three more today, each with a verdict: the order ignores it.
 const TODAY=[
  {company:"Pied Piper",title:"FP&A Manager",received_at:now-5*60000,verdict:"go",source:"Gmail",platform:"Wellfound"},
  {company:"Hooli",title:"Finance Manager",received_at:now-4*60000,verdict:"pass",source:"Gmail"},
  {company:"Umbrella",title:"Controller",received_at:now-3*60000,verdict:"hold",source:"Gmail",platform:"Greenhouse"}
 ];
 check("three more roles today",(await imp(TODAY)).body.added===3);
-// Days come from when a role was written in: these were "written" when their email came.
 sql("UPDATE roles SET created_at = received_at WHERE received_at IS NOT NULL");
 const prof=SP+"/chrome-prof-tg";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
@@ -66,13 +63,14 @@ try{
  await p.clickOn('[data-targets]');await wait(1200);
  check("Targets open, its own area only",await ev(p,`document.body.classList.contains('targets-open')&&getComputedStyle(document.querySelector('#tg-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'`));
  check("title and the serif-italic line",await ev(p,`document.querySelector('.tg-title').textContent==='Targets'&&document.querySelector('.tg-sub').textContent==='先瞄准，再出手'&&getComputedStyle(document.querySelector('.tg-sub')).fontStyle==='italic'`));
- const lines=await ev(p,`[...document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')].map(e=>e.classList.contains('tg-day')?'#'+e.querySelector('.tg-dl').textContent:e.querySelector('.tg-co').textContent)`);
- check("days newest first, with Today and Yesterday dividers",lines[0]==="#Today"&&lines[5]==="#Yesterday"&&lines[6]==="Globex"&&lines[7].startsWith("#")&&lines[8]==="Initech Labs",lines);
- check("inside a day: 冲, 待定, none, 不冲",JSON.stringify(lines.slice(1,5))==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',lines);
+ const flat=()=>ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>e.querySelector('.tg-co').textContent)`);
+ const lines=await flat();
+ check("one flat list: no day headers, no Clear",await ev(p,`!document.querySelector('.tg-day, .tg-clear, .tg-cask')&&[...document.querySelector('.tg-list').children].every(e=>e.classList.contains('tg-head')||e.classList.contains('tg-row'))`));
+ check("newest email first, verdicts ignored",JSON.stringify(lines)==='["Acme Robotics","Umbrella","Hooli","Pied Piper","Globex","Initech Labs","Legacy Co"]',lines);
  check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
  // the header and its columns, by default
  const order=()=>ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.textContent)`);
- check("a header above the first day, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","Mail","HM"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-day')`),await order());
+ check("a header above the first line, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","Mail","HM"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-row')`),await order());
  const bgc=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--bg)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
  check("header pinned, on the page background, small muted labels",await ev(p,`(()=>{const h=document.querySelector('.tg-head'),cs=getComputedStyle(h),l=getComputedStyle(h.querySelector('.tg-hl')),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return cs.position==='sticky'&&cs.top==='0px'&&cs.backgroundColor==='${bgc}'&&l.color===t.color&&l.fontSize===t.fontSize})()`));
  const aligned=()=>ev(p,`(()=>{const H={};document.querySelectorAll('.tg-head .tg-h[data-col]').forEach(h=>{const r=h.getBoundingClientRect();H[h.dataset.col]=[r.left,r.width]});return [...document.querySelectorAll('.tg-row')].every(r=>[...r.querySelectorAll('[data-col]')].every(c=>{const b=c.getBoundingClientRect();return Math.abs(b.left-H[c.dataset.col][0])<1&&Math.abs(b.width-H[c.dataset.col][1])<1}))})()`);
@@ -80,17 +78,17 @@ try{
  const gapVM=()=>ev(p,`(()=>{const r=document.querySelector('.tg-row');const v=r.querySelector('[data-col=verdict]').getBoundingClientRect(),m=r.querySelector('[data-col=mail]').getBoundingClientRect();return Math.round(m.left-v.right)})()`);
  const g0=await gapVM();
  check("no HM yet: HM at its minimum, a small gap from Verdict to Mail",g0<=40+2*14+1&&(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===40,g0);
- const today=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.querySelector('.tg-dl').textContent==='Today';continue}if(on)out.push(e.querySelector('.tg-co').textContent)}return out})()`);
- const ranked=()=>ev(p,`(()=>{const R={'冲':0,'待定':1,'':2,'不冲':3};let ok=true,prev=-1;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){prev=-1;continue}const v=e.querySelector('.tg-v'),r=v?R[v.textContent]:4;if(r<prev)ok=false;prev=r}return ok})()`);
- check("within every day, 冲 lines above 待定 and 不冲",await ranked());
- // a click moves the line at once
+ const sorted=()=>ev(p,`(()=>{const at=Object.fromEntries(__tgRoles.map(r=>[r.id,r.received_at||r.created_at]));const t=[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>at[e.dataset.tg]);return t.length>0&&t.every((x,i)=>i===0||t[i-1]>=x)})()`);
+ await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
+ check("every line newer than the one below it",await sorted());
+ // a verdict click does not move the line
  const ap=()=>`.tg-row[data-tg="${ids["Acme Robotics"]}"] .tg-v`;
  await p.clickOn(ap());await wait(150);
- check("clicking 冲 moves the line up at once",JSON.stringify(await today())==='["Acme Robotics","Pied Piper","Umbrella","Hooli"]',await today());
+ check("clicking 冲 leaves the line where it is",JSON.stringify(await flat())===JSON.stringify(lines),await flat());
  await wait(700);await p.clickOn(ap());await wait(150);
- check("and 待定 moves it to the 待定 lines",JSON.stringify(await today())==='["Pied Piper","Acme Robotics","Umbrella","Hooli"]'&&await ranked(),await today());
+ check("and 待定 too",JSON.stringify(await flat())===JSON.stringify(lines),await flat());
  await wait(700);await p.clickOn(ap());await wait(700);await p.clickOn(ap());await wait(900);
- check("back to none, back to its place",JSON.stringify(await today())==='["Pied Piper","Umbrella","Acme Robotics","Hooli"]',await today());
+ check("back to none, same place",JSON.stringify(await flat())===JSON.stringify(lines),await flat());
  // the source tag
  const tags=await ev(p,`Object.fromEntries([...document.querySelectorAll('.tg-row')].map(r=>[r.querySelector('.tg-co').textContent,r.querySelector('.tg-src')?.textContent??null]))`);
  check("each line shows its source tag",tags["Acme Robotics"]==="Gmail · LinkedIn"&&tags["Pied Piper"]==="Gmail · Wellfound"&&tags["Umbrella"]==="Gmail · Greenhouse"&&tags["Globex"]==="Gmail · Greenhouse"&&tags["Initech Labs"]==="Gmail · Wellfound",tags);
@@ -195,39 +193,19 @@ try{
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=600;true`);await wait(200);
  check("the header stays pinned while the list scrolls",await ev(p,`(()=>{const m=document.querySelector('#tg-canvas'),h=document.querySelector('.tg-head').getBoundingClientRect(),c=m.getBoundingClientRect();return m.scrollTop>0&&Math.abs(h.top-c.top)<2&&document.elementFromPoint(h.left+60,h.top+h.height/2).closest('.tg-head')!==null})()`));
  await ev(p,`document.querySelector('#tg-canvas').scrollTop=0;true`);
- const groupOf=co=>ev(p,`(()=>{let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day'))day=e.querySelector('.tg-dl').textContent;else if(e.querySelector('.tg-co').textContent===${JSON.stringify(co)})return day}return null})()`);
- check("grouped by the day the email arrived, not the day it was written in",(await groupOf("Old Co 0"))===laLabel(now-10*DAY),await groupOf("Old Co 0"));
- // a backfill: written now, its email from yesterday, lands in Yesterday
- await imp([{company:"Backfill Co",title:"Analyst",received_at:now-DAY,source:"Gmail"}]);
+ const pos=co=>ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].findIndex(e=>e.querySelector('.tg-co').textContent===${JSON.stringify(co)})`);
+ // a backfill: written now, its email from yesterday, sits by its email time
+ await imp([{company:"Backfill Co",title:"Analyst",received_at:now-DAY+60000,source:"Gmail"}]);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
- check("a backfilled role sits under the day its email arrived",(await groupOf("Backfill Co"))==="Yesterday",await groupOf("Backfill Co"));
-
- // Clear a whole day
- const A={company:"Day A Co",title:"Planner",received_at:now-5*DAY,source:"Gmail",platform:"LinkedIn"},A2={company:"Day A Two",title:"Analyst",received_at:now-5*DAY,source:"Gmail"},Bd={company:"Day B Co",title:"Manager",received_at:now-6*DAY,source:"Gmail"};
- await imp([A,A2,Bd]);
- sql(`UPDATE roles SET created_at = ${now-5*DAY} WHERE company IN ('Day A Co','Day A Two'); UPDATE roles SET created_at = ${now-6*DAY} WHERE company = 'Day B Co'`);
+ check("a backfilled role sits by the time its email arrived, not when it was written",(await pos("Backfill Co"))===(await pos("Globex"))-1&&(await pos("Backfill Co"))>(await pos("Pied Piper")),[await pos("Backfill Co"),await pos("Globex")]);
+ // no received_at: created_at stands in
+ await imp([{company:"No Recv Co",title:"Analyst",source:"Gmail"}]);
+ sql(`UPDATE roles SET created_at = ${now-2*DAY} WHERE company = 'No Recv Co'`);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
- const groups=()=>ev(p,`(()=>{const g={};let day=null;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){day=e.dataset.day;g[day]=[];}else g[day].push(e.querySelector('.tg-co').textContent)}return g})()`);
- const g1=await groups();
- const dayA=Object.keys(g1).find(k=>g1[k].includes("Day A Co")),dayB=Object.keys(g1).find(k=>g1[k].includes("Day B Co"));
- check("imported on two different days: two groups, by import day",dayA&&dayB&&dayA!==dayB&&JSON.stringify([...g1[dayA]].sort())==='["Day A Co","Day A Two"]'&&JSON.stringify(g1[dayB])==='["Day B Co"]',g1);
- const label=laLabel(now-5*DAY);
- check("an older day is labelled like Dec 13, with a muted Clear at its end",await ev(p,`(()=>{const d=document.querySelector('.tg-day[data-day="${dayA}"]'),c=d.querySelector('.tg-clear'),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return d.querySelector('.tg-dl').textContent===${JSON.stringify(label)}&&c&&c.textContent==='Clear'&&!c.nextElementSibling&&getComputedStyle(c).color===t.color})()`));
- const live0=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length;
- await ev(p,`window.__dlg=0;window.confirm=window.alert=window.prompt=()=>{__dlg++;return true};true`);
- await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-clear`);await wait(200);
- check("Clear asks first, in the page",await ev(p,`(()=>{const a=document.querySelector('.tg-day[data-day="${dayA}"] .tg-cask');return a&&a.textContent.startsWith(${JSON.stringify(`Clear 2 roles from ${label}?`)})&&__dlg===0})()`));
- await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-cno`);await wait(300);
- check("cancel keeps everything",(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length===live0&&JSON.stringify(await groups())===JSON.stringify(g1));
- await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-clear`);await wait(200);await p.clickOn(`.tg-day[data-day="${dayA}"] .tg-cyes`);await wait(900);
- const gc2=await groups(),live1=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
- check("confirm removes only that day, in place",!(dayA in gc2)&&JSON.stringify(gc2[dayB])==='["Day B Co"]'&&live1.length===live0-2&&!live1.some(r=>r.company.startsWith("Day A")),{gc2,n:live1.length,live0});
- check("the other days untouched",Object.keys(g1).filter(k=>k!==dayA).every(k=>JSON.stringify(g1[k])===JSON.stringify(gc2[k])));
- check("cleared roles are soft-deleted, still in the table",sql("SELECT COUNT(*) n FROM roles WHERE company LIKE 'Day A%' AND deleted_at IS NOT NULL")[0].n===2);
- const r7=await imp([A,A2]);
- check("a re-import of a cleared role does not bring it back",r7.body.added===0&&r7.body.skipped===2&&!(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.company.startsWith("Day A")),r7);
- check("still no browser dialog",await ev(p,`__dlg===0`));
- check("Clear is for an admin session only",(await fetch(`${B}/api/targets/clear`,{method:"POST",headers:{"content-type":"application/json"},body:'{"ids":[1]}'})).status===401);
+ check("no received_at: placed by created_at",(await pos("No Recv Co"))>(await pos("Globex"))&&(await pos("No Recv Co"))<(await pos("Old Co 0")),[await pos("No Recv Co"),await pos("Globex"),await pos("Old Co 0")]);
+ await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
+ check("the whole list in time order, every role shown",await sorted()&&(await flat()).length===await ev(p,`__tgRoles.length`),await flat());
+ check("Clear by hand is gone from the page; the route still answers only an admin",!(await ev(p,`!!document.querySelector('.tg-clear')`))&&(await fetch(`${B}/api/targets/clear`,{method:"POST",headers:{"content-type":"application/json"},body:'{"ids":[1]}'})).status===401);
  // the daily job: expiry after the backup
  await imp([{company:"Expire Old",title:"T31",source:"Gmail"},{company:"Expire Young",title:"T29",source:"Gmail"},{company:"Expire Recv",title:"R31",received_at:now-31*DAY,source:"Gmail"},{company:"Expire Keep",title:"R29",received_at:now-29*DAY,source:"Gmail"}]);
  sql(`UPDATE roles SET created_at = ${Date.now()-31*DAY} WHERE company = 'Expire Old'; UPDATE roles SET created_at = ${Date.now()-29*DAY} WHERE company = 'Expire Young'`);
@@ -240,7 +218,7 @@ try{
  const r8=await imp([{company:"Expire Old",title:"T31"}]);
  check("an expired role is not recreated",r8.body.added===0&&r8.body.skipped===1,r8);
  check("a backup by hand does not expire",(await ev(p,`fetch('/api/targets/backup',{method:'POST'}).then(r=>r.json())`)).expired===0);
- // applied already: greyed, a tag in place of the pill, last in the day
+ // applied already: greyed, a tag in place of the pill, in its time place
  const day3=new Date(2026,11,3).toLocaleDateString(undefined,{month:"short",day:"numeric"});
  const AP=[
   {company:"Applied Co",title:"FP&A Lead",received_at:now-2*60000,applied_at:"2026-12-03",applied_match:"exact",source:"Gmail",platform:"LinkedIn",email_link:"https://mail.google.com/mail/u/0/#inbox/ap1"},
@@ -254,9 +232,10 @@ try{
  const rw=co=>`.tg-row[data-tg="${ids2[co]}"]`;
  const soft=await ev(p,`getComputedStyle(document.querySelector('.tg-row .tg-time')).color`);
  check("an applied role is greyed with 已投 · date in place of the pill",await ev(p,`(()=>{const r=document.querySelector('${rw("Applied Co")}');return r.classList.contains('applied')&&!r.querySelector('.tg-v')&&r.querySelector('[data-col=verdict] .tg-at').textContent==='已投 · ${day3}'&&getComputedStyle(r.querySelector('.tg-co')).color==='${soft}'&&getComputedStyle(r.querySelector('.tg-role')).color==='${soft}'})()`));
- const todayAll=()=>ev(p,`(()=>{const out=[];let on=false;for(const e of document.querySelectorAll('.tg-list > .tg-day, .tg-list > .tg-row')){if(e.classList.contains('tg-day')){if(on)break;on=e.querySelector('.tg-dl').textContent==='Today';continue}if(on)out.push([e.querySelector('.tg-co').textContent,e.classList.contains('applied')])}return out})()`);
- const t1=await todayAll();
- check("applied lines sit at the bottom of their day, after 不冲",JSON.stringify(t1.slice(-3).map(x=>x[0]))==='["Maybe Co","Applied Co","Maybe Two"]'&&t1.slice(0,-3).every(x=>!x[1])&&await ranked(),t1.slice(-5));
+ const flatA=()=>ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>[e.querySelector('.tg-co').textContent,e.classList.contains('applied')])`);
+ const t1=await flatA();
+ await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
+ check("applied lines stay in their time place, not sunk to the bottom",JSON.stringify(t1.slice(0,5).map(x=>x[0]))==='["Maybe Co","Acme Robotics","Applied Co","Maybe Two","Umbrella"]'&&t1.filter(x=>x[1]).length===3&&!t1.at(-1)[1]&&await sorted(),t1.slice(0,6));
  check("mail and Delete stay on an applied line",await ev(p,`!!document.querySelector('${rw("Applied Co")} a.tg-mail[href*="ap1"]')&&!!document.querySelector('${rw("Applied Co")} .tg-del')`));
  check("可能已投 · date for a maybe",await ev(p,`document.querySelector('${rw("Maybe Co")} .tg-atl').textContent==='可能已投 · ${day3}'`));
  await p.mouse("mouseMoved",5,5);await wait(100);
@@ -269,7 +248,7 @@ try{
  const m2=await ev(p,`(()=>{const e=document.querySelector('${rw("Maybe Two")}');e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
  await p.mouse("mouseMoved",m2.x,m2.y);await wait(150);
  await p.clickOn(`${rw("Maybe Two")} [data-tg-am=no]`);await wait(800);
- check("不是 clears it: a normal line with its pill, back among the others",await ev(p,`(()=>{const r=document.querySelector('${rw("Maybe Two")}');return !r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&!r.querySelector('.tg-at')})()`)&&!(await todayAll()).slice(-2).some(x=>x[0]==="Maybe Two"));
+ check("不是 clears it: a normal line with its pill, back among the others",await ev(p,`(()=>{const r=document.querySelector('${rw("Maybe Two")}');return !r.classList.contains('applied')&&!!r.querySelector('.tg-v')&&!r.querySelector('.tg-at')})()`)&&(await flatA()).findIndex(x=>x[0]==="Maybe Two")===3);
  const st2=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles;
  const mc=st2.find(r=>r.company==="Maybe Co"),mt=st2.find(r=>r.company==="Maybe Two");
  check("both stored by hand",mc.applied_match==="exact"&&mc.field_sources.applied_match==="manual"&&mc.field_sources.applied_at==="manual"&&mt.applied_at===null&&mt.applied_match===null&&mt.field_sources.applied_at==="manual"&&mt.field_sources.applied_match==="manual",{mc,mt});
