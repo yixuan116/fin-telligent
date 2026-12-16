@@ -72,6 +72,31 @@ try{
  check("the pencil still draws",(await live()).length===n+1);n++;
  await mouse(0.55,0.8);await wait(2800);
  check("a mouse still draws in pen mode",(await live()).length===n+1);n++;
+ /* one finger pans with any tool; two fingers pinch-zoom; the tool stays */
+ const ED=`(()=>{const b=document.querySelector('.th-board');const k=Object.keys(b).find(k=>k.startsWith('__reactContainer'));const st=[b[k]];while(st.length){const f=st.pop();if(!f)continue;const s=f.stateNode;if(s&&s.scene&&typeof s.getSceneElementsIncludingDeleted==='function')return s;if(f.child)st.push(f.child);if(f.sibling)st.push(f.sibling)}return null})()`;
+ const view=()=>ev(`(()=>{const a=${ED},s=a.state,els=a.scene.getNonDeletedElements();return {sx:s.scrollX,sy:s.scrollY,z:s.zoom.value,tool:s.activeTool.type,sel:Object.keys(s.selectedElementIds||{}).length,n:els.length,geo:els.map(e=>[e.id,e.x,e.y,e.width,e.height].join()).join('|')}})()`);
+ for(const tool of ["freedraw","eraser","selection","rectangle","text"]){
+  await p.clickOn(`.th-tools [data-tool="${tool}"]`);await wait(300);
+  const a=await view();
+  /* the drag starts on the strokes drawn above, so an eraser or select would hit them */
+  await finger(0.28,0.5);await wait(400);
+  const z=await view();
+  check(`${tool}: a one-finger drag pans (scrollX and scrollY change by the drag / zoom)`,Math.abs(z.sx-a.sx-144/a.z)<2&&Math.abs(z.sy-a.sy-64/a.z)<2,[a.sx,z.sx,a.sy,z.sy,a.z]);
+  check(`${tool}: …adds, erases, moves and selects nothing`,z.n===a.n&&z.geo===a.geo&&z.sel===0,[a.n,z.n,z.sel]);
+  check(`${tool}: …and the tool is still ${tool}`,z.tool===tool,z.tool);
+  await p.key("Escape");
+ }
+ await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(300);
+ {const a=await view();await pinch();await wait(400);const z=await view();
+  check("a two-finger pinch zooms in",z.z>a.z*1.3,[a.z,z.z]);
+  check("…adds nothing and keeps the tool",z.n===a.n&&z.tool==="freedraw",[a.n,z.n,z.tool]);
+  await ev(`(${ED}).setState({zoom:{value:1}});true`);}
+ await wait(2800);
+ check("panning saved no element",(await live()).length===n,(await live()).length);
+ await pen(0.4,0.4);await wait(2800);
+ check("after panning, the pencil still draws",(await live()).length===n+1);n++;
+ await mouse(0.4,0.6);await wait(2800);
+ check("after panning, a mouse still draws",(await live()).length===n+1);n++;
  await openUp();await conn();
  check("reload: pen mode remembered",await ev(`localStorage.getItem('shsf-thought-pen')==='1'`));
  await finger(0.7,0.4);await wait(2800);

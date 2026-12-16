@@ -437,10 +437,29 @@ function mount(scene) {
    on this device: a touch that starts while the pen is down is never
    passed on, for as long as it lasts; a finger never reaches the tools
    that add an element on a tap (text, image); touch and gesture events
-   are held back while the pen is down. Fingers still pan and pinch-zoom.
-   The mouse is never touched. */
+   are held back while the pen is down. The mouse is never touched.
+   Excalidraw's pen mode ignores a single finger with the drawing tools
+   (it neither draws nor pans) and still selects with it under select,
+   so fingers on the paper never reach it here: one finger pans and two
+   pinch-zoom about their midpoint, through scrollX, scrollY and zoom in
+   appState, whatever tool is active, which stays as it is. */
 let penDown = null;
-const palms = new Set(), TAP_ADDS = new Set(["text", "image"]);
+const palms = new Set(), TAP_ADDS = new Set(["text", "image"]), fingers = new Map();
+const onPaper = (e) => onCanvas(e) && e.target.tagName === "CANVAS";
+/* The scene point under the old midpoint of the fingers moves to the new
+   one; with one finger that is a pan, with two the zoom follows their spread. */
+function fingerMove(e) {
+  const prev = [...fingers.values()].slice(0, 2), was = fingers.get(e.pointerId);
+  fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!xapi || !prev.some((p) => p === was)) return;
+  const now = [...fingers.values()].slice(0, 2);
+  const mid = (ps) => ({ x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length });
+  const gap = (ps) => (ps.length < 2 ? 1 : Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y) || 1);
+  const st = xapi.getAppState(), z = st.zoom.value, m0 = mid(prev), m1 = mid(now);
+  const z1 = Math.min(30, Math.max(0.1, now.length < 2 ? z : z * gap(now) / gap(prev)));
+  const sx = (m0.x - st.offsetLeft) / z - st.scrollX, sy = (m0.y - st.offsetTop) / z - st.scrollY;
+  xapi.updateScene({ appState: { scrollX: (m1.x - st.offsetLeft) / z1 - sx, scrollY: (m1.y - st.offsetTop) / z1 - sy, zoom: { value: z1 } } });
+}
 function keepPen() {
   if (!xapi || !penOn) return;
   const st = xapi.getAppState();
@@ -454,25 +473,43 @@ const onCanvas = (e) => !!(e.target && e.target.closest && e.target.closest(".th
 function penGuard(e) {
   const end = e.type === "pointerup" || e.type === "pointercancel";
   if (e.pointerType === "pen") {
-    if (e.type === "pointerdown" && onCanvas(e)) { penDown = e.pointerId; penSeen(); }
+    if (e.type === "pointerdown" && onCanvas(e)) {
+      penDown = e.pointerId; penSeen();
+      /* A hand already panning when the pen comes down is a palm from here on. */
+      fingers.forEach((_, id) => palms.add(id)); fingers.clear();
+    }
     else if (end && e.pointerId === penDown) penDown = null;
     return;
   }
   if (e.pointerType !== "touch") return;
   if (palms.has(e.pointerId)) { if (end) palms.delete(e.pointerId); e.stopImmediatePropagation(); return; }
+  if (fingers.has(e.pointerId)) {
+    e.stopImmediatePropagation();
+    if (end) fingers.delete(e.pointerId);
+    else if (e.type === "pointermove") fingerMove(e);
+    return;
+  }
   if (e.type !== "pointerdown" || !penOn || !onCanvas(e)) return;
   const tool = xapi && xapi.getAppState().activeTool.type;
-  if (penDown != null || TAP_ADDS.has(tool)) { palms.add(e.pointerId); e.stopImmediatePropagation(); e.preventDefault(); }
+  if (penDown != null || (TAP_ADDS.has(tool) && !onPaper(e))) { palms.add(e.pointerId); e.stopImmediatePropagation(); e.preventDefault(); return; }
+  if (onPaper(e)) { fingers.set(e.pointerId, { x: e.clientX, y: e.clientY }); e.stopImmediatePropagation(); e.preventDefault(); }
 }
 function touchGuard(e) {
   if (!penOn || !onCanvas(e)) return;
   /* While the pen is down, the palm's touches and gestures go nowhere; with
      the pen up, a finger's taps are held back so they cannot add text. */
-  const fingers = !e.touches || [...(e.changedTouches || [])].every((t) => t.touchType !== "stylus");
-  if (penDown != null || (fingers && (e.type === "touchstart" || e.type === "touchend") && TAP_ADDS.has(xapi && xapi.getAppState().activeTool.type))) e.stopImmediatePropagation();
+  const hand = !e.touches || [...(e.changedTouches || [])].every((t) => t.touchType !== "stylus");
+  /* Fingers on the paper pan and zoom through penGuard alone: Excalidraw
+     sees none of their touches (no double-tap text) nor Safari's gestures
+     (no second zoom on top of ours). */
+  if (penDown != null || (hand && onPaper(e)) || (hand && (e.type === "touchstart" || e.type === "touchend") && TAP_ADDS.has(xapi && xapi.getAppState().activeTool.type))) {
+    e.stopImmediatePropagation();
+    if (e.type.startsWith("gesture")) e.preventDefault();
+  }
 }
 ["pointerdown", "pointermove", "pointerup", "pointercancel"].forEach((t) => window.addEventListener(t, penGuard, true));
-["touchstart", "touchmove", "touchend", "gesturestart", "gesturechange", "gestureend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: true }));
+["touchstart", "touchmove", "touchend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: true }));
+["gesturestart", "gesturechange", "gestureend"].forEach((t) => window.addEventListener(t, touchGuard, { capture: true, passive: false }));
 
 /* The drawing just loaded is not a change. */
 function settle() {
