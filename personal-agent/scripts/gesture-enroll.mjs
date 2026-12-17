@@ -13,6 +13,22 @@
  * direction against the new one. --from (seconds) skips the clip's start.
  * Hands only: no face, no position.
  *
+ * One hand (--hands 1), either hand: a gesture made with one hand only,
+ * matched only with exactly one hand in view. --mirror reads every clip
+ * also flipped left to right, as the other hand would make it, and checks
+ * both. A motion is the wiggle: the fingertips moving against each other.
+ *   node personal-agent/scripts/gesture-enroll.mjs --hands 1 --kind motion --id squid --emoji 🦑 \
+ *     --video personal-agent/import/gesture/squid_alive.mov --mirror
+ * A pose is held still, its fingers' direction part of its features:
+ *   node personal-agent/scripts/gesture-enroll.mjs --hands 1 --id octopus --emoji 🐙 \
+ *     --video personal-agent/import/gesture/octopus_still.mov --start 4.5 --end 6.5 --mirror \
+ *     [--negatives personal-agent/import/gesture/squid_alive.mov]
+ * Either kind is told from the other one-hand gestures by the traces their
+ * files keep (finger direction and wiggle per frame), so enrolling one can
+ * call for re-enrolling the other. With no --image the animal shows as
+ * its emoji; an existing entry's motion ("still" or "alive") is kept, or
+ * --motion sets it.
+ *
  * A pose (held still), the default kind:
  *   node personal-agent/scripts/gesture-enroll.mjs --id raccoon --emoji 🦝 \
  *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov \
@@ -38,7 +54,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "./cdp.mjs";
-import { CONFIG, enroll, enrollMotion } from "../gesture/features.js";
+import { CONFIG, enroll, enrollMotion, enrollWiggle, trace1, quant } from "../gesture/features.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GESTURE = resolve(HERE, "../gesture"), LIB = join(GESTURE, "gestures");
@@ -57,10 +73,12 @@ const kind = args.kind || "pose";
 if (!["pose", "motion"].includes(kind)) fail("--kind: pose or motion");
 for (const k of ["id", "video"]) if (!args[k]) fail(`--${k} is needed`);
 for (const v of args.videos) if (!existsSync(v)) fail(`no such clip: ${v}`);
-if (!args.dry && (!args.emoji || !args.image)) fail("--emoji and --image are needed (or --dry)");
+const ONE = String(args.hands) === "1";
+if (args.hands !== undefined && !ONE && String(args.hands) !== "2") fail("--hands: 1 or 2");
+if (!args.dry && (!args.emoji || (!args.image && !ONE))) fail(ONE ? "--emoji is needed (or --dry)" : "--emoji and --image are needed (or --dry)");
 if (!/^[a-z0-9-]+$/.test(args.id)) fail("--id: lower-case letters, digits and dashes");
 if (!existsSync(args.video)) fail(`no such clip: ${args.video}`);
-if (args.image && !args.dry && !existsSync(join(GESTURE, args.image))) fail(`no such image in personal-agent/gesture/: ${args.image}`);
+if (args.image && args.image !== true && !args.dry && !existsSync(join(GESTURE, args.image))) fail(`no such image in personal-agent/gesture/: ${args.image}`);
 const negPath = args.negatives && existsSync(args.negatives) ? args.negatives : null;
 if (args.negatives && !negPath) console.log(`no negatives clip at ${args.negatives}: going on without it`);
 
@@ -88,12 +106,12 @@ try {
 } catch (e) { window.out = JSON.stringify({ error: String((e && e.stack) || e) }); }
 </script></body></html>`;
 
-async function framesOf(video, cut = []) {
+async function framesOf(video, cut = [], vf = null) {
   const dir = mkdtempSync(join(tmpdir(), "gesture-enroll-"));
   try {
     const probe = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", video], { encoding: "utf8" }).trim();
     const [a, b] = probe.split("/").map(Number), fps = b ? a / b : a || 30;
-    execFileSync("ffmpeg", ["-v", "error", ...cut, "-i", video, "-vsync", "0", "-q:v", "2", join(dir, "%04d.jpg")]);
+    execFileSync("ffmpeg", ["-v", "error", ...cut, "-i", video, ...(vf ? ["-vf", vf] : []), "-vsync", "0", "-q:v", "2", join(dir, "%04d.jpg")]);
     const n = readdirSync(dir).filter((f) => f.endsWith(".jpg")).length;
     const types = { ".js": "text/javascript", ".jpg": "image/jpeg" };
     const server = createServer((req, res) => {
@@ -120,6 +138,79 @@ async function framesOf(video, cut = []) {
       throw new Error("the models did not finish in 5 minutes");
     } finally { await b2.close(); rmSync(prof, { recursive: true, force: true }); server.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/* ---- one hand ---- */
+if (ONE) {
+  const r2 = (v) => Math.round(v * 100) / 100, r3 = (v) => Math.round(v * 1000) / 1000;
+  for (const k of ["start", "end"]) if (args[k] !== undefined && !(+args[k] >= 0)) fail(`--${k}: seconds`);
+  const cut = [...(args.start !== undefined ? ["-ss", String(+args.start)] : []), ...(args.end !== undefined ? ["-to", String(+args.end)] : [])];
+  const span = cut.length ? ` ${args.start ?? 0}-${args.end ?? "end"}s` : "";
+  /* Every clip as recorded and, with --mirror, flipped. */
+  const read = async (list, cut = []) => {
+    const out = [];
+    for (const v of list) for (const flip of args.mirror ? [false, true] : [false]) {
+      const name = v.split("/").pop() + (cut.length ? span : "") + (flip ? " mirrored" : "");
+      console.log(`reading ${name}`);
+      out.push({ name, ...(await framesOf(v, cut, flip ? "hflip" : null)) });
+    }
+    return out;
+  };
+  const clips = await read(args.videos, cut);
+  if (args.dump) writeFileSync(args.dump, JSON.stringify({ clips: clips.map((c) => c.frames) }));
+  const index = existsSync(join(LIB, "index.json")) ? JSON.parse(readFileSync(join(LIB, "index.json"), "utf8")) : [];
+  const old = existsSync(join(LIB, `${args.id}.json`)) ? JSON.parse(readFileSync(join(LIB, `${args.id}.json`), "utf8")) : {};
+  const others = index.filter((f) => f !== `${args.id}.json`).map((f) => JSON.parse(readFileSync(join(LIB, f), "utf8")))
+    .filter((g) => g.hands === 1 && g.enrolled && g.enrolled.trace1).map((g) => ({ id: g.id, emoji: g.emoji, from: g.enrolled.from, trace: g.enrolled.trace1 }));
+  const q3 = (a) => a.length ? `${r2(quant(a, 0.05))} / ${r2(quant(a, 0.5))} / ${r2(quant(a, 0.95))}` : "none";
+  const show = (name, tr) => console.log(`  ${name}: ${tr.length} frames with exactly one hand; wiggle (p5 / median / p95) ${q3(tr.map((x) => x[2]).filter((v) => v !== null))}; finger direction from up ${q3(tr.map((x) => x[1]))}°`);
+  const base = { id: args.id, emoji: args.emoji, ...(args.image && args.image !== true ? { image: args.image } : {}), motion: args.motion || old.motion || "still" };
+  let g;
+  if (kind === "motion") {
+    const r = enrollWiggle({ clips: clips.map((c) => c.frames), others });
+    clips.forEach((c, i) => { console.log(`${c.name}: ${c.frames.length} frames`); show("this clip", r.traces[i]); });
+    others.forEach((o) => show(`${o.emoji} ${[].concat(o.from).join(", ")}`, o.trace));
+    if (r.median !== undefined) console.log(`wiggle measured: median ${r2(r.median)}, 10th percentile ${r2(r.p10)}` + (r.op95 !== null ? `; the others' 95th percentile ${r2(r.op95)}` : ""));
+    if (r.minWiggle !== undefined) console.log(`chosen: minWiggle ${r.minWiggle} (${r.op95 !== null ? "halfway between the others' 95th percentile and its 10th" : Math.round(CONFIG.one.ampShare * 100) + "% of the median"}); shows after ${CONFIG.one.onMs}ms with it on ${Math.round(CONFIG.one.share * 100)}% of frames`);
+    if (r.dirPick) { const [k] = Object.keys(r.dirPick.cond); console.log(`direction chosen: ${k} ${r.dirPick.cond[k]}°: ≥ ${Math.round(r.dirPick.ownMin * 100)}% of frames in each of its ${r.windows} windows, ≤ ${Math.round(r.dirPick.otherMax * 100)}% in any of the others'; needs ${Math.round(r.direction.share * 100)}%`); }
+    else console.log("direction: no other one-hand gesture with a trace to tell it from; no direction condition");
+    if (r.error) fail("not enrolled: " + r.error);
+    g = { ...base, kind: "motion", hands: 1, signal: "wiggle", onMs: CONFIG.one.onMs, minWiggle: r.minWiggle, ...(r.direction ? { direction: r.direction } : {}),
+      enrolled: { from: clips.map((c) => c.name), oneHandFrames: r.per.map((p) => p.one), medianWiggle: r2(r.median), trace1: r.traces.flatMap((t, i) => t.map((x) => [x[0] + i * 1e6, x[1], x[2]])) } };
+  } else {
+    const neg = args.negatives ? await read([args.negatives].filter((v) => existsSync(v))) : [];
+    /* The clips one after another, far apart in time, so no hold runs across two. */
+    const frames = clips.flatMap((c, i) => c.frames.map((x) => ({ t: x.t + i * 1e6, frame: x.frame })));
+    const negFrames = neg.flatMap((c) => c.frames.map((x) => x.frame));
+    const r = enroll({ frames, negFrames, one: true });
+    const tr = clips.map((c) => trace1(c.frames));
+    clips.forEach((c, i) => {
+      const own = r.heldRuns ? r.heldRuns.filter(([a]) => a >= i * 1e6 && a < (i + 1) * 1e6).map(([a, b]) => `${((a - i * 1e6) / 1000).toFixed(2)}-${((b - i * 1e6) / 1000).toFixed(2)}s`) : [];
+      console.log(`${c.name}: ${c.frames.length} frames; hold stretch ${own.join(", ") || "none"} (from the cut's start: the cut is the hold)`);
+      show("this clip", tr[i]);
+    });
+    others.forEach((o) => show(`${o.emoji} ${[].concat(o.from).join(", ")}`, o.trace));
+    if (neg.length) console.log(`negatives: ${neg.map((c) => c.name).join(", ")}`);
+    console.log(`held part: ${r.held || 0} frames`);
+    if (r.threshold !== undefined) console.log(`threshold ${r.threshold.toFixed(3)}: accepts ${(r.acc * 100).toFixed(1)}% of held frames (leave-one-out), rejects ${(r.rej * 100).toFixed(1)}% of ${r.negCount} negative frames; room up to ${Number.isFinite(r.most) ? r.most.toFixed(3) : "any"}`);
+    if (r.error) fail("not enrolled: " + r.error);
+    /* Its wiggle while held, and the others': maxWiggle halfway between. */
+    const heldT = new Set(r.heldRuns.flatMap(([a, b]) => frames.filter((x) => x.t >= a && x.t <= b).map((x) => x.t)));
+    const heldW = tr.flatMap((t, i) => t.filter((x) => heldT.has(x[0] + i * 1e6) && x[2] !== null).map((x) => x[2]));
+    const othW = others.flatMap((o) => o.trace.map((x) => x[2]).filter((v) => v !== null));
+    const hp95 = quant(heldW, 0.95), op10 = othW.length ? quant(othW, 0.1) : null;
+    const maxWiggle = r2(op10 !== null ? (hp95 + op10) / 2 : hp95 * 2);
+    console.log(`wiggle while held: p95 ${r2(hp95)}` + (op10 !== null ? `; the others' 10th percentile ${r2(op10)}` : "") + `; chosen: maxWiggle ${maxWiggle}; hold ${old.holdMs || CONFIG.one.holdMs}ms`);
+    if (op10 !== null && hp95 >= op10) fail("not enrolled: the wiggle cannot tell its hold from the others");
+    g = { ...base, kind: "pose", hands: 1, holdMs: old.holdMs || CONFIG.one.holdMs, threshold: r3(r.threshold), maxWiggle, templates: r.templates.map((f) => f.map(r3)), negatives: r.negatives.map((f) => f.map(r3)),
+      enrolled: { from: clips.map((c) => c.name), negatives: neg.map((c) => c.name), held: r.held, accept: r3(r.acc), reject: r3(r.rej), oneHandFrames: tr.map((t) => t.length), trace1: tr.flatMap((t, i) => t.map((x) => [x[0] + i * 1e6, x[1], x[2]])) } };
+  }
+  if (args.dry) { console.log("--dry: nothing written"); process.exit(0); }
+  writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g) + "\n");
+  if (!index.includes(`${args.id}.json`)) index.push(`${args.id}.json`);
+  writeFileSync(join(LIB, "index.json"), JSON.stringify(index, null, 1) + "\n");
+  console.log(`wrote personal-agent/gesture/gestures/${args.id}.json`);
+  process.exit(0);
 }
 
 /* ---- enroll a motion ---- */

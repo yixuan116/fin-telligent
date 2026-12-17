@@ -93,18 +93,24 @@ function layout() {
   cam.style.height = Math.round(pw / aspect) + "px";
   corner.style.right = corner.style.bottom = LAYOUT.edge + "px";
   paths();
-  /* The emoji box is square; an image keeps its own shape. */
-  const iw = pic === img ? img.naturalWidth : 1, ih = pic === img ? img.naturalHeight : 1;
-  if (!iw || !ih) return;
+  /* The image keeps its own shape; the emoji box is square. Both are kept
+     fitted, so neither is ever left larger than the area. */
+  if (img.naturalWidth && img.naturalHeight) fit(img, img.naturalWidth, img.naturalHeight, W, H);
+  const w = fit(big, 1, 1, W, H);
+  big.style.fontSize = Math.round(w * LAYOUT.emojiShare) + "px";
+  big.style.setProperty("--gs-sway-px", (LAYOUT.swayPx * w) / tokSize() + "px");
+}
+/* As large as the margins allow, centred; into the preview's corner?
+   Shrunk about the centre until it clears the preview's left edge or its
+   top, whichever costs less. Returns its width. */
+function fit(el, iw, ih, W, H) {
   const m = LAYOUT.margin, cx = W / 2, cy = H / 2;
   let k = Math.max(0, Math.min((W - 2 * m) / iw, (H - 2 * m) / ih));
-  /* Into the preview's corner? Shrink about the centre until it clears
-     the preview's left edge or its top, whichever costs less. */
   const left = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, top = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
   if (cx + (k * iw) / 2 > left && cy + (k * ih) / 2 > top) k = Math.max(0, Math.min(k, Math.max((2 * (left - cx)) / iw, (2 * (top - cy)) / ih)));
   const w = Math.round(k * iw), h = Math.round(k * ih);
-  Object.assign(pic.style, { width: w + "px", height: h + "px", left: Math.round(cx - w / 2) + "px", top: Math.round(cy - h / 2) + "px" });
-  if (pic === big) { big.style.fontSize = Math.round(w * LAYOUT.emojiShare) + "px"; big.style.setProperty("--gs-sway-px", (LAYOUT.swayPx * w) / tokSize() + "px"); }
+  Object.assign(el.style, { width: w + "px", height: h + "px", left: Math.round(cx - w / 2) + "px", top: Math.round(cy - h / 2) + "px" });
+  return w;
 }
 new ResizeObserver(layout).observe(main);
 img.addEventListener("load", layout);
@@ -293,7 +299,8 @@ const ready = () => modelsP || (modelsP = (window.__gestureLibrary ? Promise.res
     buildTokens(library);
     /* Only entries with a rule are matched; display-only ones just drift. */
     const rules = library.filter((g) => g.display !== "only");
-    const faces = rules.some((g) => (g.kind || "pose") === "pose");
+    /* The face model only for two-hand poses; one-hand gestures read the hand alone. */
+    const faces = rules.some((g) => (g.kind || "pose") === "pose" && g.hands !== 1);
     return { models: await (window.__gestureLoader || loadModels)({ faces }), library: rules, faces };
   }).catch((e) => { modelsP = null; throw e; }));
 
@@ -341,9 +348,10 @@ async function start() {
     /* Pose gestures: a match held for holdMs. Motion gestures: shown as
        soon as their cycles are counted, no hold. */
     if (!motion) motion = motionTracker(library, CONFIG);
-    const c = classify(frame, library, CONFIG);
     const m = motion.step(frame, t);
-    const id = m.active || track.step(c.match && c.match.id, t);
+    /* A one-hand pose must be still: the wiggle the motion tracker measured. */
+    const c = classify(frame, library, CONFIG, { wiggle: m.wiggle });
+    const id = m.active || track.step(c.match && c.match.id, t, c.match && c.match.holdMs);
     show(id ? library.find((g) => g.id === id) : null, c, m);
   };
   tick();

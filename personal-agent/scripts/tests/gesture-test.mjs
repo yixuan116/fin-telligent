@@ -9,7 +9,10 @@
    face trigger it, again and again, and it fades 1.5s after they stop;
    one hand moving, hands held still never do. The cat is one too, told
    apart by the hands' direction: palms to the camera, fingers folding
-   down; each fires on its own frames only, and on its own clip only. A pose gesture beside it still holds 500ms, as in Step 83,
+   down; each fires on its own frames only, and on its own clip only.
+   The squid (wriggling fingers) and the octopus (fingers up, held still a
+   full second) are one-hand gestures, either hand, never with two hands
+   in view, shown as their system emoji. A pose gesture beside it still holds 500ms, as in Step 83,
    and neither fires on the other's frames. No camera and
    no CDN: getUserMedia gives a canvas stream, and window.__gestureLoader
    stands in for HandLandmarker and FaceDetector. */
@@ -41,6 +44,7 @@ const STUBS=`(()=>{
  window.__errs=[];addEventListener('error',e=>__errs.push(e.message||String(e.target&&e.target.src)),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
  return true})()`;
 const live=p=>ev(p,`__tracks.filter(t=>t.readyState==='live').length`);
+const bigNow=p=>ev(p,`(()=>{const b=document.querySelector('.gs-big');return {on:b.classList.contains('on'),op:+getComputedStyle(b).opacity,text:b.textContent,motion:b.dataset.motion||'',w:b.getBoundingClientRect().width,status:document.querySelector('.gs-state').textContent,why:document.querySelector('.gs-why').textContent}})()`);
 const onNow=p=>ev(p,`(()=>{const i=document.querySelector('.gs-img');return {on:i.classList.contains('on'),op:+getComputedStyle(i).opacity,status:document.querySelector('.gs-state').textContent,why:document.querySelector('.gs-why').textContent}})()`);
 
 /* The layout, measured: the canvas area, the preview card, the status line, the image. */
@@ -108,7 +112,7 @@ try{
   check(`triggers ${name}`,w.some(x=>x.on),w.map(x=>x.why));
   await ev(p,`__frame='none';true`);await wait(2400);
  }
- for(const [k,name,why] of [["onehand","one hand opening and closing, the other held open (recorded, one hand held)",MOT],["still","both hands held still, closed (recorded)",MOT],["open","both hands held still, open (recorded)",MOT],["one","one hand in view (recorded)",/^1 hand$/],["none","no hands",/^no hands$/]]){
+ for(const [k,name,why] of [["onehand","one hand opening and closing, the other held open (recorded, one hand held)",MOT],["still","both hands held still, closed (recorded)",MOT],["open","both hands held still, open (recorded)",MOT],["one","one hand in view (recorded): the status line leads with the squid's wiggle",/^🦑 wiggle (\d\.\d\d|–) \/ [\d.]+$/],["none","no hands",/^no hands$/]]){
   await ev(p,`__everOn=false;__frame='${k}';true`);w=await watch(3000);
   check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&w.every(x=>x.status==="waiting")&&why.test(w.at(-1).why),w.at(-1));
  }
@@ -135,7 +139,43 @@ try{
   await ev(p,`__everOn=false;__seen.clear();__frame='${k}';true`);w=await watch(3000);
   check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&w.every(x=>x.status==="waiting")&&MOT.test(w.at(-1).why),w.at(-1));
  }
- await ev(p,`__frame='none';true`);
+ await ev(p,`__frame='none';true`);await wait(2400);
+
+ // ---- one hand: the squid and the octopus, right hand and left ----
+ await ev(p,`__FR.squidTwo=__FR.squid.map(f=>({...f,landmarks:[...f.landmarks,__FR.cat[10].landmarks[0]],worldLandmarks:[...f.worldLandmarks,__FR.cat[10].worldLandmarks[0]]}));__FR.squidPause=[...__FR.squid.slice(0,60),...Array(15).fill(__FR.squid[60]),...__FR.squid.slice(60)];true`);
+ const others1=e=>["🦝","🐱","🦑","🐙"].filter(x=>x!==e).map(x=>x+" detected");
+ for(const [k,emoji,hand] of [["squid","🦑","right"],["squidLeft","🦑","left (the clip mirrored)"],["octopus","🐙","right"],["octopusLeft","🐙","left (the clip mirrored)"]]){
+  await ev(p,`__everOn=false;__seen.clear();__frame='${k}';true`);
+  let bw=[];for(let i=0;i<20;i++){await wait(100);bw.push(await bigNow(p))}
+  const seen=await ev(p,`[...__seen]`);
+  check(`${emoji} fires with the ${hand} hand: its emoji shown large, ${emoji==="🦑"?"alive (it sways)":"still"}`,bw.at(-1).on&&bw.at(-1).text===emoji&&bw.at(-1).status===emoji+" detected"&&bw.at(-1).motion===(emoji==="🦑"?"alive":"still")&&bw.at(-1).w>200,bw.map(x=>x.status+' '+x.why));
+  check(`${hand} hand ${emoji}: nothing else ever shows, the raccoon and the cat included`,!seen.some(x=>others1(emoji).includes(x)),seen);
+  await ev(p,`__frame='none';true`);await wait(2400);
+ }
+ check("the squid's emoji sways when shown, as in the background",await ev(p,`(async()=>{window.__frame='squid';for(let i=0;i<25&&!document.querySelector('.gs-big.on');i++)await new Promise(r=>setTimeout(r,100));const f=document.querySelector('.gs-big .gs-face');const a=getComputedStyle(f).transform;await new Promise(r=>setTimeout(r,350));return f.getAnimations().length>0&&getComputedStyle(f).transform!==a})()`));
+ let bw=[];for(let i=0;i<30;i++){await wait(100);bw.push(await bigNow(p))}
+ check("the squid stays while the fingers keep wriggling (3s more)",bw.every(x=>x.on&&x.text==="🦑"),bw.map(x=>x.on?1:0).join(''));
+ await ev(p,`__frame='none';true`);bw=[];for(let i=0;i<26;i++){await wait(100);bw.push(await bigNow(p))}
+ const sOff=bw.findIndex(x=>!x.on);
+ check("the squid fades about 1.5s after the wriggling stops",sOff>=11&&sOff<=22&&!bw.at(-1).on,bw.map(x=>x.on?1:0).join(''));
+ await ev(p,`__everOn=false;__seen.clear();__frame='octopus';true`);await wait(750);
+ check("the octopus held 750ms: not yet (its 1000ms hold)",!(await ev(p,`__everOn`)),await bigNow(p));
+ await wait(650);
+ check("the octopus held 1.4s: 🐙 detected",(await bigNow(p)).status==="🐙 detected");
+ await ev(p,`__frame='none';true`);bw=[];for(let i=0;i<26;i++){await wait(100);bw.push(await bigNow(p))}
+ const oOff=bw.findIndex(x=>!x.on);
+ check("the octopus fades about 1.5s after release",oOff>=10&&oOff<=20&&!bw.at(-1).on,bw.map(x=>x.on?1:0).join(''));
+ await ev(p,`__everOn=false;__seen.clear();__frame='squidTwo';true`);w=await watch(3000);
+ check("the squid never fires with two hands in view (its frames, a second hand added)",!(await ev(p,`__everOn`))&&!(await ev(p,`__seen.has('🦑 detected')`)),await ev(p,`[...__seen]`));
+ await ev(p,`__frame='none';true`);await wait(1500);
+ await ev(p,`__everOn=false;__seen.clear();__frame='squidPause';true`);await wait(4500);
+ check("a 500ms pause in the wriggling never shows the octopus; the squid shows",!(await ev(p,`__seen.has('🐙 detected')`))&&await ev(p,`__seen.has('🦑 detected')`),await ev(p,`[...__seen]`));
+ await ev(p,`__frame='none';true`);await wait(2400);
+ for(const k of ["motion","cat"]){
+  await ev(p,`__seen.clear();__frame='${k}';true`);await wait(2600);
+  check(`${k==="motion"?"🦝":"🐱"} still fires as before, and neither one-hand animal does on its frames`,await ev(p,`__seen.has('${k==="motion"?"🦝":"🐱"} detected')&&!__seen.has('🦑 detected')&&!__seen.has('🐙 detected')`),await ev(p,`[...__seen]`));
+  await ev(p,`__frame='none';true`);await wait(2400);
+ }
 
  // ---- leaving ----
  await ev(p,`__frame='motion';true`);await wait(2000);
@@ -214,6 +254,9 @@ try{
  const cat=JSON.parse(readFileSync(new URL("../../gesture/gestures/cat.json",import.meta.url),"utf8"));
  const dirOf=g=>g.direction&&Object.keys(g.direction).filter(k=>k!=="share");
  check("the shipped raccoon is a motion: openness, and a direction bound set by enroll",raccoon.kind==="motion"&&raccoon.signal==="openness"&&raccoon.hands===2&&raccoon.cycles===2&&raccoon.window===2500&&raccoon.minAmplitude>0&&!raccoon.placement&&!raccoon.templates&&dirOf(raccoon).length===1&&raccoon.direction.share>0.5,{...raccoon,enrolled:undefined});
+ const sq=JSON.parse(readFileSync(new URL("../../gesture/gestures/squid.json",import.meta.url),"utf8")),oc=JSON.parse(readFileSync(new URL("../../gesture/gestures/octopus.json",import.meta.url),"utf8"));
+ check("the shipped squid: one hand, the wiggle, a direction bound, still its emoji and alive",sq.kind==="motion"&&sq.hands===1&&sq.signal==="wiggle"&&sq.minWiggle>0&&sq.direction&&sq.emoji==="🦑"&&!sq.image&&sq.motion==="alive"&&!sq.display,{...sq,enrolled:undefined});
+ check("the shipped octopus: one hand, a pose held 1000ms, still, its emoji",oc.kind==="pose"&&oc.hands===1&&oc.holdMs===1000&&oc.maxWiggle>0&&oc.templates.length>0&&oc.emoji==="🐙"&&!oc.image&&oc.motion==="still"&&!oc.display,{...oc,templates:oc.templates.length,negatives:undefined,enrolled:undefined});
  check("the shipped cat is a motion too: fold, the same rule, its own direction bound, its own image",cat.kind==="motion"&&cat.signal==="fold"&&cat.hands===2&&cat.cycles===2&&cat.window===2500&&cat.minAmplitude>0&&dirOf(cat).length===1&&cat.direction.share>0&&cat.image==="cat.png"&&cat.emoji==="🐱",{...cat,enrolled:undefined});
  const dseq=[...FX.open.slice(0,8),...FX.fists,...FX.open.slice(8,16)].map((frame,i)=>({t:Math.round(i*1000/30),frame}));
  const dummy=enroll({frames:dseq,others:raccoon.templates||[]});
@@ -282,12 +325,14 @@ try{
  // ---- the recorded clip through the page's own pipeline: the real camera
  // path (getUserMedia), ui.js, the shipped library, MediaPipe from the CDN.
  // Only when the clip is on this machine (it is not committed). ----
- const CLIPS=[["raccoon_paws.mov","🦝","/gesture/raccoon_rose.jpg"],["cat_paws.mov","🐱","/gesture/cat.png"]];
- for(const [name,emoji,src] of CLIPS){
-  const CLIP=new URL("../../import/gesture/"+name,import.meta.url).pathname;
-  if(!existsSync(CLIP)){console.log(`clip: personal-agent/import/gesture/${name} is not here: its pipeline check is skipped`);continue}
-  const webm=SP+"/"+name.replace(/\.mov$/,".webm");
-  execFileSync("ffmpeg",["-v","error","-y","-i",CLIP,"-an","-vf","scale=960:-2","-c:v","libvpx-vp9","-b:v","2M","-deadline","realtime",webm]);
+ const CLIPS=[["raccoon_paws.mov","🦝","/gesture/raccoon_rose.jpg"],["cat_paws.mov","🐱","/gesture/cat.png"],
+  ["squid_alive.mov","🦑","emoji 🦑"],["squid_alive.mov","🦑","emoji 🦑",[],"hflip"],["octopus_still.mov","🐙","emoji 🐙",["-ss","4.5","-to","6.5"]],["octopus_still.mov","🐙","emoji 🐙",["-ss","4.5","-to","6.5"],"hflip"]];
+ for(const [file,emoji,src,cut=[],flip=null] of CLIPS){
+  const name=file+(cut.length?` ${cut[1]}-${cut[3]}s`:"")+(flip?" mirrored":"");
+  const CLIP=new URL("../../import/gesture/"+file,import.meta.url).pathname;
+  if(!existsSync(CLIP)){console.log(`clip: personal-agent/import/gesture/${file} is not here: its pipeline check is skipped`);continue}
+  const webm=SP+"/"+name.replace(/[^a-z0-9.]+/gi,"_")+".webm";
+  execFileSync("ffmpeg",["-v","error","-y",...cut,"-i",CLIP,"-an","-vf",(flip?"hflip,":"")+"scale=960:-2","-c:v","libvpx-vp9","-b:v","2M","-deadline","realtime",webm]);
   const b64=readFileSync(webm).toString("base64");
   await p.goto(`${B}/`);await wait(1800);
   await ev(p,`(async()=>{window.__errs=[];addEventListener('error',e=>__errs.push(e.message||''),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
@@ -299,7 +344,7 @@ try{
    return true})()`);
   /* Once to load the models from the CDN, then again from the clip's start. */
   await p.clickOn('[data-gesture]');
-  for(let k=0;k<120&&!(await ev(p,`/swings|hand/.test(document.querySelector('.gs-why').textContent)||document.querySelector('.gs-state').textContent!=='waiting'`));k++)await wait(250);
+  for(let k=0;k<120&&!(await ev(p,`/swings|hand|wiggle/.test(document.querySelector('.gs-why').textContent)||document.querySelector('.gs-state').textContent!=='waiting'`));k++)await wait(250);
   await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(400);
   await ev(p,`__shows=[];__lastOn=false;__clip.pause();true`);
   await p.clickOn('[data-gesture]');
