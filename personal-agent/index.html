@@ -583,6 +583,33 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .bmenu button{text-align:left;font-size:15px;padding:8px 10px;border-radius:8px;min-height:38px}
 .bmenu button.on{background:var(--wash)}
 .pfill{min-height:34vh;cursor:text}
+/* ---- Key Materials: a library of named sections ----
+   Search and quick capture ride along at the top while the page scrolls. */
+.ktool{position:sticky;top:calc(-1*clamp(20px,3vw,40px));z-index:4;display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;padding:10px 0;background:var(--bg)}
+.ktool input,.ktool select{height:40px;border:1px solid var(--rule);border-radius:10px;background:var(--paper);color:var(--ink);font-size:15px;padding:0 11px;outline:none}
+.ktool input:focus,.ktool select:focus{border-color:var(--blue)}
+.ktool input[type=search]{flex:1 1 220px}
+.kcap{flex:1 1 300px;display:flex;gap:6px}
+.kcap input{flex:1;min-width:0}
+.kcap select{flex:none;max-width:42%;padding:0 8px;color:var(--soft)}
+.ksec{margin:0 0 6px}
+.ksh{display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--rule)}
+.kst{flex:1;display:flex;align-items:baseline;gap:10px;text-align:left;min-height:44px;padding:12px 0 4px}
+.ksn{font:500 19px/1.25 var(--fd,'Cormorant Garamond'),'Songti SC','Noto Serif SC','Source Han Serif SC',serif;color:var(--ink);overflow-wrap:anywhere;outline:none}
+.ksn[contenteditable]{flex:1;padding:12px 0 4px;min-height:44px;border-bottom:1px solid var(--blue)}
+.ksc{font-size:12px;color:var(--soft)}
+.kst .agv{margin-left:auto;align-self:center;width:7px;height:7px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
+.ksec.kshut .kst .agv{transform:rotate(-45deg)}
+.kso{width:34px;height:34px;border-radius:9px;color:var(--soft);font-size:17px;line-height:1;flex:none}
+.kso:hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.kact{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:8px 0;font-size:14px;color:var(--soft)}
+.kact button{min-height:36px;padding:0 4px;color:var(--ink)}
+.kact .kdel{color:#c0392b;font-weight:400}
+.ksb{padding:6px 0 10px}
+.kadd{margin:14px 0 0 0;font-size:14px;color:var(--soft);min-height:40px}
+.kadd:hover{color:var(--ink)}
+.knone{color:var(--soft);font-size:14px;padding:10px 0}
+.bt mark{background:color-mix(in srgb,var(--gold) 32%,transparent);color:inherit;border-radius:2px}
 .blank{max-width:640px;margin:12vh auto 0;text-align:center}
 .blank p{color:var(--soft)}
 /* Until the chat answers, nothing on the page offers it. */
@@ -754,6 +781,23 @@ const seed=()=>({
  msgs:[{who:'ai',text:'Tell me what is coming up, or what to change on this page. A sentence or a screenshot works.'}],
  seq:10
 });
+/* @materials-migrate (scripts/migrate-materials.mjs runs this same text on
+   the saved state)
+   Key Materials became a library of named sections. The page keeps its one
+   list of blocks, so devices still merge it block by block; each block only
+   gains the id of its section, and the sections themselves are a list of
+   their own, S.secs[canvas id]. Once, the three first sections are made
+   with fixed ids, so two devices doing this apart arrive at the same page:
+   the Yale OCS line goes under 求职材料, everything else under 基本信息.
+   No block's text is touched and none is added or taken away. */
+function libMigrate(S){
+ S.secs=(S.secs&&typeof S.secs==='object'&&!Array.isArray(S.secs))?S.secs:{};
+ const c=(S.canvases||[]).find(c=>c&&c.type==='blank'&&c.name==='Key Materials');
+ if(!c||Array.isArray(S.secs[c.id]))return;
+ S.secs[c.id]=[{id:'k1',name:'基本信息'},{id:'k2',name:'求职材料'},{id:'k3',name:'生活 · Hiking'}];
+ ((S.pages||{})[c.id]||[]).forEach(b=>{if(b&&!b.s)b.s=/Yale OCS/i.test(b.text||'')?'k2':'k1'});
+}
+/* @end materials-migrate */
 /* Everything a stored state needs before the page can draw it: defaults for
    settings added since it was written, and the older shapes carried
    forward. Runs on whatever arrives, from the cache or from the server. */
@@ -774,6 +818,7 @@ function prepare(){
  S.pages=(S.pages&&typeof S.pages==='object'&&!Array.isArray(S.pages))?S.pages:{};
  /* One mind map per canvas that holds one. */
  S.minds=(S.minds&&typeof S.minds==='object'&&!Array.isArray(S.minds))?S.minds:{};
+ libMigrate(S);
 
  /* Fields gain an icon and a colour, and a removed one is archived rather
     than dropped, so a day that already carries its value keeps the name it
@@ -1478,16 +1523,20 @@ let bdrag=null;     /* a block being carried to a new place */
 /* Web addresses in a block show as links while it is not being edited.
    The stored text stays plain: the links are only how it is drawn. */
 const URL_RE=/https?:\/\/[^\s<>"']+/g;
-function linkText(t){
+function linkText(t,q){
  t=t||'';let out='',at=0;
+ /* A search marks what it found; the marks are drawing only, like the links. */
+ const hl=s=>{if(!q)return esc(s);const low=s.toLowerCase();let o='',i=0,j;
+  while((j=low.indexOf(q,i))>=0){o+=esc(s.slice(i,j))+`<mark>${esc(s.slice(j,j+q.length))}</mark>`;i=j+q.length}
+  return o+esc(s.slice(i))};
  for(const m of t.matchAll(URL_RE)){
   const u=m[0].replace(/[.,;:!?)\]}'"]+$/,'');if(!u||!/^https?:\/\/./.test(u))continue;
-  out+=esc(t.slice(at,m.index))+`<a class="blink" href="${esc(u)}" target="_blank" rel="noopener">${esc(u)}</a>`;
+  out+=hl(t.slice(at,m.index))+`<a class="blink" href="${esc(u)}" target="_blank" rel="noopener">${hl(u)}</a>`;
   at=m.index+u.length;
  }
- return out+esc(t.slice(at));
+ return out+hl(t.slice(at));
 }
-function blockHtml(b,hint){
+function blockHtml(b,hint,q){
  const handle=`<button class="bp" data-bp="${b.id}" aria-label="Add a block below" tabindex="-1">+</button>`
   +`<span class="bh" data-bh="${b.id}" aria-label="Drag to reorder" role="button" tabindex="-1"></span>`;
  if(b.t==='img')
@@ -1495,7 +1544,7 @@ function blockHtml(b,hint){
    ${b.photo?`<img src="/api/photo/${encodeURIComponent(b.photo)}" alt="">`
     :`<label class="bimg">Choose a picture<input type="file" accept="image/*" data-bimg="${b.id}"></label>`}
    <button class="bx" data-bx="${b.id}" aria-label="Remove this block">×</button></div>`;
- const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${linkText(b.text)}</div>`;
+ const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${linkText(b.text,q)}</div>`;
  if(b.t==='todo')
   return `<div class="bl todo${b.done?' done':''}" data-b="${b.id}" data-t="todo">${handle}<input type="checkbox" data-bck="${b.id}" ${b.done?'checked':''} aria-label="Done">${box}</div>`;
  if(b.t==='li')
@@ -1503,22 +1552,140 @@ function blockHtml(b,hint){
  return `<div class="bl ${b.t==='h'?'h':'p'}" data-b="${b.id}" data-t="${b.t==='h'?'h':'p'}">${handle}${box}</div>`;
 }
 
+const pageHead=c=>`<div class="phead">
+   <h1 class="ptitle" contenteditable="plaintext-only" data-ptitle="${esc(c.id)}" role="textbox" data-hint="Untitled">${esc(c.name)}</h1>
+   <button class="pset" data-pset="${esc(c.id)}" aria-label="Page settings" aria-expanded="false">⋯</button>
+   <div class="pmenu" id="pmenu" hidden></div>
+  </div>`;
 function renderPage(c){
+ if(libOf(c.id))return renderLib(c);
  const L=pageOf(c.id);
  /* An untouched page still shows one line to write on; it only becomes a
     block once there is something in it. */
  const draw=L.length?L:[{id:nid(),t:'p',text:''}];
  const hint=i=>L.length?(i===L.length-1?'Type / for a block':''):'Start writing.';
  $('#canvas').innerHTML=`<div class="page">
-  <div class="phead">
-   <h1 class="ptitle" contenteditable="plaintext-only" data-ptitle="${esc(c.id)}" role="textbox" data-hint="Untitled">${esc(c.name)}</h1>
-   <button class="pset" data-pset="${esc(c.id)}" aria-label="Page settings" aria-expanded="false">⋯</button>
-   <div class="pmenu" id="pmenu" hidden></div>
-  </div>
+  ${pageHead(c)}
   <div class="blocks" id="blocks">${draw.map((b,i)=>blockHtml(b,hint(i))).join('')}</div>
   <div class="pfill" data-pfill="${esc(c.id)}"></div>
  </div>`;
 }
+
+/* ---- Key Materials, a library ----
+   Named sections, each folding on its own (remembered on this device),
+   one search across all of them, and one line to drop something into any
+   of them. The blocks are the page's own blocks: written, split, merged
+   and carried exactly as on any other page. */
+const libOf=cid=>{const s=S.secs&&S.secs[cid];return Array.isArray(s)&&s.length?s:null};
+/* A block whose section is gone, or one written where sections are not
+   known, sits under the first. */
+const secIdOf=(secs,b)=>secs.some(x=>x.id===b.s)?b.s:secs[0].id;
+/* The section a block is drawn under, for a block that so far is only drawn. */
+const secAt=bid=>{const el=document.querySelector(`[data-b="${bid}"]`),x=el&&el.closest('[data-sec]');return x?x.dataset.sec:undefined};
+const freshBlock=(bid,t,text)=>{const b={id:bid,t,text},s=secAt(bid);if(s)b.s=s;return b};
+const withSec=(b,from)=>{if(from&&from.s)b.s=from.s;return b};
+const KFOLD='shsf-kfold',KLAST='shsf-klast';
+/* kmenu: the section whose options are open, and how far: menu, confirm, rename. */
+let kfold={},libQ='',kmenu=null;
+try{kfold=JSON.parse(localStorage.getItem(KFOLD))||{}}catch(e){}
+const keepFold=()=>{try{localStorage.setItem(KFOLD,JSON.stringify(kfold))}catch(e){}};
+const lastSec=secs=>{let v='';try{v=localStorage.getItem(KLAST)||''}catch(e){}return secs.some(x=>x.id===v)?v:secs[0].id};
+const filled=b=>!!(b.photo||(b.text||'').trim());
+
+function libBody(c){
+ const secs=libOf(c.id),L=pageOf(c.id),q=libQ.trim().toLowerCase();
+ const hit=b=>b.t!=='img'&&(b.text||'').toLowerCase().includes(q);
+ const out=secs.map(s=>{
+  const all=L.filter(b=>secIdOf(secs,b)===s.id),shown=q?all.filter(hit):all;
+  if(q&&!shown.length)return '';
+  const n=all.filter(filled).length,shut=!q&&!!kfold[s.id],m=kmenu&&kmenu.id===s.id?kmenu.step:'';
+  const head=m==='rename'
+   ?`<span class="ksn" contenteditable="plaintext-only" data-kren="${esc(s.id)}" role="textbox" aria-label="Section name">${esc(s.name)}</span>`
+   :`<button class="kst" data-kfold="${esc(s.id)}" aria-expanded="${!shut}"><span class="ksn">${esc(s.name)}</span><span class="ksc">${n}</span><span class="agv" aria-hidden="true"></span></button>`;
+  /* Only a section with nothing in it can go, and never the last one. */
+  const canGo=n===0&&secs.length>1;
+  const act=m==='menu'?`<div class="kact"><button data-krename="${esc(s.id)}">Rename</button>${canGo?`<button class="kdel" data-kdel="${esc(s.id)}">Delete</button>`:''}<button data-kclose>Cancel</button></div>`
+   :m==='confirm'?`<div class="kact"><span>Delete ${esc(s.name)}?</span><button class="kdel" data-kdelok="${esc(s.id)}">Delete</button><button data-kclose>Cancel</button></div>`:'';
+  /* An empty section still shows one line to write on. */
+  const draw=shown.length||q?shown:[{id:nid(),t:'p',text:''}];
+  return `<section class="ksec${shut?' kshut':''}" data-sec="${esc(s.id)}">
+   <div class="ksh">${head}<button class="kso" data-kopt="${esc(s.id)}" aria-label="Section options" aria-expanded="${m==='menu'}">⋯</button></div>${act}
+   ${shut?'':`<div class="ksb">${draw.map(b=>blockHtml(b,all.length?'':'Start writing.',q)).join('')}</div>`}</section>`;
+ }).join('');
+ return out||`<p class="knone">Nothing matches “${esc(libQ.trim())}”.</p>`;
+}
+function renderLib(c){
+ const secs=libOf(c.id),a=document.activeElement;
+ /* A redraw keeps whatever was being typed at the top, caret and all. */
+ const keep=a&&(a.id==='ksearch'||a.id==='kcap')?{id:a.id,s:a.selectionStart,e:a.selectionEnd}:null;
+ const cap=$('#kcap')?$('#kcap').value:'',pick=lastSec(secs);
+ $('#canvas').innerHTML=`<div class="page lib">
+  ${pageHead(c)}
+  <div class="ktool">
+   <input type="search" id="ksearch" placeholder="Search" aria-label="Search ${esc(c.name)}" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search">
+   <div class="kcap"><input id="kcap" placeholder="Add to…" aria-label="Add to a section" value="${esc(cap)}" autocomplete="off" enterkeyhint="done"><select id="kcsec" aria-label="Section to add to">${secs.map(s=>`<option value="${esc(s.id)}"${s.id===pick?' selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
+  </div>
+  <div class="blocks" id="blocks">${libBody(c)}</div>
+  <button class="kadd" data-kadd="${esc(c.id)}">+ Section</button>
+ </div>`;
+ if(keep){const el=$('#'+keep.id);if(el){el.focus();try{el.setSelectionRange(keep.s,keep.e)}catch(e){}}}
+}
+/* Search and folding redraw the sections only, so the box keeps its caret. */
+const libRedraw=()=>{const c=S.canvases.find(x=>x.id===S.active),bl=$('#blocks');if(c&&bl&&libOf(c.id))bl.innerHTML=libBody(c)};
+const focusRename=id=>{const el=document.querySelector(`[data-kren="${CSS.escape(id)}"]`);if(!el)return;
+ el.focus();const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)};
+/* Quick capture: the text becomes the first block of the chosen section. */
+function capture(){
+ const c=S.canvases.find(x=>x.id===S.active),secs=c&&libOf(c.id),inp=$('#kcap'),sel=$('#kcsec');
+ if(!secs||!inp)return;
+ const text=inp.value.trim().slice(0,4000);if(!text)return;
+ const sid=sel&&secs.some(x=>x.id===sel.value)?sel.value:secs[0].id;
+ const L=pageOf(c.id),at=L.findIndex(b=>secIdOf(secs,b)===sid);
+ L.splice(at<0?L.length:at,0,{id:nid(),t:'p',text,s:sid});
+ try{localStorage.setItem(KLAST,sid)}catch(e){}
+ if(kfold[sid]){delete kfold[sid];keepFold()}
+ inp.value='';save();render();
+}
+$('#canvas').addEventListener('input',ev=>{if(ev.target.id==='ksearch'){libQ=ev.target.value;libRedraw()}});
+$('#canvas').addEventListener('change',ev=>{if(ev.target.id==='kcsec'){try{localStorage.setItem(KLAST,ev.target.value)}catch(e){}}});
+$('#canvas').addEventListener('keydown',ev=>{
+ const t=ev.target;
+ if(ev.isComposing||ev.keyCode===229)return;
+ if(t.id==='ksearch'&&ev.key==='Escape'){ev.preventDefault();t.value='';libQ='';libRedraw();return}
+ if(t.id==='kcap'&&ev.key==='Enter'){ev.preventDefault();capture();return}
+ if(t.dataset&&t.dataset.kren!==undefined){
+  if(ev.key==='Enter'){ev.preventDefault();t.blur()}
+  else if(ev.key==='Escape'){ev.preventDefault();kmenu=null;libRedraw()}
+ }
+});
+/* A name is kept when the field is left; an empty one changes nothing. */
+$('#canvas').addEventListener('focusout',ev=>{
+ const el=ev.target.closest&&ev.target.closest('[data-kren]');if(!el)return;
+ const id=el.dataset.kren;
+ if(!kmenu||kmenu.step!=='rename'||kmenu.id!==id)return;
+ kmenu=null;
+ const secs=libOf(activeId()),s=secs&&secs.find(x=>x.id===id);
+ const name=el.textContent.replace(/\s+/g,' ').trim().slice(0,40);
+ if(s&&name&&name!==s.name){s.name=name;save()}
+ setTimeout(render,0);
+});
+$('#canvas').addEventListener('click',ev=>{
+ const t=ev.target.closest('[data-kfold],[data-kopt],[data-krename],[data-kdel],[data-kdelok],[data-kclose],[data-kadd]');if(!t)return;
+ const d=t.dataset,cid=activeId(),secs=libOf(cid);if(!secs)return;
+ ev.preventDefault();
+ if(d.kfold){if(kfold[d.kfold])delete kfold[d.kfold];else kfold[d.kfold]=true;keepFold();libRedraw();return}
+ if(d.kopt){kmenu=kmenu&&kmenu.id===d.kopt?null:{id:d.kopt,step:'menu'};libRedraw();return}
+ if(d.kclose!==undefined){kmenu=null;libRedraw();return}
+ if(d.krename){kmenu={id:d.krename,step:'rename'};libRedraw();focusRename(d.krename);return}
+ if(d.kdel){kmenu={id:d.kdel,step:'confirm'};libRedraw();return}
+ if(d.kdelok){
+  const i=secs.findIndex(x=>x.id===d.kdelok),L=pageOf(cid);kmenu=null;
+  if(i<0||secs.length<2||L.some(b=>secIdOf(secs,b)===d.kdelok&&filled(b))){libRedraw();return}
+  /* Nothing written can be in it by now: only blank lines go with it. */
+  S.pages[cid]=L.filter(b=>secIdOf(secs,b)!==d.kdelok);
+  secs.splice(i,1);delete kfold[d.kdelok];keepFold();save();render();return}
+ if(d.kadd!==undefined){const id='s'+nid();secs.push({id,name:'New section'});kmenu={id,step:'rename'};save();render();focusRename(id);return}
+});
 
 /* ---- where the caret is, and where to put it ----
    A block's text is what innerText says it is, so a soft break counts
@@ -1596,7 +1763,7 @@ function newBlockAfter(cid,bid){
  const L=pageOf(cid),i=L.findIndex(b=>b.id===bid),cur=L[i];
  /* Enter on an empty list item leaves the list rather than extending it. */
  if(cur&&(cur.t==='todo'||cur.t==='li')&&!cur.text){cur.t='p';save();render();focusBlock(bid);return}
- const nb={id:nid(),t:(cur&&(cur.t==='todo'||cur.t==='li'))?cur.t:'p',text:''};
+ const nb=withSec({id:nid(),t:(cur&&(cur.t==='todo'||cur.t==='li'))?cur.t:'p',text:''},cur);
  L.splice(i<0?L.length:i+1,0,nb);
  save();render();focusBlock(nb.id);
 }
@@ -1605,13 +1772,13 @@ function newBlockAfter(cid,bid){
 function splitBlock(cid,bid,off,txt){
  const L=pageOf(cid);
  let i=L.findIndex(b=>b.id===bid);
- if(i<0){L.push({id:bid,t:'p',text:txt});i=L.length-1}
+ if(i<0){L.push(freshBlock(bid,'p',txt));i=L.length-1}
  const cur=L[i];
  /* Enter on an empty list item leaves the list rather than extending it. */
  if((cur.t==='todo'||cur.t==='li')&&!txt){cur.t='p';save();render();focusBlock(bid);return}
  const after=txt.slice(off);
  cur.text=txt.slice(0,off);
- const nb={id:nid(),t:(cur.t==='todo'||cur.t==='li')?cur.t:'p',text:after};
+ const nb=withSec({id:nid(),t:(cur.t==='todo'||cur.t==='li')?cur.t:'p',text:after},cur);
  L.splice(i+1,0,nb);
  save();render();caretAt(nb.id,0);
 }
@@ -1620,7 +1787,11 @@ function splitBlock(cid,bid,off,txt){
 function mergeBack(cid,bid,txt){
  const L=pageOf(cid),i=L.findIndex(b=>b.id===bid);
  if(i<1)return false;
- const prev=L[i-1];
+ /* In a library, the block above is the one above in the same section. */
+ const secs=libOf(cid);let j=i-1;
+ if(secs)while(j>=0&&secIdOf(secs,L[j])!==secIdOf(secs,L[i]))j--;
+ if(j<0)return false;
+ const prev=L[j];
  if(!prev||prev.t==='img')return false;
  const at=(prev.text||'').length;
  prev.text=(prev.text||'')+txt;
@@ -1638,7 +1809,7 @@ function removeBlock(cid,bid){
 function setKind(cid,bid,k){
  closeMenu();
  let b=blockById(cid,bid);
- if(!b){b={id:bid,t:'p',text:''};pageOf(cid).push(b)}
+ if(!b){b=freshBlock(bid,'p','');pageOf(cid).push(b)}
  b.text='';b.t=k;if(k!=='img')delete b.photo;
  save();render();
  if(k!=='img')focusBlock(bid);
@@ -1670,7 +1841,7 @@ $('#canvas').addEventListener('input',ev=>{
  const el=ev.target.closest('[data-bt]');if(!el)return;
  const cid=activeId(),bid=+el.dataset.bt;
  let b=blockById(cid,bid);
- if(!b){b={id:bid,t:el.closest('.bl').dataset.t||'p',text:''};pageOf(cid).push(b)}
+ if(!b){b=freshBlock(bid,el.closest('.bl').dataset.t||'p','');pageOf(cid).push(b)}
  b.text=blockText(el).slice(0,4000);
  save();
  const m=/^\/(\w*)$/.exec(b.text);
@@ -1742,7 +1913,7 @@ $('#canvas').addEventListener('click',ev=>{
 },true);
 $('#canvas').addEventListener('focusin',ev=>{
  const el=ev.target.closest&&ev.target.closest('[data-bt]');if(!el)return;
- const as=el.querySelectorAll('a.blink');if(!as.length)return;
+ const as=el.querySelectorAll('a.blink,mark');if(!as.length)return;
  as.forEach(a=>a.replaceWith(...a.childNodes));el.normalize();
 });
 $('#canvas').addEventListener('focusout',ev=>{
@@ -1809,9 +1980,21 @@ $('#canvas').addEventListener('pointermove',ev=>{
 });
 const endDrag=()=>{
  if(!bdrag)return;
- const {bid,to}=bdrag;bdrag=null;
+ const {bid,to,list}=bdrag;bdrag=null;
  const cid=activeId(),L=pageOf(cid),from=L.findIndex(b=>b.id===bid);
  if(from<0||to<0){render();return}
+ /* In a library the drawn order is section by section, so the drop is
+    read off the block it lands on: before that one, in its section; past
+    the end, last in the last open section. */
+ if(libOf(cid)){
+  const els=[...list.querySelectorAll('.bl')],at=els[to]||els[els.length-1],past=!els[to];
+  if(!at||+at.dataset.b===bid){render();return}
+  const [x]=L.splice(from,1),sec=at.closest('[data-sec]');
+  if(sec)x.s=sec.dataset.sec;
+  const k=L.findIndex(b=>b.id===+at.dataset.b);
+  L.splice(k<0||past?(k<0?L.length:k+1):k,0,x);
+  save();render();return;
+ }
  let t=to;if(t>from)t--;
  if(t!==from){const[x]=L.splice(from,1);L.splice(t,0,x);save()}
  render();
@@ -1822,7 +2005,7 @@ $('#canvas').addEventListener('pointercancel',endDrag);
 /* ---- what to do with the page itself ---- */
 function deletePage(cid){
  (S.pages[cid]||[]).forEach(b=>{if(b.photo)dropPhoto(b.photo)});
- delete S.pages[cid];delete S.tasks[cid];delete (S.minds||{})[cid];
+ delete S.pages[cid];delete S.tasks[cid];delete (S.minds||{})[cid];delete (S.secs||{})[cid];
  if(mindFor===cid){mindFor=null;mindRoot=null;mindSel=null;mindBusy=false}
  S.canvases=S.canvases.filter(c=>c.id!==cid);
  if(!S.canvases.length)S.canvases=[{id:'cal',name:'Calendar',type:'calendar'}];

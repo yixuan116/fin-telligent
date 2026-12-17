@@ -76,8 +76,9 @@ d1 personal-agent-db --file $P/schema.sql
 d1 a-y-pipeline --file $P/pipeline/server/schema.sql
 d1 a-y-thought --file $P/thought/server/schema.sql
 d1 a-y-targets --file $P/targets/server/schema.sql
-# Targets' write token, for this local server only.
-print -r -- 'TARGETS_WRITE_TOKEN=test-targets-token' > $RUN/dev/.dev.vars
+# Targets' and Key Materials' write tokens, for this local server only.
+print -r -- 'TARGETS_WRITE_TOKEN=test-targets-token
+MATERIALS_WRITE_TOKEN=test-materials-token' > $RUN/dev/.dev.vars
 hash() { printf %s $1 | shasum -a 256 | cut -d' ' -f1 }
 d1 personal-agent-db --command "INSERT INTO invites (token_hash, user_id, label, created_at) VALUES ('$(hash ADMINTOKEN)', '$TEST_USER', 'yixuan-mac', 1), ('$(hash ALEXTOKEN)', '$TEST_USER', 'alex-phone', 1)"
 node $T/fixtures/state.mjs $TEST_USER > $RUN/state.sql
@@ -130,6 +131,8 @@ run found-test
 load_state; run launch-test
 # Links in page blocks: the fixture's Key Materials page.
 load_state; run link-test
+# Key Materials as a library: the fixture state, its page replaced by the suite.
+load_state; run materials-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test
 # 🪄 Gesture: recorded landmark frames, a canvas stream for the camera.
