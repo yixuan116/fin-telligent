@@ -67,7 +67,10 @@ try{
  // ---- open ----
  await p.clickOn('[data-gesture]');await wait(600);
  check("open: its own area only, the page's canvas hidden",await ev(p,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('#tabs .tab:not([data-gesture])')].every(t=>t.getAttribute('aria-selected')==='false')`));
- check("one live camera track, shown mirrored in the preview window, at the camera's aspect ratio",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),c=document.querySelector('.gs-cam').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&Math.abs(c.width/c.height-v.videoWidth/v.videoHeight)<0.03&&r.width<=c.width})()`));
+ for(let k=0;k<40&&!(await ev(p,`document.querySelector('.gs-video').videoWidth>0`));k++)await wait(50);await wait(100);
+ const INDEX=JSON.parse(readFileSync(new URL("../../gesture/gestures/index.json",import.meta.url),"utf8"));
+ check("the shipped library: one drifting token per gesture in gestures/index.json",await ev(p,`document.querySelectorAll('.gs-tok:not(.gs-fly)').length`)===INDEX.length&&await ev(p,`[...document.querySelectorAll('.gs-tok')].map(e=>e.dataset.id).join()`)===INDEX.map(f=>f.replace(/\.json$/,"")).join(),INDEX);
+ check("one live camera track, shown mirrored in the preview window, at the camera's aspect ratio",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),c=document.querySelector('.gs-cam').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&Math.abs(c.width/c.height-v.videoWidth/v.videoHeight)<0.03&&r.width<=c.width})()`),await ev(p,`(()=>{const v=document.querySelector('.gs-video'),c=document.querySelector('.gs-cam').getBoundingClientRect();return {cw:c.width,ch:c.height,vw:v.videoWidth,vh:v.videoHeight,src:!!v.srcObject,live:__tracks.filter(t=>t.readyState==='live').length,errs:__errs}})()`));
  check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&getComputedStyle(m.querySelector('.gs-stage')).backgroundColor==='rgba(0, 0, 0, 0)'&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
  // ---- the raccoon, a motion, on recorded frames (30 a second, as recorded) ----
@@ -174,7 +177,8 @@ try{
  const dseq=[...FX.open.slice(0,8),...FX.fists,...FX.open.slice(8,16)].map((frame,i)=>({t:Math.round(i*1000/30),frame}));
  const dummy=enroll({frames:dseq,others:raccoon.templates||[]});
  check("a pose (two fists) enrolls from its fixtures",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
- const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",kind:"pose",emoji:"🐻",image:"/gesture/raccoon_rose.jpg",threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives}];
+ const CAT=existsSync(new URL("../../gesture/cat.png",import.meta.url))?"/gesture/cat.png":"/gesture/raccoon_rose.jpg";
+ const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",kind:"pose",emoji:"🐻",image:CAT,threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives}];
  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,`window.__gestureLibrary=${JSON.stringify(LIB)};true`);
  await p.clickOn('[data-gesture]');await wait(600);
  await ev(p,`__everOn=false;__seen.clear();__frame='fists';true`);await wait(300);
@@ -191,6 +195,46 @@ try{
  check("motion frames: the raccoon fires, the pose never",(await onNow(p)).status==="🦝 detected"&&!(await ev(p,`__seen.has('🐻 detected')`)),await ev(p,`[...__seen]`));
  await ev(p,`__frame='none';true`);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ // ---- the animals drifting behind (two gestures here; the shipped library has one) ----
+ const toks=()=>ev(p,`(()=>{const R=e=>{const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width}};const k=R(document.querySelector('.gs-corner')),m=R(document.querySelector('#gs-canvas'));
+  return {corner:k,main:m,fly:!!document.querySelector('.gs-fly'),t:[...document.querySelectorAll('.gs-tok:not(.gs-fly)')].map(e=>{const cs=getComputedStyle(e);return {id:e.dataset.id,...R(e),op:+cs.opacity,away:e.classList.contains('away'),border:cs.borderTopWidth,round:cs.borderTopLeftRadius,fit:getComputedStyle(e.querySelector('img')).objectFit,moving:e.getAnimations().length>0}})}})()`);
+ const clearOf=(x,c)=>x.r<=c.l||x.b<=c.t||x.l>=c.r||x.t>=c.b;
+ for(const [W,H,size,label] of [[1440,900,72,"1440px"],[390,844,52,"390px"]]){
+  await p.emulate(W===1440?{width:1440,height:900,dpr:1,mobile:false}:{width:390,height:844});
+  await p.clickOn('[data-gesture]');await wait(900);await ev(p,`__frame='none';true`);
+  let a=await toks();
+  check(`${label}: one token per gesture, ${size}px circles, hairline border, the image cropped to cover, about 50% opacity`,a.t.length===LIB.length&&a.t.every(x=>Math.abs(x.w-size)<1.5&&x.border==="1px"&&x.round==="50%"&&x.fit==="cover"&&Math.abs(x.op-0.5)<0.02&&x.moving),a.t);
+  const seen=[];let clear=true;for(let k=0;k<25;k++){a=await toks();seen.push(a.t.map(x=>[x.l,x.t]));if(!a.t.every(x=>clearOf(x,a.corner)&&x.l>=a.main.l-1&&x.r<=a.main.r+1&&x.t>=a.main.t-1&&x.b<=a.main.b+1))clear=false;await wait(100)}
+  check(`${label}: the tokens drift, each on its own path`,a.t.every((x,i)=>Math.hypot(seen[0][i][0]-seen.at(-1)[i][0],seen[0][i][1]-seen.at(-1)[i][1])>10)&&Math.hypot(seen.at(-1)[0][0]-seen.at(-1)[1][0],seen.at(-1)[0][1]-seen.at(-1)[1][1])>1,seen.at(-1));
+  check(`${label}: no token ever under the preview window or the status line, none outside the canvas area`,clear);
+  await p.shot(SHOTS+`/gesture-drift-${W}-waiting.png`);
+  await ev(p,`__frame='motion';true`);
+  let fl=false;for(let k=0;k<30&&!(await ev(p,`!!document.querySelector('.gs-img.on')`));k++)await wait(100);
+  fl=await ev(p,`!!document.querySelector('.gs-fly')`);
+  await wait(700);
+  const g=await geo(p);a=await toks();
+  const fc=await ev(p,`(()=>{const f=document.querySelector('.gs-fly');if(!f)return null;const r=f.getBoundingClientRect();return [(r.left+r.right)/2,(r.top+r.bottom)/2]})()`);
+  check(`${label}: a match sends its token to the centre, growing into the full image`,fl&&fc&&Math.abs(fc[0]-(g.img.l+g.img.r)/2)<3&&Math.abs(fc[1]-(g.img.t+g.img.b)/2)<3&&g.on&&g.centred&&g.clear,{fl,fc,img:g.img});
+  check(`${label}: its own token has left the drift; the others dim to about 20% and keep drifting`,a.t.find(x=>x.id==="raccoon").away&&a.t.filter(x=>x.id!=="raccoon").every(x=>Math.abs(x.op-0.2)<0.02&&x.moving),a.t);
+  await p.shot(SHOTS+`/gesture-drift-${W}-triggered.png`);
+  await ev(p,`__frame='still';true`);
+  for(let k=0;k<40&&(await ev(p,`!!document.querySelector('.gs-img.on')||!!document.querySelector('.gs-fly')`));k++)await wait(100);
+  await wait(500);a=await toks();
+  check(`${label}: after the fade-out every token drifts again, at full opacity, the image gone`,!a.fly&&a.t.every(x=>!x.away&&x.moving&&Math.abs(x.op-0.5)<0.02)&&!(await onNow(p)).on,a);
+  await ev(p,`__frame='none';true`);
+  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ }
+ // reduced motion: still tokens in a scatter, a plain fade
+ await ev(p,`window.__mm=matchMedia;window.matchMedia=q=>/prefers-reduced-motion/.test(q)?{matches:true,media:q,addEventListener(){},removeEventListener(){}}:__mm(q);true`);
+ await p.emulate({width:1400,height:900,dpr:1,mobile:false});await p.clickOn('[data-gesture]');await wait(500);
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(500);
+ let r1=await toks();await wait(1200);let r2=await toks();
+ check("reduced motion: the tokens stand still, apart, clear of the preview",r1.t.every((x,i)=>!x.moving&&Math.abs(x.l-r2.t[i].l)<0.5&&Math.abs(x.t-r2.t[i].t)<0.5&&clearOf(x,r1.corner))&&Math.hypot(r1.t[0].l-r1.t[1].l,r1.t[0].t-r1.t[1].t)>72,r1.t);
+ await ev(p,`__frame='motion';true`);for(let k=0;k<30&&!(await ev(p,`!!document.querySelector('.gs-img.on')`));k++)await wait(100);
+ check("reduced motion: a match is a plain fade, no token flies",(await onNow(p)).on&&!(await ev(p,`!!document.querySelector('.gs-fly')`)));
+ await ev(p,`__frame='none';true`);await wait(2400);
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ await ev(p,`window.matchMedia=__mm;true`);
  check("no page errors with both kinds",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
 
  // ---- the recorded clip through the page's own pipeline: the real camera
