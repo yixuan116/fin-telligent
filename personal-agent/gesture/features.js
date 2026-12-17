@@ -11,9 +11,10 @@
  *
  * Two kinds of gesture (gestures/<id>.json, "kind"):
  *   pose:   a held shape, matched against templates (features below);
- *   motion: a movement, counted in cycles of a signal. The one signal so
- *           far is curl: per hand, 0 open to 1 closed, from the 3D angle at
- *           the PIP joint, mean over index, middle, ring and pinky.
+ *   motion: a movement, counted in swings of a signal, from the hands
+ *           only: no face, no position. The one signal so far is
+ *           openness: per hand, the mean distance from the index, middle,
+ *           ring and pinky tips to the thumb tip, over wrist to middle MCP.
  *
  * It counts only with exactly 2 hands and 1 face. Its features, per hand,
  * left to right by screen x:
@@ -53,13 +54,12 @@ export const CONFIG = {
   faceModel: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
   numHands: 2,
   /* Motion gestures. */
-  curl: { openDeg: 175, closedDeg: 125, smoothMs: 100 },   // MCP-PIP-TIP angle at curl 0 and at curl 1
   motion: {
-    inStepMs: 300,      // each hand's cycles within this long of the other's
-    keepMs: 1000,       // shown from a cycle this recent; then kept while a hand's curl moved by minAmplitude within this long
-    probeAmp: 0.05,     // enrolling: the swing that counts as a cycle while measuring
-    widen: 0.25,        // enrolling: the placement box, wider than seen by this share
-    defaults: { signal: "curl", hands: 2, cycles: 2, window: 2500 }
+    smoothMs: 100,      // the signal, smoothed
+    keepMs: 1000,       // shown from a swing this recent; then kept while a hand moved by minAmplitude within this long
+    probeAmp: 0.15,     // enrolling: the swing that counts while measuring
+    ampShare: 0.4,      // enrolling: minAmplitude, as a share of the median swing
+    defaults: { signal: "openness", hands: 2, cycles: 2, window: 2500 }
   }
 };
 
@@ -113,23 +113,22 @@ export function features(frame) {
   return { ok: true, f };
 }
 
-/* Curl of one hand, 0 open to 1 closed, from its world points. */
-const CURL_FINGERS = [[5, 6, 8], [9, 10, 12], [13, 14, 16], [17, 18, 20]];
-function angleAt(a, b, c) {
-  const u = sub(a, b), v = sub(c, b), n = Math.hypot(...u) * Math.hypot(...v);
-  return n ? (Math.acos(Math.max(-1, Math.min(1, dot(u, v) / n))) * 180) / Math.PI : 180;
-}
-export function curlOf(w, cfg = CONFIG) {
-  const a = CURL_FINGERS.reduce((s, [m, p, t]) => s + angleAt(w[m], w[p], w[t]), 0) / CURL_FINGERS.length;
-  return Math.max(0, Math.min(1, (cfg.curl.openDeg - a) / (cfg.curl.openDeg - cfg.curl.closedDeg)));
+/* Openness of one hand, from its world points: the mean distance from
+   the four fingertips to the thumb tip, over wrist to middle MCP. About
+   0.3 for fingers closed on the thumb, 1.5 for an open hand. */
+export function openness(w) {
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  return [8, 12, 16, 20].reduce((s, t) => s + d(w[t], w[4]), 0) / 4 / (d(w[MID_MCP], w[WRIST]) || 1);
 }
 
-/* Per hand, left to right: curl and where its centre is from the face
-   centre, in face widths; or why the frame does not count. */
-export function curls(frame, cfg = CONFIG) {
-  const v = view(frame);
-  if (!v.ok) return v;
-  return { ok: true, hands: v.hands.map((h) => { const p = handPlace(h.lm, v.face, v.aspect); return { curl: curlOf(h.w, cfg), x: p[2], y: p[3] }; }) };
+/* The hands only, left to right by screen x: their openness, or why the
+   frame does not count. */
+export function opennessOf(frame) {
+  const L = (frame && frame.landmarks) || [], W = (frame && frame.worldLandmarks) || [];
+  if (L.length !== 2 || W.length !== 2) return { ok: false, why: L.length === 1 ? "1 hand" : L.length ? `${L.length} hands` : "no hands" };
+  const cx = (lm) => lm.reduce((a, p) => a + p.x, 0);
+  const order = cx(L[0]) <= cx(L[1]) ? [0, 1] : [1, 0];
+  return { ok: true, open: order.map((i) => openness(W[i])) };
 }
 
 /* The same frame seen in a mirror: the hands swap sides, each hand's
@@ -224,12 +223,12 @@ export function cycles(samples, amp) {
   return out;
 }
 
-/* Is a hand inside a gesture's placement box? */
-const inBox = (h, box) => Math.abs(h.x) <= box.x && h.y >= box.yMin && h.y <= box.yMax;
-
-/* The motion gestures of a library, followed frame by frame. step(frame,
-   t) returns { active: id|null, status } where status is the tuning line:
-   "🦝 cycles 1/2 · swing 0.31 / 0.20", or why the frame does not count. */
+/* The motion gestures of a library, followed frame by frame. A motion
+   matches when each hand completes at least its cycles of open, closed,
+   open within the window, each swing at least minAmplitude; that is all.
+   Shown at once, kept while either hand still moves by minAmplitude within
+   keepMs. step(frame, t) returns { active: id|null, status }, the status
+   being the tuning line: "🦝 swings L 1/2 · R 2/2", or "1 hand". */
 export function motionTracker(gestures, cfg = CONFIG) {
   const G = gestures.filter((g) => g.kind === "motion").map((g) => ({ ...cfg.motion.defaults, ...g }));
   const st = new Map(G.map((g) => [g.id, { buf: [[], []], ema: [null, null], lastT: -Infinity, on: false }]));
@@ -238,34 +237,27 @@ export function motionTracker(gestures, cfg = CONFIG) {
   return {
     kinds: G.length,
     step(frame, t) {
-      const x = curls(frame, cfg);
+      const x = opennessOf(frame);
       let active = null, status = "";
       for (const g of G) {
         const s = st.get(g.id);
         if (t - s.lastT > cfg.graceMs) clear(s);
-        let why = x.ok ? "" : x.why;
-        if (x.ok && !x.hands.every((h) => inBox(h, g.placement))) why = "hands away from face";
-        if (!why) {
-          const a = s.lastT > -Infinity ? 1 - Math.exp(-(t - s.lastT) / cfg.curl.smoothMs) : 1;
+        if (x.ok) {
+          const a = s.lastT > -Infinity ? 1 - Math.exp(-(t - s.lastT) / cfg.motion.smoothMs) : 1;
           s.lastT = t;
-          x.hands.forEach((h, i) => {
-            s.ema[i] = s.ema[i] === null ? h.curl : s.ema[i] + a * (h.curl - s.ema[i]);
+          /* Closedness, so that a cycle reads open, closed, open. */
+          x.open.forEach((o, i) => {
+            s.ema[i] = s.ema[i] === null ? -o : s.ema[i] + a * (-o - s.ema[i]);
             s.buf[i].push({ t, v: s.ema[i] });
             while (s.buf[i].length && s.buf[i][0].t < t - g.window) s.buf[i].shift();
           });
         }
         const cyc = s.buf.map((b) => cycles(b, g.minAmplitude));
-        const n = Math.min(...cyc.map((c) => c.length));
-        let inStep = n >= g.cycles;
-        for (let k = 1; inStep && k <= g.cycles; k++) inStep = Math.abs(cyc[0][cyc[0].length - k].peakT - cyc[1][cyc[1].length - k].peakT) <= cfg.motion.inStepMs;
-        /* On: the cycles just counted. Kept: while a hand still opens and
-           closes, so a slow kneading pace does not blink it off. */
         const newest = Math.max(-Infinity, ...cyc.flat().map((c) => c.t));
         if (s.on) s.on = s.buf.some((b) => range(b, t - cfg.motion.keepMs) >= g.minAmplitude);
-        else s.on = inStep && t - newest <= cfg.motion.keepMs;
+        else s.on = cyc.every((c) => c.length >= g.cycles) && t - newest <= cfg.motion.keepMs;
         if (!active && s.on) active = g.id;
-        const swing = Math.min(...s.buf.map((b) => (b.length ? Math.max(...b.map((p) => p.v)) - Math.min(...b.map((p) => p.v)) : 0)));
-        if (!status) status = why || `${g.emoji} cycles ${n}/${g.cycles} · swing ${swing.toFixed(2)} / ${g.minAmplitude.toFixed(2)}`;
+        if (!status) status = x.ok ? `${g.emoji} swings L ${Math.min(cyc[0].length, g.cycles)}/${g.cycles} · R ${Math.min(cyc[1].length, g.cycles)}/${g.cycles}` : x.why;
       }
       return { active, status };
     },
@@ -274,31 +266,28 @@ export function motionTracker(gestures, cfg = CONFIG) {
 }
 
 /* Enrolling a motion: clips is a list of [{ t, frame }] lists. It measures
-   every cycle at a small probe swing, sets minAmplitude to half the median
-   swing, counts the cycles again at that, and takes the placement box from
-   where the hands were, widened. Smoothing as on the page. */
+   every swing at a small probe size, sets minAmplitude to ampShare of the
+   median swing, and counts the swings again at that. Smoothing as on the
+   page. */
 export function enrollMotion({ clips }, cfg = CONFIG) {
   const per = clips.map((frames) => {
-    const sig = [[], []], pos = [];
+    const sig = [[], []];
     let ema = [null, null], last = null, valid = 0;
     for (const { t, frame } of frames) {
-      const x = curls(frame, cfg);
+      const x = opennessOf(frame);
       if (!x.ok) { if (last !== null && t - last > cfg.graceMs) ema = [null, null]; continue; }
-      const a = last === null ? 1 : 1 - Math.exp(-(t - last) / cfg.curl.smoothMs);
+      const a = last === null ? 1 : 1 - Math.exp(-(t - last) / cfg.motion.smoothMs);
       last = t; valid++;
-      x.hands.forEach((h, i) => { ema[i] = ema[i] === null ? h.curl : ema[i] + a * (h.curl - ema[i]); sig[i].push({ t, v: ema[i] }); pos.push(h); });
+      x.open.forEach((o, i) => { ema[i] = ema[i] === null ? -o : ema[i] + a * (-o - ema[i]); sig[i].push({ t, v: ema[i] }); });
     }
-    return { frames: frames.length, valid, sig, pos, probe: sig.map((s) => cycles(s, cfg.motion.probeAmp)) };
+    return { frames: frames.length, valid, sig, probe: sig.map((s) => cycles(s, cfg.motion.probeAmp)) };
   });
   const swings = per.flatMap((p) => p.probe.flat().map((c) => c.swing)).sort((a, b) => a - b);
-  if (!swings.length) return { error: "no open-close cycle found in any clip", per };
+  if (!swings.length) return { error: "no open-close swing found in any clip", per };
   const median = swings[Math.floor(swings.length / 2)];
-  const minAmplitude = median / 2;
+  const minAmplitude = median * cfg.motion.ampShare;
   per.forEach((p) => { p.cycles = p.sig.map((s) => cycles(s, minAmplitude)); });
-  const P = per.flatMap((p) => p.pos);
-  const w = cfg.motion.widen, xs = Math.max(...P.map((h) => Math.abs(h.x))), y0 = Math.min(...P.map((h) => h.y)), y1 = Math.max(...P.map((h) => h.y));
-  const placement = { x: xs * (1 + w), yMin: y0 - ((y1 - y0) * w) / 2, yMax: y1 + ((y1 - y0) * w) / 2 };
-  return { minAmplitude, median, swings, placement, per };
+  return { minAmplitude, median, swings, per };
 }
 
 /* ---- enrolling: pure, so the tests can enroll from fixtures ----

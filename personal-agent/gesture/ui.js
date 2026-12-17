@@ -9,7 +9,8 @@
  * no session (401) it stays hidden.
  *
  * While the tab is open the front camera runs, mirrored, and every frame
- * goes through HandLandmarker and FaceDetector in this browser only: no
+ * goes through HandLandmarker (and FaceDetector, only when a pose gesture
+ * is enrolled) in this browser only: no
  * frame is uploaded or stored. Leaving the tab, or the page going hidden,
  * stops every track. Each frame is matched against the gestures listed in
  * gestures/index.json, each learned from a clip by
@@ -127,7 +128,8 @@ addEventListener("pagehide", stop);
 /* ---- the models and the gestures: loaded once, on first open ----
    window.__gestureLoader and window.__gestureLibrary, when a test sets
    them, stand in for the CDN and for gestures/. */
-async function loadModels() {
+/* The face model only when a pose gesture needs it: motions read the hands alone. */
+async function loadModels({ faces: needFaces }) {
   const { FilesetResolver, HandLandmarker, FaceDetector } = await import(CONFIG.vision + "/vision_bundle.mjs");
   const files = await FilesetResolver.forVisionTasks(CONFIG.vision + "/wasm");
   const make = async (K, o) => {
@@ -136,7 +138,7 @@ async function loadModels() {
   };
   return {
     hands: await make(HandLandmarker, { baseOptions: { modelAssetPath: CONFIG.handModel }, runningMode: "VIDEO", numHands: CONFIG.numHands }),
-    faces: await make(FaceDetector, { baseOptions: { modelAssetPath: CONFIG.faceModel }, runningMode: "VIDEO" })
+    faces: needFaces ? await make(FaceDetector, { baseOptions: { modelAssetPath: CONFIG.faceModel }, runningMode: "VIDEO" }) : null
   };
 }
 async function loadLibrary() {
@@ -146,8 +148,11 @@ async function loadLibrary() {
   return all.map((g) => ({ ...g, image: "/gesture/" + g.image }));
 }
 let modelsP = null;
-const ready = () => modelsP || (modelsP = Promise.all([(window.__gestureLoader || loadModels)(), window.__gestureLibrary ? Promise.resolve(window.__gestureLibrary) : loadLibrary()])
-  .then(([models, library]) => ({ models, library })).catch((e) => { modelsP = null; throw e; }));
+const ready = () => modelsP || (modelsP = (window.__gestureLibrary ? Promise.resolve(window.__gestureLibrary) : loadLibrary())
+  .then(async (library) => {
+    const faces = library.some((g) => (g.kind || "pose") === "pose");
+    return { models: await (window.__gestureLoader || loadModels)({ faces }), library, faces };
+  }).catch((e) => { modelsP = null; throw e; }));
 
 /* ---- camera and loop ---- */
 let stream = null, run = 0, raf = 0, lastTs = -1, active = null, hideTimer = 0;
@@ -171,8 +176,8 @@ async function start() {
   stream = s;
   video.srcObject = s;
   video.play().catch(() => {});
-  let models, library;
-  try { ({ models, library } = await ready()); }
+  let models, library, needFaces;
+  try { ({ models, library, faces: needFaces } = await ready()); }
   catch (e) { if (me === run) say("hand model did not load"); return; }
   if (me !== run) return;
   const tick = () => {
@@ -185,7 +190,7 @@ async function start() {
     /* A detector that throws says so, rather than a silent "waiting". */
     let frame;
     try {
-      const h = models.hands.detectForVideo(video, t), f = models.faces.detectForVideo(video, t);
+      const h = models.hands.detectForVideo(video, t), f = needFaces && models.faces ? models.faces.detectForVideo(video, t) : { detections: [] };
       const W = video.videoWidth || 1, H = video.videoHeight || 1;
       frame = { aspect: H / W, landmarks: h.landmarks, worldLandmarks: h.worldLandmarks,
         faces: f.detections.map((d) => ({ x: d.boundingBox.originX / W, y: d.boundingBox.originY / H, w: d.boundingBox.width / W, h: d.boundingBox.height / H })) };
@@ -227,7 +232,7 @@ function show(p, c, m) {
     say(p.emoji + " detected");
   } else {
     if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, Math.max(0, CONFIG.lingerMs - (active.kind === "motion" ? CONFIG.motion.keepMs : CONFIG.graceMs)));
-    /* For tuning: a motion's "🦝 cycles 1/2 · swing 0.31 / 0.20", else the
+    /* For tuning: a motion's "🦝 swings L 1/2 · R 2/2", else the
        closest pose's "🐻 0.042 / 0.044", or why none counts. */
     say("waiting", m.status && (motion.kinds || !c.best) ? m.status : c.best ? `${c.best.g.emoji} ${c.best.d.toFixed(3)} / ${c.best.g.threshold.toFixed(3)}` : c.why);
   }

@@ -3,26 +3,21 @@
  "emoji": "🦝",
  "image": "raccoon_rose.jpg",
  "kind": "motion",
- "signal": "curl",
+ "signal": "openness",
  "hands": 2,
  "cycles": 2,
  "window": 2500,
- "minAmplitude": 0.1,
- "placement": {
-  "x": 1.17,
-  "yMin": 0.29,
-  "yMax": 0.94
- },
+ "minAmplitude": 0.38,
  "enrolled": {
   "from": [
    "raccoon_paws.mov"
   ],
-  "cycles": [
+  "swings": [
    [
     4,
-    5
+    3
    ]
   ],
-  "medianSwing": 0.21
+  "medianSwing": 0.94
  }
 }

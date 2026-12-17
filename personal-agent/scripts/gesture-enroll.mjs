@@ -3,8 +3,9 @@
  * A motion (open and close, open and close):
  *   node personal-agent/scripts/gesture-enroll.mjs --kind motion --id raccoon --emoji 🦝 \
  *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov [--video clip2.mov]
- * counts the curl cycles of each hand in each clip, sets minAmplitude to half
- * the median swing and the placement box from where the hands were.
+ * reads each hand's openness (fingertips to thumb tip) in each clip, counts
+ * its open-closed-open swings and sets minAmplitude to 40% of the median
+ * swing. Hands only: no face, no position.
  *
  * A pose (held still), the default kind:
  *   node personal-agent/scripts/gesture-enroll.mjs --id raccoon --emoji 🦝 \
@@ -121,19 +122,20 @@ if (kind === "motion") {
   for (const v of args.videos) { console.log(`reading ${v}`); clips.push(await framesOf(v)); }
   if (args.dump) writeFileSync(args.dump, JSON.stringify({ clips: clips.map((c) => c.frames) }));
   const r = enrollMotion({ clips: clips.map((c) => c.frames) });
-  r.per.forEach((p, i) => console.log(`${args.videos[i].split("/").pop()}: ${p.frames} frames, ${p.valid} with 2 hands and 1 face` +
-    (p.cycles ? `; cycles found: left hand ${p.cycles[0].length}, right hand ${p.cycles[1].length} (peaks ${p.cycles[0].map((c) => (c.peakT / 1000).toFixed(2) + "s").join(", ")} | ${p.cycles[1].map((c) => (c.peakT / 1000).toFixed(2) + "s").join(", ")})` : "")));
+  const r2 = (v) => Math.round(v * 100) / 100, sec = (c) => (c.t / 1000).toFixed(2) + "s";
+  r.per.forEach((p, i) => {
+    console.log(`${args.videos[i].split("/").pop()}: ${p.frames} frames, ${p.valid} with 2 hands`);
+    if (p.cycles) ["left", "right"].forEach((h, k) => console.log(`  ${h} hand: ${p.cycles[k].length} swings (${p.cycles[k].map((c) => `${r2(c.swing)} ending ${sec(c)}`).join(", ")})`));
+  });
   if (r.error) fail("not enrolled: " + r.error);
-  const r2 = (v) => Math.round(v * 100) / 100;
-  console.log(`swing measured: ${r.swings.length} swings, ${r2(r.swings[0])} to ${r2(r.swings[r.swings.length - 1])}, median ${r2(r.median)}`);
-  console.log(`chosen: minAmplitude ${r2(r.minAmplitude)}; placement: hands within ${r2(r.placement.x)} face widths of the face centre, ${r2(r.placement.yMin)} to ${r2(r.placement.yMax)} face widths below it`);
+  console.log(`swing sizes measured: ${r.swings.map(r2).join(", ")}; median ${r2(r.median)}`);
+  console.log(`chosen: minAmplitude ${r2(r.minAmplitude)} (${Math.round(CONFIG.motion.ampShare * 100)}% of the median)`);
   const few = r.per.filter((p) => Math.min(...p.cycles.map((c) => c.length)) < CONFIG.motion.defaults.cycles);
-  if (few.length) console.log(`note: ${few.length} clip(s) show fewer than ${CONFIG.motion.defaults.cycles} cycles in a hand at that swing`);
+  if (few.length) console.log(`note: ${few.length} clip(s) show fewer than ${CONFIG.motion.defaults.cycles} swings in a hand at that size`);
   if (args.dry) { console.log("--dry: nothing written"); process.exit(0); }
   const index = existsSync(join(LIB, "index.json")) ? JSON.parse(readFileSync(join(LIB, "index.json"), "utf8")) : [];
   const g = { id: args.id, emoji: args.emoji, image: args.image, kind: "motion", ...CONFIG.motion.defaults, minAmplitude: r2(r.minAmplitude),
-    placement: { x: r2(r.placement.x), yMin: r2(r.placement.yMin), yMax: r2(r.placement.yMax) },
-    enrolled: { from: args.videos.map((v) => v.split("/").pop()), cycles: r.per.map((p) => p.cycles.map((c) => c.length)), medianSwing: r2(r.median) } };
+    enrolled: { from: args.videos.map((v) => v.split("/").pop()), swings: r.per.map((p) => p.cycles.map((c) => c.length)), medianSwing: r2(r.median) } };
   writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g, null, 1) + "\n");
   if (!index.includes(`${args.id}.json`)) index.push(`${args.id}.json`);
   writeFileSync(join(LIB, "index.json"), JSON.stringify(index, null, 1) + "\n");

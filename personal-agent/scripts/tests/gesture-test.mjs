@@ -13,7 +13,8 @@
    no CDN: getUserMedia gives a canvas stream, and window.__gestureLoader
    stands in for HandLandmarker and FaceDetector. */
 import { launch } from "../cdp.mjs";
-import { rmSync, readFileSync } from "node:fs";
+import { rmSync, readFileSync, existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { enroll } from "../../gesture/features.js";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
@@ -70,14 +71,16 @@ try{
  check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&getComputedStyle(m.querySelector('.gs-stage')).backgroundColor==='rgba(0, 0, 0, 0)'&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
  // ---- the raccoon, a motion, on recorded frames (30 a second, as recorded) ----
- const MOT=/^🦝 cycles \d+\/2 · swing \d\.\d\d \/ 0\.10$/;
+ const MOT=/^🦝 swings L \d\/2 · R \d\/2$/;
+ /* The motion moved about the frame, and with no face in view: hands only. */
+ await ev(p,`__FR.noFaceMotion=__FR.motion.map(f=>({...f,faces:[]}));__FR.lowMotion=__FR.motion.map(f=>({...f,faces:[],landmarks:f.landmarks.map(h=>h.map(q=>({...q,y:q.y+0.3})))}));true`);
  let s=await onNow(p);
  const watch=async(ms)=>{const out=[];for(let k=0;k<ms/100;k++){await wait(100);out.push(await onNow(p))}return out};
  await ev(p,`__everOn=false;__frame='motion';true`);
  let w=await watch(2200);
  const firstOn=w.findIndex(x=>x.on);
  check("both hands opening and closing twice by the face: the image, and 🦝 detected",firstOn>=0&&w.at(-1).on&&w.at(-1).status==="🦝 detected",w.map(x=>x.status+' '+x.why));
- check("shown once the 2nd cycle completes, before 2.2s, with the cycles counting up before it",firstOn>3&&w.slice(0,firstOn).some(x=>/cycles 1\/2/.test(x.why))&&!w.slice(0,firstOn).some(x=>x.on),w.map(x=>x.why));
+ check("shown once the 2nd swing completes, before 2.2s, the swings counting up before it",firstOn>3&&w.slice(0,firstOn).some(x=>/L 1\/2|R 1\/2/.test(x.why))&&!w.slice(0,firstOn).some(x=>x.on),w.map(x=>x.why));
  for(let k=0;k<10&&(s=await onNow(p)).op<1;k++)await wait(50);
  check("faded in, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
  w=await watch(3000);
@@ -86,7 +89,7 @@ try{
  w=await watch(2400);
  const offAt=w.findIndex(x=>!x.on);
  check("the motion stops, hands still by the face: it fades about 1.5s after",offAt>=11&&offAt<=22&&!w.at(-1).on&&w.at(-1).op===0,w.map(x=>x.on?1:0).join(''));
- check("then the status line shows cycles and swing",MOT.test(w.at(-1).why)&&w.at(-1).status==="waiting",w.at(-1));
+ check("then the status line shows the swings per hand, nothing about a face",MOT.test(w.at(-1).why)&&w.at(-1).status==="waiting",w.at(-1));
  const calls0=await ev(p,`__ts.length`);
  for(const n of ["second","third"]){
   await ev(p,`__everOn=false;__frame='motion';true`);w=await watch(2200);
@@ -95,7 +98,12 @@ try{
   check(`and fades again after the ${n}`,!(await onNow(p)).on);
  }
  check("the loop kept running throughout, timestamps strictly increasing",await ev(p,`__ts.length`)>calls0+60&&await ev(p,`__ts.every((t,i)=>!i||t>__ts[i-1])`));
- for(const [k,name,why] of [["onehand","one hand opening and closing, the other still (recorded, one hand held)",MOT],["still","both hands held still, closed (recorded)",MOT],["open","both hands held still, open (recorded)",MOT],["far","opening and closing far from the face (recorded, moved out)",/^hands away from face$/],["noface","no face (recorded, face taken away)",/^no face$/],["one","one hand (recorded)",/^1 hand$/]]){
+ for(const [k,name] of [["far","with the hands far out to the sides (recorded, moved out)"],["noFaceMotion","with no face in view (recorded, face taken away)"],["lowMotion","with the hands low in the frame and no face (recorded, moved down)"]]){
+  await ev(p,`__everOn=false;__frame='${k}';true`);w=await watch(2400);
+  check(`triggers ${name}`,w.some(x=>x.on),w.map(x=>x.why));
+  await ev(p,`__frame='none';true`);await wait(2400);
+ }
+ for(const [k,name,why] of [["onehand","one hand opening and closing, the other held open (recorded, one hand held)",MOT],["still","both hands held still, closed (recorded)",MOT],["open","both hands held still, open (recorded)",MOT],["one","one hand in view (recorded)",/^1 hand$/],["none","no hands",/^no hands$/]]){
   await ev(p,`__everOn=false;__frame='${k}';true`);w=await watch(3000);
   check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&w.every(x=>x.status==="waiting")&&why.test(w.at(-1).why),w.at(-1));
  }
@@ -162,7 +170,7 @@ try{
 
  // ---- a pose gesture still works as in Step 83, beside the motion ----
  const FX=JSON.parse(FRAMES), raccoon=JSON.parse(readFileSync(new URL("../../gesture/gestures/raccoon.json",import.meta.url),"utf8"));
- check("the shipped raccoon is a motion",raccoon.kind==="motion"&&raccoon.signal==="curl"&&raccoon.hands===2&&raccoon.cycles===2&&raccoon.window===2500&&raccoon.minAmplitude>0&&raccoon.placement&&!raccoon.templates,raccoon);
+ check("the shipped raccoon is a motion",raccoon.kind==="motion"&&raccoon.signal==="openness"&&raccoon.hands===2&&raccoon.cycles===2&&raccoon.window===2500&&raccoon.minAmplitude>0&&!raccoon.placement&&!raccoon.templates,raccoon);
  const dseq=[...FX.open.slice(0,8),...FX.fists,...FX.open.slice(8,16)].map((frame,i)=>({t:Math.round(i*1000/30),frame}));
  const dummy=enroll({frames:dseq,others:raccoon.templates||[]});
  check("a pose (two fists) enrolls from its fixtures",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
@@ -184,6 +192,38 @@ try{
  await ev(p,`__frame='none';true`);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
  check("no page errors with both kinds",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
+
+ // ---- the recorded clip through the page's own pipeline: the real camera
+ // path (getUserMedia), ui.js, the shipped library, MediaPipe from the CDN.
+ // Only when the clip is on this machine (it is not committed). ----
+ const CLIP=new URL("../../import/gesture/raccoon_paws.mov",import.meta.url).pathname;
+ if(existsSync(CLIP)){
+  const webm=SP+"/raccoon_paws.webm";
+  execFileSync("ffmpeg",["-v","error","-y","-i",CLIP,"-an","-vf","scale=960:-2","-c:v","libvpx-vp9","-b:v","2M","-deadline","realtime",webm]);
+  const b64=readFileSync(webm).toString("base64");
+  await p.goto(`${B}/`);await wait(1800);
+  await ev(p,`(async()=>{window.__errs=[];addEventListener('error',e=>__errs.push(e.message||''),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
+   const bin=Uint8Array.from(atob(${JSON.stringify(b64)}),c=>c.charCodeAt(0));
+   const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(new Blob([bin],{type:'video/webm'}));
+   await new Promise(r=>v.addEventListener('canplay',r,{once:true}));window.__clip=v;window.__shows=[];window.__tracks=[];
+   new MutationObserver(()=>{const on=!!document.querySelector('.gs-img.on');if(on!==window.__lastOn){window.__lastOn=on;__shows.push([on,+v.currentTime.toFixed(2)])}}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
+   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{v.currentTime=0;await v.play();const st=v.captureStream();st.getTracks().forEach(t=>__tracks.push(t));return st}}});
+   return true})()`);
+  /* Once to load the models from the CDN, then again from the clip's start. */
+  await p.clickOn('[data-gesture]');
+  for(let k=0;k<120&&!(await ev(p,`/swings|hand/.test(document.querySelector('.gs-why').textContent)||document.querySelector('.gs-state').textContent!=='waiting'`));k++)await wait(250);
+  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(400);
+  await ev(p,`__shows=[];__lastOn=false;__clip.pause();true`);
+  await p.clickOn('[data-gesture]');
+  for(let k=0;k<40&&!(await ev(p,`__clip.ended`));k++)await wait(250);
+  await wait(300);
+  const shows=await ev(p,`__shows`), errs=await ev(p,`__errs`);
+  console.log("clip: raccoon_paws.mov through the page's own pipeline: image on/off at clip seconds "+JSON.stringify(shows));
+  check("the recorded clip, through the page's own pipeline, shows the raccoon",shows.some(([on])=>on),{shows,errs,status:await onNow(p)});
+  const models=await ev(p,`performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\\.(task|tflite)$/.test(u))`);
+  check("only the hand model is loaded, no face model, for a library of motions",models.length===1&&/hand_landmarker/.test(models[0]),models);
+  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ } else console.log("clip: personal-agent/import/gesture/raccoon_paws.mov is not here: the pipeline check is skipped");
 
  // ---- Alex ----
  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(2200);
