@@ -1,9 +1,11 @@
 /* Builds frames.json, the gesture suite's landmark fixtures, from a dump
- * of raccoon_paws.mov written by the enroll script:
+ * of raccoon_paws.mov and one of cat_paws.mov, written by the enroll script:
  *
  *   node personal-agent/scripts/gesture-enroll.mjs --id raccoon --video \
  *     personal-agent/import/gesture/raccoon_paws.mov --dry --dump /tmp/raw.json
- *   node personal-agent/scripts/tests/fixtures/gesture/make.mjs /tmp/raw.json
+ *   node personal-agent/scripts/gesture-enroll.mjs --kind motion --id cat --video \
+ *     personal-agent/import/gesture/cat_paws.mov --dry --dump /tmp/cat.json
+ *   node personal-agent/scripts/tests/fixtures/gesture/make.mjs /tmp/raw.json /tmp/cat.json
  *
  * What each fixture is:
  *   held    recorded: the held paws, frames 91-103 (the part enrolled)
@@ -21,11 +23,17 @@
  *   motion  recorded: both hands opening and closing by the face, frames 44-131
  *   onehand derived:  the motion with the right hand held open (frame 82's)
  *   far     derived:  the motion, each hand moved 1.3 face widths out from the face
+ *   cat     recorded: cat_paws.mov, frames 90-239 (3-8s): palms to the camera,
+ *           fingers folding down at the knuckles and up again
+ *   catStill recorded: cat_paws.mov frames 36-40 and back to 37: both palms
+ *           to the camera, fingers spread and upright, held still
+ *   catOneHand derived: the cat, with the right hand held still (frame 36's)
  * Each fixture plays at 30 frames a second, as recorded.
  * The clip itself stays out of the repo; these are points, not pictures.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 const D = JSON.parse(readFileSync(process.argv[2], "utf8")).clip.map((x) => x.frame);
+const K = JSON.parse(readFileSync(process.argv[3], "utf8")).clips[0].map((x) => x.frame);
 const R = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const C = (o) => JSON.parse(JSON.stringify(o));
 const r4 = (v) => Math.round(v * 1e4) / 1e4;
@@ -98,7 +106,7 @@ const heart = made(D[82], [55, 60, 30], null, (f) => {
 
 const held = R(91, 103).map((i) => D[i]);
 const out = {
-  note: "See make.mjs: recorded, derived and made fixtures, from raccoon_paws.mov (Dec 16, not committed).",
+  note: "See make.mjs: recorded, derived and made fixtures, from raccoon_paws.mov and cat_paws.mov (Dec 16, not committed).",
   held: held.map(clean),
   still: [...R(96, 100), ...R(97, 99).reverse()].map((i) => clean(D[i])),
   unseen: R(68, 74).map((i) => clean(D[i])),
@@ -112,6 +120,9 @@ const out = {
   motion: R(44, 131).map((i) => clean(D[i])),
   onehand: R(44, 131).map((i) => { const g = C(D[i]), [, r] = side(g), [, r0] = side(D[82]); g.worldLandmarks[r] = C(D[82].worldLandmarks[r0]); g.landmarks[r] = C(D[82].landmarks[r0]); return clean(g); }),
   far: R(44, 131).map((i) => { const g = C(D[i]), [l, r] = side(g); shift(g, l, -1.3, 0); shift(g, r, 1.3, 0); return clean(g); }),
+  cat: R(90, 239).map((i) => clean(K[i])),
+  catStill: [...R(36, 40), ...R(37, 39).reverse()].map((i) => clean(K[i])),
+  catOneHand: R(90, 239).map((i) => { const g = C(K[i]); if (g.landmarks.length !== 2) return clean(g); const [, r] = side(g), [, r0] = side(K[36]); g.worldLandmarks[r] = C(K[36].worldLandmarks[r0]); g.landmarks[r] = C(K[36].landmarks[r0]); return clean(g); }),
   none: [{ aspect: r4(D[0].aspect), landmarks: [], worldLandmarks: [], faces: D[20].faces.map((b) => ({ x: r4(b.x), y: r4(b.y), w: r4(b.w), h: r4(b.h) })) }]
 };
 writeFileSync(new URL("./frames.json", import.meta.url), JSON.stringify(out));

@@ -2,10 +2,16 @@
  *
  * A motion (open and close, open and close):
  *   node personal-agent/scripts/gesture-enroll.mjs --kind motion --id raccoon --emoji 🦝 \
- *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov [--video clip2.mov]
- * reads each hand's openness (fingertips to thumb tip) in each clip, counts
- * its open-closed-open swings and sets minAmplitude to 40% of the median
- * swing. Hands only: no face, no position.
+ *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov [--video clip2.mov] [--from 3]
+ * reads each hand's openness (fingertips to thumb tip) and fold (fingertips
+ * to wrist) in each clip, keeps the one that swings most, counts its
+ * open-closed-open swings and sets minAmplitude to 40% of the median
+ * swing. Then the direction (wrist to middle MCP): the bound on its angle
+ * from up or its depth that best tells this clip from the other enrolled
+ * motions' clips, from the direction trace each gesture's file keeps. So
+ * enrolling one motion can call for re-enrolling another, to set its own
+ * direction against the new one. --from (seconds) skips the clip's start.
+ * Hands only: no face, no position.
  *
  * A pose (held still), the default kind:
  *   node personal-agent/scripts/gesture-enroll.mjs --id raccoon --emoji 🦝 \
@@ -118,25 +124,42 @@ async function framesOf(video, cut = []) {
 
 /* ---- enroll a motion ---- */
 if (kind === "motion") {
+  if (args.from !== undefined && !(+args.from >= 0)) fail("--from: seconds");
+  const from = args.from !== undefined ? +args.from * 1000 : 0;
   const clips = [];
-  for (const v of args.videos) { console.log(`reading ${v}`); clips.push(await framesOf(v)); }
+  for (const v of args.videos) { console.log(`reading ${v}` + (from ? ` from ${args.from}s` : "")); const c = await framesOf(v); clips.push({ ...c, frames: c.frames.filter((x) => x.t >= from) }); }
   if (args.dump) writeFileSync(args.dump, JSON.stringify({ clips: clips.map((c) => c.frames) }));
-  const r = enrollMotion({ clips: clips.map((c) => c.frames) });
+  const index = existsSync(join(LIB, "index.json")) ? JSON.parse(readFileSync(join(LIB, "index.json"), "utf8")) : [];
+  const others = index.filter((f) => f !== `${args.id}.json`).map((f) => JSON.parse(readFileSync(join(LIB, f), "utf8")))
+    .filter((g) => g.kind === "motion" && g.enrolled && g.enrolled.trace).map((g) => ({ id: g.id, emoji: g.emoji, from: g.enrolled.from, trace: g.enrolled.trace }));
+  const r = enrollMotion({ clips: clips.map((c) => c.frames), others });
   const r2 = (v) => Math.round(v * 100) / 100, sec = (c) => (c.t / 1000).toFixed(2) + "s";
+  console.log(`median swing per signal: ${Object.entries(r.medians).map(([k, v]) => `${k} ${r2(v)}`).join(", ")}; chosen signal: ${r.signal}`);
   r.per.forEach((p, i) => {
     console.log(`${args.videos[i].split("/").pop()}: ${p.frames} frames, ${p.valid} with 2 hands`);
-    if (p.cycles) ["left", "right"].forEach((h, k) => console.log(`  ${h} hand: ${p.cycles[k].length} swings (${p.cycles[k].map((c) => `${r2(c.swing)} ending ${sec(c)}`).join(", ")})`));
+    if (p.cycles) ["left", "right"].forEach((h, k) => console.log(`  ${h} hand: ${p.cycles[k].length} swings of ${r.signal} (${p.cycles[k].map((c) => `${r2(c.swing)} ending ${sec(c)}`).join(", ")})`));
   });
-  if (r.error) fail("not enrolled: " + r.error);
+  if (r.error && !r.per[0].cycles) fail("not enrolled: " + r.error);
   console.log(`swing sizes measured: ${r.swings.map(r2).join(", ")}; median ${r2(r.median)}`);
-  console.log(`chosen: minAmplitude ${r2(r.minAmplitude)} (${Math.round(CONFIG.motion.ampShare * 100)}% of the median)`);
+  console.log(`chosen: signal ${r.signal}, minAmplitude ${r2(r.minAmplitude)} (${Math.round(CONFIG.motion.ampShare * 100)}% of the median)`);
   const few = r.per.filter((p) => Math.min(...p.cycles.map((c) => c.length)) < CONFIG.motion.defaults.cycles);
   if (few.length) console.log(`note: ${few.length} clip(s) show fewer than ${CONFIG.motion.defaults.cycles} swings in a hand at that size`);
+  /* Direction values, this clip and the others', per hand: p5 / median / p95. */
+  const q = (a) => { const s = [...a].sort((x, y) => x - y), at = (p) => s[Math.floor(p * (s.length - 1))]; return `${r2(at(0.05))} / ${r2(at(0.5))} / ${r2(at(0.95))}`; };
+  const dirLine = (name, tr) => console.log(`direction, ${name} (${tr.length} frames; p5 / median / p95): angle from up L ${q(tr.map((x) => x[1]))}°, R ${q(tr.map((x) => x[3]))}°; depth L ${q(tr.map((x) => x[2]))}, R ${q(tr.map((x) => x[4]))}`);
+  r.traces.forEach((tr, i) => dirLine(`${args.emoji || args.id} ${args.videos[i].split("/").pop()}`, tr));
+  others.forEach((o) => dirLine(`${o.emoji} ${[].concat(o.from).join(", ")}`, o.trace));
+  if (!others.length) console.log("direction: no other motion with a trace to tell it from; no direction condition");
+  else if (r.dirPick) {
+    const [k] = Object.keys(r.dirPick.cond);
+    console.log(`direction chosen: ${k} ${r.dirPick.cond[k]}: passes on ≥ ${Math.round(r.dirPick.ownMin * 100)}% of frames at each of its ${r.triggers} trigger moments, ≤ ${Math.round(r.dirPick.otherMax * 100)}% in any window of ${r.dirPick.byOther.map((b) => `${b.id} (${Math.round(b.max * 100)}%)`).join(", ")}; needs ${Math.round(r.direction.share * 100)}%`);
+  }
+  if (r.error) fail("not enrolled: " + r.error);
   if (args.dry) { console.log("--dry: nothing written"); process.exit(0); }
-  const index = existsSync(join(LIB, "index.json")) ? JSON.parse(readFileSync(join(LIB, "index.json"), "utf8")) : [];
-  const g = { id: args.id, emoji: args.emoji, image: args.image, kind: "motion", ...CONFIG.motion.defaults, minAmplitude: r2(r.minAmplitude),
-    enrolled: { from: args.videos.map((v) => v.split("/").pop()), swings: r.per.map((p) => p.cycles.map((c) => c.length)), medianSwing: r2(r.median) } };
-  writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g, null, 1) + "\n");
+  const g = { id: args.id, emoji: args.emoji, image: args.image, kind: "motion", ...CONFIG.motion.defaults, signal: r.signal, minAmplitude: r2(r.minAmplitude), ...(r.direction ? { direction: r.direction } : {}),
+    enrolled: { from: args.videos.map((v) => v.split("/").pop() + (from ? ` from ${args.from}s` : "")), swings: r.per.map((p) => p.cycles.map((c) => c.length)), medianSwing: r2(r.median),
+      medians: Object.fromEntries(Object.entries(r.medians).map(([k, v]) => [k, r2(v)])), trace: r.traces.flat() } };
+  writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g, null, 1).replace(/\[\n\s+(-?[\d.]+),\n\s+(-?[\d.]+),\n\s+(-?[\d.]+),\n\s+(-?[\d.]+),\n\s+(-?[\d.]+)\n\s+\]/g, "[$1,$2,$3,$4,$5]") + "\n");
   if (!index.includes(`${args.id}.json`)) index.push(`${args.id}.json`);
   writeFileSync(join(LIB, "index.json"), JSON.stringify(index, null, 1) + "\n");
   console.log(`wrote personal-agent/gesture/gestures/${args.id}.json`);

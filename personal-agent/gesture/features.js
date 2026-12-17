@@ -12,9 +12,17 @@
  * Two kinds of gesture (gestures/<id>.json, "kind"):
  *   pose:   a held shape, matched against templates (features below);
  *   motion: a movement, counted in swings of a signal, from the hands
- *           only: no face, no position. The one signal so far is
- *           openness: per hand, the mean distance from the index, middle,
- *           ring and pinky tips to the thumb tip, over wrist to middle MCP.
+ *           only: no face, no position. Two signals, per hand, each over
+ *           wrist to middle MCP; a gesture's file names the one that swings
+ *           most in its own clip:
+ *             openness: the mean distance from the index, middle, ring and
+ *                       pinky tips to the thumb tip;
+ *             fold:     the mean distance from those four tips to the wrist.
+ *           And a direction condition, set by enroll so that gestures that
+ *           open and close alike are told apart: the wrist to middle-MCP
+ *           unit vector, its angle from straight up in the image and its
+ *           depth part (toward or away from the camera), must pass on a
+ *           share of the frames in the window.
  *
  * It counts only with exactly 2 hands and 1 face. Its features, per hand,
  * left to right by screen x:
@@ -59,6 +67,7 @@ export const CONFIG = {
     keepMs: 1000,       // shown from a swing this recent; then kept while a hand moved by minAmplitude within this long
     probeAmp: 0.15,     // enrolling: the swing that counts while measuring
     ampShare: 0.4,      // enrolling: minAmplitude, as a share of the median swing
+    otherSpanMs: 1000,  // enrolling: another gesture's windows count from this long on
     defaults: { signal: "openness", hands: 2, cycles: 2, window: 2500 }
   }
 };
@@ -121,14 +130,47 @@ export function openness(w) {
   return [8, 12, 16, 20].reduce((s, t) => s + d(w[t], w[4]), 0) / 4 / (d(w[MID_MCP], w[WRIST]) || 1);
 }
 
-/* The hands only, left to right by screen x: their openness, or why the
-   frame does not count. */
-export function opennessOf(frame) {
+/* Fold of one hand, from its world points: the mean distance from the
+   four fingertips to the wrist, over wrist to middle MCP. About 1.7 for
+   fingers straight, 0.7 for fingers folded down at the knuckles. */
+export function fold(w) {
+  const d = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  return [8, 12, 16, 20].reduce((s, t) => s + d(w[t], w[WRIST]), 0) / 4 / (d(w[MID_MCP], w[WRIST]) || 1);
+}
+export const SIGNALS = { openness, fold };
+
+/* Direction of one hand: the wrist to middle-MCP unit vector, from world
+   points (y down, z depth). angle: degrees from straight up in the image;
+   depth: its depth part, 0 in the image plane, 1 straight at the camera
+   or away. */
+export function direction(w) {
+  const v = sub(w[MID_MCP], w[WRIST]), n = Math.hypot(...v) || 1;
+  return { angle: (Math.acos(Math.max(-1, Math.min(1, -v[1] / n))) * 180) / Math.PI, depth: Math.abs(v[2]) / n };
+}
+/* A direction condition: one bound, with the share of frames it must hold on. */
+export const DIRECTIONS = {
+  maxAngleFromUp: (h, v) => h.angle <= v,
+  minAngleFromUp: (h, v) => h.angle >= v,
+  minDepth: (h, v) => h.depth >= v,
+  maxDepth: (h, v) => h.depth <= v
+};
+export function dirOk(h, cond) {
+  for (const k in cond) if (DIRECTIONS[k] && !DIRECTIONS[k](h, cond[k])) return false;
+  return true;
+}
+
+/* The hands only, left to right by screen x: per hand every signal and
+   its direction, or why the frame does not count. */
+export function handsOf(frame) {
   const L = (frame && frame.landmarks) || [], W = (frame && frame.worldLandmarks) || [];
   if (L.length !== 2 || W.length !== 2) return { ok: false, why: L.length === 1 ? "1 hand" : L.length ? `${L.length} hands` : "no hands" };
   const cx = (lm) => lm.reduce((a, p) => a + p.x, 0);
   const order = cx(L[0]) <= cx(L[1]) ? [0, 1] : [1, 0];
-  return { ok: true, open: order.map((i) => openness(W[i])) };
+  return { ok: true, hands: order.map((i) => ({ openness: openness(W[i]), fold: fold(W[i]), ...direction(W[i]) })) };
+}
+export function opennessOf(frame) {
+  const x = handsOf(frame);
+  return x.ok ? { ok: true, open: x.hands.map((h) => h.openness) } : x;
 }
 
 /* The same frame seen in a mirror: the hands swap sides, each hand's
@@ -223,71 +265,130 @@ export function cycles(samples, amp) {
   return out;
 }
 
+/* The share of buffered frames, both hands, whose direction passes. */
+function share(bufs, from) {
+  let n = 0, k = 0;
+  for (const b of bufs) for (const p of b) if (p.t >= from) { n++; if (p.d) k++; }
+  return n ? k / n : 0;
+}
+
 /* The motion gestures of a library, followed frame by frame. A motion
-   matches when each hand completes at least its cycles of open, closed,
-   open within the window, each swing at least minAmplitude; that is all.
-   Shown at once, kept while either hand still moves by minAmplitude within
-   keepMs. step(frame, t) returns { active: id|null, status }, the status
-   being the tuning line: "🦝 swings L 1/2 · R 2/2", or "1 hand". */
+   matches when each hand completes at least its cycles of its signal
+   (open, closed, open) within the window, each swing at least
+   minAmplitude, and its direction condition, if any, holds on its share
+   of the frames in the window. Shown at once, kept while either hand
+   still moves by minAmplitude within keepMs and the direction still
+   holds. When two would show, the closer one does: the larger direction
+   share over what it needs, and one already shown stays. step(frame, t)
+   returns { active: id|null, status }, the status being the tuning line
+   for the leading animal: "🐱 swings L 1/2 · R 2/2", or "1 hand". */
 export function motionTracker(gestures, cfg = CONFIG) {
   const G = gestures.filter((g) => g.kind === "motion").map((g) => ({ ...cfg.motion.defaults, ...g }));
   const st = new Map(G.map((g) => [g.id, { buf: [[], []], ema: [null, null], lastT: -Infinity, on: false }]));
   const clear = (s) => { s.buf = [[], []]; s.ema = [null, null]; s.on = false; };
   const range = (b, from) => { let lo = Infinity, hi = -Infinity; for (const p of b) if (p.t >= from) { if (p.v < lo) lo = p.v; if (p.v > hi) hi = p.v; } return hi > lo ? hi - lo : 0; };
+  let shown = null;
   return {
     kinds: G.length,
     step(frame, t) {
-      const x = opennessOf(frame);
-      let active = null, status = "";
+      const x = handsOf(frame);
+      const rows = [];
       for (const g of G) {
-        const s = st.get(g.id);
+        const s = st.get(g.id), sig = SIGNALS[g.signal] ? g.signal : "openness";
         if (t - s.lastT > cfg.graceMs) clear(s);
         if (x.ok) {
           const a = s.lastT > -Infinity ? 1 - Math.exp(-(t - s.lastT) / cfg.motion.smoothMs) : 1;
           s.lastT = t;
           /* Closedness, so that a cycle reads open, closed, open. */
-          x.open.forEach((o, i) => {
-            s.ema[i] = s.ema[i] === null ? -o : s.ema[i] + a * (-o - s.ema[i]);
-            s.buf[i].push({ t, v: s.ema[i] });
+          x.hands.forEach((h, i) => {
+            s.ema[i] = s.ema[i] === null ? -h[sig] : s.ema[i] + a * (-h[sig] - s.ema[i]);
+            s.buf[i].push({ t, v: s.ema[i], d: !g.direction || dirOk(h, g.direction) });
             while (s.buf[i].length && s.buf[i][0].t < t - g.window) s.buf[i].shift();
           });
         }
         const cyc = s.buf.map((b) => cycles(b, g.minAmplitude));
         const newest = Math.max(-Infinity, ...cyc.flat().map((c) => c.t));
-        if (s.on) s.on = s.buf.some((b) => range(b, t - cfg.motion.keepMs) >= g.minAmplitude);
-        else s.on = cyc.every((c) => c.length >= g.cycles) && t - newest <= cfg.motion.keepMs;
-        if (!active && s.on) active = g.id;
-        if (!status) status = x.ok ? `${g.emoji} swings L ${Math.min(cyc[0].length, g.cycles)}/${g.cycles} · R ${Math.min(cyc[1].length, g.cycles)}/${g.cycles}` : x.why;
+        const need = g.direction ? g.direction.share : 0, have = g.direction ? share(s.buf, t - g.window) : 1, dir = have >= need;
+        if (s.on) s.on = dir && s.buf.some((b) => range(b, t - cfg.motion.keepMs) >= g.minAmplitude);
+        else s.on = dir && cyc.every((c) => c.length >= g.cycles) && t - newest <= cfg.motion.keepMs;
+        const n = cyc.map((c) => Math.min(c.length, g.cycles));
+        rows.push({ g, on: s.on, close: have - need, lead: n[0] + n[1] + (dir ? 0.5 : 0), n });
       }
-      return { active, status };
+      const on = rows.filter((r) => r.on);
+      let act = on.find((r) => r.g.id === shown) || on.reduce((m, r) => (!m || r.close > m.close ? r : m), null);
+      shown = act ? act.g.id : null;
+      const lead = act || rows.reduce((m, r) => (!m || r.lead > m.lead ? r : m), null);
+      const status = !x.ok ? x.why : lead ? `${lead.g.emoji} swings L ${lead.n[0]}/${lead.g.cycles} · R ${lead.n[1]}/${lead.g.cycles}` : "";
+      return { active: shown, status };
     },
-    reset() { for (const s of st.values()) { clear(s); s.lastT = -Infinity; } }
+    reset() { shown = null; for (const s of st.values()) { clear(s); s.lastT = -Infinity; } }
   };
 }
 
-/* Enrolling a motion: clips is a list of [{ t, frame }] lists. It measures
-   every swing at a small probe size, sets minAmplitude to ampShare of the
-   median swing, and counts the swings again at that. Smoothing as on the
-   page. */
-export function enrollMotion({ clips }, cfg = CONFIG) {
-  const per = clips.map((frames) => {
+/* Enrolling a motion: clips is a list of [{ t, frame }] lists; others,
+   the direction traces of the other enrolled motions ({ id, trace }). For
+   each signal it measures every swing at a small probe size, and takes
+   the signal whose median swing is larger; minAmplitude is ampShare of
+   that median. Smoothing as on the page. Then the direction: of every
+   bound on angle or depth, the one whose share of passing frames is
+   furthest apart between this gesture's windows (each moment it would
+   trigger) and every other's (any window of otherSpanMs or more); the
+   share it needs is halfway. With no others, no direction condition. */
+const r2 = (v) => Math.round(v * 100) / 100;
+export function enrollMotion({ clips, others = [] }, cfg = CONFIG) {
+  const g0 = cfg.motion.defaults;
+  const signalOf = (frames, key) => {
     const sig = [[], []];
     let ema = [null, null], last = null, valid = 0;
     for (const { t, frame } of frames) {
-      const x = opennessOf(frame);
+      const x = handsOf(frame);
       if (!x.ok) { if (last !== null && t - last > cfg.graceMs) ema = [null, null]; continue; }
       const a = last === null ? 1 : 1 - Math.exp(-(t - last) / cfg.motion.smoothMs);
       last = t; valid++;
-      x.open.forEach((o, i) => { ema[i] = ema[i] === null ? -o : ema[i] + a * (-o - ema[i]); sig[i].push({ t, v: ema[i] }); });
+      x.hands.forEach((h, i) => { ema[i] = ema[i] === null ? -h[key] : ema[i] + a * (-h[key] - ema[i]); sig[i].push({ t, v: ema[i] }); });
     }
-    return { frames: frames.length, valid, sig, probe: sig.map((s) => cycles(s, cfg.motion.probeAmp)) };
-  });
-  const swings = per.flatMap((p) => p.probe.flat().map((c) => c.swing)).sort((a, b) => a - b);
-  if (!swings.length) return { error: "no open-close swing found in any clip", per };
-  const median = swings[Math.floor(swings.length / 2)];
+    return { valid, sig };
+  };
+  const bySignal = {};
+  for (const key of Object.keys(SIGNALS)) {
+    const per = clips.map((frames) => { const o = signalOf(frames, key); return { frames: frames.length, ...o, probe: o.sig.map((s) => cycles(s, cfg.motion.probeAmp)) }; });
+    const swings = per.flatMap((p) => p.probe.flat().map((c) => c.swing)).sort((a, b) => a - b);
+    bySignal[key] = { per, swings, median: swings.length ? swings[Math.floor(swings.length / 2)] : 0 };
+  }
+  const signal = Object.keys(bySignal).reduce((m, k) => (bySignal[k].median > bySignal[m].median ? k : m), "openness");
+  const { per, swings, median } = bySignal[signal];
+  const medians = Object.fromEntries(Object.entries(bySignal).map(([k, v]) => [k, v.median]));
+  if (!swings.length) return { error: "no open-close swing found in any clip", per, medians };
   const minAmplitude = median * cfg.motion.ampShare;
   per.forEach((p) => { p.cycles = p.sig.map((s) => cycles(s, minAmplitude)); });
-  return { minAmplitude, median, swings, per };
+  /* Direction traces: [t, angle L, depth L, angle R, depth R] per frame with 2 hands. */
+  const traces = clips.map((frames) => frames.map(({ t, frame }) => ({ t, x: handsOf(frame) })).filter((r) => r.x.ok)
+    .map(({ t, x }) => [t, ...x.hands.flatMap((h) => [Math.round(h.angle), r2(h.depth)])]));
+  const hands = (row) => [{ angle: row[1], depth: row[2] }, { angle: row[3], depth: row[4] }];
+  const winShare = (tr, i, cond) => { let n = 0, k = 0; for (let j = i; j >= 0 && tr[j][0] > tr[i][0] - g0.window; j--) for (const h of hands(tr[j])) { n++; if (dirOk(h, cond)) k++; } return n ? k / n : 0; };
+  /* Own windows: each moment both hands have their cycles within the window. */
+  const own = [];
+  per.forEach((p, c) => traces[c].forEach((row, i) => {
+    const t = row[0], n = p.sig.map((s) => cycles(s.filter((q) => q.t > t - g0.window && q.t <= t), minAmplitude).length);
+    if (n.every((k) => k >= g0.cycles)) own.push([c, i]);
+  }));
+  const otherWins = others.flatMap((o) => o.trace.map((row, i) => [o, i, row]).filter(([, , row]) => row[0] - o.trace.find((r) => r[0] > row[0] - g0.window)[0] >= cfg.motion.otherSpanMs).map(([x, i]) => [x, i]));
+  let direction = null, dirPick = null;
+  if (others.length && own.length && otherWins.length) {
+    const cands = [];
+    for (let v = 5; v <= 85; v += 5) cands.push({ maxAngleFromUp: v }, { minAngleFromUp: v });
+    for (let v = 0.05; v < 0.96; v += 0.05) cands.push({ minDepth: r2(v) }, { maxDepth: r2(v) });
+    for (const cond of cands) {
+      const ownMin = Math.min(...own.map(([c, i]) => winShare(traces[c], i, cond)));
+      const byOther = others.map((o) => ({ id: o.id, max: Math.max(0, ...otherWins.filter(([x]) => x === o).map(([, i]) => winShare(o.trace, i, cond))) }));
+      const otherMax = Math.max(...byOther.map((b) => b.max));
+      if (!dirPick || ownMin - otherMax > dirPick.gap) dirPick = { cond, ownMin, otherMax, byOther, gap: ownMin - otherMax };
+    }
+    direction = { ...dirPick.cond, share: r2((dirPick.ownMin + dirPick.otherMax) / 2) };
+  }
+  const out = { signal, medians, minAmplitude, median, swings, per, traces, direction, dirPick, triggers: own.length };
+  if (dirPick && dirPick.gap <= 0) out.error = "the direction cannot tell it from " + dirPick.byOther.filter((b) => b.max >= dirPick.ownMin).map((b) => b.id).join(", ");
+  return out;
 }
 
 /* ---- enrolling: pure, so the tests can enroll from fixtures ----
