@@ -1,13 +1,19 @@
-/* 🪄 Gesture: the tab (every signed-in link, last on screen, the others as they
-   were), the camera's life (live while the tab is open, every track
+/* 🪄 Gesture: the tab (every signed-in link, last on screen, the others as
+   they were), the camera's life (live while the tab is open, every track
    stopped on leaving it or on the page going hidden, a denied permission
-   said in the status line), Alex's link seeing it too, and the 🦝 rule fed landmark frames recorded from raccoon_paws.mov
-   instead of a live camera: curled paws held 600ms show the image, 300ms
-   do not, one hand and open palms do not, and the image fades after the
-   hands drop. No camera and no CDN: getUserMedia gives a canvas stream,
-   and window.__gestureLoader stands in for HandLandmarker. */
+   said in the status line), the layout, Alex's link, and matching against
+   the gesture library (gestures/, learned by scripts/gesture-enroll.mjs),
+   fed the landmark fixtures of fixtures/gesture/ (see make.mjs: recorded
+   from raccoon_paws.mov, derived from it, or made) instead of a live
+   camera: the held raccoon frames trigger, again and again, through short
+   dropouts; open palms, fists, a heart, hands away from the face or below
+   the chin, one hand and no face never do; a second gesture enrolled from
+   other fixtures and the raccoon never fire on each other. No camera and
+   no CDN: getUserMedia gives a canvas stream, and window.__gestureLoader
+   stands in for HandLandmarker and FaceDetector. */
 import { launch } from "../cdp.mjs";
 import { rmSync, readFileSync } from "node:fs";
+import { enroll } from "../../gesture/features.js";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
@@ -18,11 +24,15 @@ const FRAMES=readFileSync(new URL("./fixtures/gesture/frames.json",import.meta.u
 const STUBS=`(()=>{
  window.__FR=${FRAMES};window.__frame='none';window.__tracks=[];window.__deny=false;window.__ext=[];
  const gum=async()=>{if(window.__deny)throw new DOMException('denied','NotAllowedError');
-  const c=document.createElement('canvas');c.width=320;c.height=240;const g=c.getContext('2d');let i=0;
-  const iv=setInterval(()=>{g.fillStyle=i++%2?'#888':'#999';g.fillRect(0,0,320,240)},40);
+  const c=document.createElement('canvas');c.width=480;c.height=320;const g=c.getContext('2d');let i=0;
+  const iv=setInterval(()=>{g.fillStyle=i++%2?'#888':'#999';g.fillRect(0,0,480,320)},40);
   const s=c.captureStream(30);s.getTracks().forEach(t=>{__tracks.push(t);const st=t.stop.bind(t);t.stop=()=>{clearInterval(iv);st()}});return s};
  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:gum}});
- window.__ts=[];window.__fi=0;window.__gestureLoader=async()=>({detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];return q[__fi++%q.length]}});
+ /* Both detectors, from one recorded frame per tick: hands first, then the face. */
+ window.__ts=[];window.__fi=0;window.__cur=null;window.__seen=new Set();
+ window.__gestureLoader=async()=>({hands:{detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];__cur=q[__fi++%q.length];return {landmarks:__cur.landmarks,worldLandmarks:__cur.worldLandmarks}}},
+  faces:{detectForVideo:(v)=>({detections:__cur.faces.map(b=>({boundingBox:{originX:b.x*v.videoWidth,originY:b.y*v.videoHeight,width:b.w*v.videoWidth,height:b.h*v.videoHeight}}))})}});
+ new MutationObserver(()=>{const e=document.querySelector('.gs-state');if(e)__seen.add(e.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true});
  window.__everOn=false;new MutationObserver(()=>{if(document.querySelector('.gs-img.on'))window.__everOn=true}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
  new PerformanceObserver(l=>l.getEntries().forEach(e=>{if(!e.name.startsWith(location.origin))__ext.push(e.name)})).observe({type:'resource',buffered:true});
  window.__errs=[];addEventListener('error',e=>__errs.push(e.message||String(e.target&&e.target.src)),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
@@ -49,7 +59,7 @@ try{
  check("admin: one 🪄 tab, last on screen",bar.dom.filter(t=>t==="🪄").length===1&&bar.screen.at(-1)==="🪄",bar);
  const others=bar.dom.filter(t=>t!=="🪄"), ti=others.indexOf("🎯 Targets");
  check("the other tabs as they were: Targets before Sweet Spot, Thought last of them",ti>0&&others[ti+1]==="🏹 Sweet Spot"&&others.at(-1)==="🚂 Train of Thought"&&JSON.stringify(bar.screen.slice(0,-1))===JSON.stringify(others),bar);
- check("served from its own folder: the module and the image",await ev(p,`Promise.all(['/gesture/detect.js','/gesture/ui.js','/gesture/ui.css','/gesture/raccoon_rose.jpg'].map(u=>fetch(u).then(r=>r.status+' '+(r.headers.get('content-type')||'').split(';')[0]))).then(a=>a.join())`).then(s=>/^200 .*javascript,200 .*javascript,200 text\/css,200 image\/jpeg$/.test(s)));
+ check("served from its own folder: the modules, the library and the image",await ev(p,`Promise.all(['/gesture/features.js','/gesture/ui.js','/gesture/ui.css','/gesture/raccoon_rose.jpg','/gesture/gestures/index.json','/gesture/gestures/raccoon.json'].map(u=>fetch(u).then(r=>r.status+' '+(r.headers.get('content-type')||'').split(';')[0]))).then(a=>a.join())`).then(s=>/^200 .*javascript,200 .*javascript,200 text\/css,200 image\/jpeg,200 application\/json,200 application\/json$/.test(s)));
  check("closed: nothing of it on screen, no camera asked for",await ev(p,`getComputedStyle(document.querySelector('#gs-canvas')).display==='none'`)&&await ev(p,`__tracks.length`)===0);
 
  // ---- open ----
@@ -59,11 +69,11 @@ try{
  check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&getComputedStyle(m.querySelector('.gs-stage')).backgroundColor==='rgba(0, 0, 0, 0)'&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
  // ---- the rule, on recorded frames ----
- await ev(p,`__frame='paws';true`);await wait(300);
+ await ev(p,`__frame='held';true`);await wait(300);
  check("paws held 300ms: no image yet",!(await onNow(p)).on&&!(await ev(p,`__everOn`)));
  await wait(350);
  let s=await onNow(p);
- check("paws held 600ms: the image, and 🦝 detected",s.on&&s.status==="🦝 detected",s);
+ check("held raccoon frames, 600ms: the image, and 🦝 detected",s.on&&s.status==="🦝 detected",s);
  for(let i=0;i<10&&(s=await onNow(p)).op<1;i++)await wait(50);
  check("faded in within about 200ms, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
  await wait(800);
@@ -78,32 +88,34 @@ try{
  // the bug of Dec 16: it must trigger every time it is held, the loop running throughout
  const calls0=await ev(p,`__ts.length`);
  for(const n of ["second","third"]){
-  await ev(p,`__everOn=false;__frame='paws';true`);await wait(750);s=await onNow(p);
-  check(`paws from raccoon_paws.mov trigger a ${n} time`,s.on&&s.status==="🦝 detected",s);
+  await ev(p,`__everOn=false;__frame='held';true`);await wait(750);s=await onNow(p);
+  check(`the held raccoon frames trigger a ${n} time`,s.on&&s.status==="🦝 detected",s);
   await ev(p,`__frame='none';true`);await wait(2300);
   check(`and fade out again after the ${n}`,!(await onNow(p)).on);
  }
  check("the loop kept running throughout, timestamps strictly increasing",await ev(p,`__ts.length`)>calls0+60&&await ev(p,`__ts.every((t,i)=>!i||t>__ts[i-1])`));
- await ev(p,`__everOn=false;__frame='paws';true`);await wait(250);await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='paws';true`);await wait(150);
+ await ev(p,`__everOn=false;__frame='held';true`);await wait(250);await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='held';true`);await wait(150);
  check("a 200ms dropout inside the hold: the hold goes on, it triggers",(await onNow(p)).on);
- await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='paws';true`);await wait(100);s=await onNow(p);
+ await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='held';true`);await wait(100);s=await onNow(p);
  check("a 200ms dropout once showing: no fade, still detected",s.on&&s.op===1&&s.status==="🦝 detected",s);
  await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__everOn=false;__frame='alike';true`);await wait(750);
- check("both hands labelled Left, as a mirrored camera may: still triggers",(await onNow(p)).on);
+ await ev(p,`__everOn=false;__frame='unseen';true`);await wait(750);
+ check("another paws hold of the clip, not enrolled: triggers too",(await onNow(p)).on);
  await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__everOn=false;__frame='paws';true`);await wait(300);await ev(p,`__frame='none';true`);await wait(700);
+ await ev(p,`__everOn=false;__frame='held';true`);await wait(300);await ev(p,`__frame='none';true`);await wait(700);
  check("paws for 300ms then gone: never shown",!(await ev(p,`__everOn`)),await onNow(p));
  await ev(p,`__everOn=false;__frame='one';true`);await wait(900);
- check("one curled hand from the recording: never shown, the reason says 1 hand",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting"&&(await onNow(p)).why==="1 hand");
+ check("one hand, recorded: never shown, the reason says 1 hand",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting"&&(await onNow(p)).why==="1 hand");
  await ev(p,`__everOn=false;__frame='open';true`);await wait(2500);
- s=await onNow(p);check("two open palms from the recording, 2.5s: never shown, the reason shows the curl",!(await ev(p,`__everOn`))&&/^2 hands · curl \d\/4, \d\/4$/.test(s.why),s);
- await ev(p,`__everOn=false;__frame='close';true`);await wait(900);
- check("two curled hands, wrists too close: not shown",!(await ev(p,`__everOn`)));
+ s=await onNow(p);check("two open palms, recorded, 2.5s: never shown; the status line shows 🦝 distance / threshold",!(await ev(p,`__everOn`))&&/^🦝 \d\.\d{3} \/ \d\.\d{3}$/.test(s.why)&&+s.why.split(' ')[1]>+s.why.split(' ')[3],s);
+ for(const [k,name] of [["fists","two fists (made from recorded palms)"],["heart","a heart with both hands (made)"],["away","hands raised away from the face (recorded paws, moved out)"],["below","hands below the chin (recorded paws, moved down)"],["noface","no face (recorded paws, face taken away)"]]){
+  await ev(p,`__everOn=false;__frame='${k}';true`);await wait(1500);s=await onNow(p);
+  check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&s.status==="waiting"&&(k!=="noface"||s.why==="no face"),s);
+ }
  await ev(p,`__frame='none';true`);
 
  // ---- leaving ----
- await ev(p,`__frame='paws';true`);await wait(700);
+ await ev(p,`__frame='held';true`);await wait(700);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(500);
  check("leaving the tab stops every camera track and clears the view",await ev(p,`__tracks.length>0&&__tracks.every(t=>t.readyState==='ended')&&!document.querySelector('.gs-video').srcObject&&!document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='none'&&!document.querySelector('.gs-img.on')`));
  check("the page's own canvas is back",await ev(p,`getComputedStyle(document.querySelector('#canvas')).display!=='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='false'`));
@@ -138,7 +150,7 @@ try{
  check("1440px: the preview in the bottom right, 160 to 280px wide, a hairline card",g.cam.w>=160&&g.cam.w<=280&&g.main.r-g.cam.r<=24&&g.main.b-g.corner.b<=24&&g.cam.l>g.main.l+g.main.w/2&&g.cam.t>g.main.t+g.main.h/2&&g.border==='1px'&&g.radius==='12px',g);
  check("1440px: the status line right under the preview, small and muted",g.st.t>=g.cam.b&&g.st.t-g.cam.b<=12&&Math.abs(g.st.r-g.cam.r)<=1&&g.stFont<=12,g);
  check("1440px, waiting: no image, the rest page background",!g.on&&g.stageBg==='rgba(0, 0, 0, 0)',g);
- await ev(p,`__frame='paws';true`);await wait(900);
+ await ev(p,`__frame='held';true`);await wait(900);
  g=await geo(p);
  check("1440px, triggered: image centred, as large as the margins allow, larger than the preview, never over it",g.on&&g.centred&&g.bigger&&g.clear&&(g.img.h>=g.main.h-64-1||g.img.w>=g.main.w-64-1),g);
  check("1440px: a margin around the image",g.img.l-g.main.l>=31&&g.img.t-g.main.t>=31&&g.main.r-g.img.r>=31&&g.main.b-g.img.b>=31,g);
@@ -150,7 +162,7 @@ try{
  await p.emulate({width:390,height:844});await ev(p,`__deny=false;true`);
  await p.clickOn('[data-gesture]');await wait(600);
  check("390px: the preview about 35% of the screen width, it and the status line on screen",await ev(p,`(()=>{const c=document.querySelector('.gs-cam').getBoundingClientRect(),t=document.querySelector('.gs-status').getBoundingClientRect();return Math.abs(c.width-0.35*innerWidth)<2&&c.right<=innerWidth&&t.bottom<=innerHeight&&t.top>=c.bottom})()`),await geo(p));
- await ev(p,`__frame='paws';true`);await wait(900);
+ await ev(p,`__frame='held';true`);await wait(900);
  const g390=await geo(p);
  check("390px, triggered: image centred, larger than the preview, clear of it",g390.on&&g390.centred&&g390.bigger&&g390.clear,g390);
  check("390px: nothing scrolls horizontally",await ev(p,`document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#gs-canvas').scrollWidth<=document.querySelector('#gs-canvas').clientWidth`));
@@ -161,13 +173,33 @@ try{
  check("no frame left the browser: no request outside this origin",JSON.stringify(await ev(p,`__ext.filter(u=>!/fonts\\.(googleapis|gstatic)\\.com/.test(u))`))==="[]",await ev(p,`__ext`));
  check("no page errors",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
 
+ // ---- a second gesture, enrolled from other fixtures: neither fires on the other ----
+ const FX=JSON.parse(FRAMES), raccoon=JSON.parse(readFileSync(new URL("../../gesture/gestures/raccoon.json",import.meta.url),"utf8"));
+ const dseq=[...FX.open.slice(0,8),...FX.fists,...FX.open.slice(8,16)].map((frame,i)=>({t:Math.round(i*1000/30),frame}));
+ const dummy=enroll({frames:dseq,others:raccoon.templates});
+ check("the dummy (two fists) enrolls from its fixtures, the raccoon as another gesture",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
+ const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",emoji:"🐻",image:"/gesture/raccoon_rose.jpg",threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives}];
+ await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,`window.__gestureLibrary=${JSON.stringify(LIB)};true`);
+ await p.clickOn('[data-gesture]');await wait(600);
+ await ev(p,`__seen.clear();__frame='fists';true`);await wait(900);
+ check("the dummy fires on its own frames",(await onNow(p)).status==="🐻 detected"&&!(await ev(p,`__seen.has('🦝 detected')`)),await onNow(p));
+ await ev(p,`__frame='none';true`);await wait(2300);
+ await ev(p,`__seen.clear();__frame='held';true`);await wait(1200);await ev(p,`__frame='unseen';true`);await wait(1200);
+ check("raccoon frames: the raccoon fires, the dummy never",(await onNow(p)).status==="🦝 detected"&&!(await ev(p,`__seen.has('🐻 detected')`)),await ev(p,`[...__seen]`));
+ await ev(p,`__frame='none';true`);await wait(2300);
+ await ev(p,`__seen.clear();__frame='fists';true`);await wait(1500);
+ check("dummy frames: the raccoon never fires",!(await ev(p,`__seen.has('🦝 detected')`)),await ev(p,`[...__seen]`));
+ await ev(p,`__frame='none';true`);
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ check("no page errors with two gestures",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
+
  // ---- Alex ----
  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(2200);
  check("alex-phone: one 🪄 tab, last on screen; no Targets or Sweet Spot; Train of Thought as before, shared",await ev(p,`(()=>{const T=[...document.querySelectorAll('#tabs .tab')];const last=[...T].sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left).at(-1);return T.filter(t=>t.dataset.gesture).length===1&&last.dataset.gesture==='1'&&!document.querySelector('[data-targets],[data-pipe]')&&!!document.querySelector('[data-thought]')})()`));
  await ev(p,STUBS);
  await p.clickOn('[data-gesture]');await wait(600);
  check("alex-phone: 🪄 opens, the camera runs",await ev(p,`document.body.classList.contains('gesture-open')`)&&await live(p)===1);
- await ev(p,`__frame='paws';true`);await wait(700);
+ await ev(p,`__frame='held';true`);await wait(700);
  check("alex-phone: paws show the image",(await onNow(p)).on);
  await ev(p,`__frame='none';true`);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture])');await wait(400);

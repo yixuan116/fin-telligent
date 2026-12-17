@@ -9,11 +9,13 @@
  * no session (401) it stays hidden.
  *
  * While the tab is open the front camera runs, mirrored, and every frame
- * goes through HandLandmarker in this browser only: no frame is uploaded
- * or stored. Leaving the tab, or the page going hidden, stops every track.
- * The rules and their thresholds are in detect.js.
+ * goes through HandLandmarker and FaceDetector in this browser only: no
+ * frame is uploaded or stored. Leaving the tab, or the page going hidden,
+ * stops every track. Each frame is matched against the gestures listed in
+ * gestures/index.json, each learned from a clip by
+ * scripts/gesture-enroll.mjs; features and matching are in features.js.
  */
-import { CONFIG, PAIRS, tracker } from "./detect.js";
+import { CONFIG, classify, tracker } from "./features.js";
 
 /* Every size of the layout, in px unless said. The preview is a small
    window in the bottom right of the canvas area; the image takes the rest. */
@@ -122,21 +124,34 @@ function setOn(v) {
 document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else if (shown()) start(); });
 addEventListener("pagehide", stop);
 
-/* ---- the hand model: loaded once, on first open ----
-   window.__gestureLoader, when a test sets it, stands in for the CDN. */
-let landmarkerP = null;
-async function loadLandmarker() {
-  const { FilesetResolver, HandLandmarker } = await import(CONFIG.vision + "/vision_bundle.mjs");
+/* ---- the models and the gestures: loaded once, on first open ----
+   window.__gestureLoader and window.__gestureLibrary, when a test sets
+   them, stand in for the CDN and for gestures/. */
+async function loadModels() {
+  const { FilesetResolver, HandLandmarker, FaceDetector } = await import(CONFIG.vision + "/vision_bundle.mjs");
   const files = await FilesetResolver.forVisionTasks(CONFIG.vision + "/wasm");
-  const opts = (delegate) => ({ baseOptions: { modelAssetPath: CONFIG.model, delegate }, runningMode: "VIDEO", numHands: CONFIG.numHands });
-  try { return await HandLandmarker.createFromOptions(files, opts("GPU")); }
-  catch (e) { return await HandLandmarker.createFromOptions(files, opts("CPU")); }
+  const make = async (K, o) => {
+    try { return await K.createFromOptions(files, { ...o, baseOptions: { ...o.baseOptions, delegate: "GPU" } }); }
+    catch (e) { return await K.createFromOptions(files, { ...o, baseOptions: { ...o.baseOptions, delegate: "CPU" } }); }
+  };
+  return {
+    hands: await make(HandLandmarker, { baseOptions: { modelAssetPath: CONFIG.handModel }, runningMode: "VIDEO", numHands: CONFIG.numHands }),
+    faces: await make(FaceDetector, { baseOptions: { modelAssetPath: CONFIG.faceModel }, runningMode: "VIDEO" })
+  };
 }
-const landmarker = () => landmarkerP || (landmarkerP = (window.__gestureLoader || loadLandmarker)().catch((e) => { landmarkerP = null; throw e; }));
+async function loadLibrary() {
+  const get = (u) => fetch(u, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(u + " " + r.status); return r.json(); });
+  const list = await get("/gesture/gestures/index.json");
+  const all = await Promise.all(list.map((f) => get("/gesture/gestures/" + f)));
+  return all.map((g) => ({ ...g, image: "/gesture/" + g.image }));
+}
+let modelsP = null;
+const ready = () => modelsP || (modelsP = Promise.all([(window.__gestureLoader || loadModels)(), window.__gestureLibrary ? Promise.resolve(window.__gestureLibrary) : loadLibrary()])
+  .then(([models, library]) => ({ models, library })).catch((e) => { modelsP = null; throw e; }));
 
 /* ---- camera and loop ---- */
 let stream = null, run = 0, raf = 0, lastTs = -1, active = null, hideTimer = 0;
-const track = tracker(PAIRS, CONFIG);
+const track = tracker(CONFIG);
 
 async function start() {
   if (stream || run) return;
@@ -155,8 +170,8 @@ async function start() {
   stream = s;
   video.srcObject = s;
   video.play().catch(() => {});
-  let lm;
-  try { lm = await landmarker(); }
+  let models, library;
+  try { ({ models, library } = await ready()); }
   catch (e) { if (me === run) say("hand model did not load"); return; }
   if (me !== run) return;
   const tick = () => {
@@ -166,10 +181,17 @@ async function start() {
     const t = performance.now();
     if (t <= lastTs) return;
     lastTs = t;
-    let res;
     /* A detector that throws says so, rather than a silent "waiting". */
-    try { res = lm.detectForVideo(video, t); } catch (e) { say("waiting", "detector error: " + String((e && e.message) || e).slice(0, 60)); return; }
-    show(track.step(res, t), res);
+    let frame;
+    try {
+      const h = models.hands.detectForVideo(video, t), f = models.faces.detectForVideo(video, t);
+      const W = video.videoWidth || 1, H = video.videoHeight || 1;
+      frame = { aspect: H / W, landmarks: h.landmarks, worldLandmarks: h.worldLandmarks,
+        faces: f.detections.map((d) => ({ x: d.boundingBox.originX / W, y: d.boundingBox.originY / H, w: d.boundingBox.width / W, h: d.boundingBox.height / H })) };
+    } catch (e) { say("waiting", "detector error: " + String((e && e.message) || e).slice(0, 60)); return; }
+    const c = classify(frame, library, CONFIG);
+    const id = track.step(c.match && c.match.id, t);
+    show(id ? library.find((g) => g.id === id) : null, c);
   };
   tick();
 }
@@ -190,7 +212,7 @@ function stop() {
 /* ---- the image: in while held, out lingerMs after ----
    The tracker reports the end graceMs after the last good frame, so the
    wait from here is shorter by that much. */
-function show(p, res) {
+function show(p, c) {
   if (p) {
     clearTimeout(hideTimer); hideTimer = 0;
     if (active !== p) { active = p; img.src = p.image; }
@@ -198,7 +220,8 @@ function show(p, res) {
     say(p.emoji + " detected");
   } else {
     if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, Math.max(0, CONFIG.lingerMs - CONFIG.graceMs));
-    say("waiting", PAIRS[0].why ? PAIRS[0].why(res, CONFIG) : "");
+    /* For tuning: the closest gesture, "🦝 0.042 / 0.044", or why none counts. */
+    say("waiting", c.best ? `${c.best.g.emoji} ${c.best.d.toFixed(3)} / ${c.best.g.threshold.toFixed(3)}` : c.why);
   }
 }
 
