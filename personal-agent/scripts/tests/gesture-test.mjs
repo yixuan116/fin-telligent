@@ -1,0 +1,124 @@
+/* 🪄 Gesture: the tab (admin only, last on screen, the others as they
+   were), the camera's life (live while the tab is open, every track
+   stopped on leaving it or on the page going hidden, a denied permission
+   said in the status line), and the 🦝 rule fed recorded landmark frames
+   instead of a live camera: curled paws held 600ms show the image, 300ms
+   do not, one hand and open palms do not, and the image fades after the
+   hands drop. No camera and no CDN: getUserMedia gives a canvas stream,
+   and window.__gestureLoader stands in for HandLandmarker. */
+import { launch } from "../cdp.mjs";
+import { rmSync, readFileSync } from "node:fs";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+const FRAMES=readFileSync(new URL("./fixtures/gesture/frames.json",import.meta.url),"utf8");
+
+/* The stand-ins, installed after load and before the tab opens. */
+const STUBS=`(()=>{
+ window.__FR=${FRAMES};window.__frame='none';window.__tracks=[];window.__deny=false;window.__ext=[];
+ const gum=async()=>{if(window.__deny)throw new DOMException('denied','NotAllowedError');
+  const c=document.createElement('canvas');c.width=320;c.height=240;const g=c.getContext('2d');let i=0;
+  const iv=setInterval(()=>{g.fillStyle=i++%2?'#888':'#999';g.fillRect(0,0,320,240)},40);
+  const s=c.captureStream(30);s.getTracks().forEach(t=>{__tracks.push(t);const st=t.stop.bind(t);t.stop=()=>{clearInterval(iv);st()}});return s};
+ Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:gum}});
+ window.__gestureLoader=async()=>({detectForVideo:()=>window.__FR[window.__frame]});
+ window.__everOn=false;new MutationObserver(()=>{if(document.querySelector('.gs-img.on'))window.__everOn=true}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
+ new PerformanceObserver(l=>l.getEntries().forEach(e=>{if(!e.name.startsWith(location.origin))__ext.push(e.name)})).observe({type:'resource',buffered:true});
+ window.__errs=[];addEventListener('error',e=>__errs.push(e.message||String(e.target&&e.target.src)),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
+ return true})()`;
+const live=p=>ev(p,`__tracks.filter(t=>t.readyState==='live').length`);
+const onNow=p=>ev(p,`(()=>{const i=document.querySelector('.gs-img');return {on:i.classList.contains('on'),op:+getComputedStyle(i).opacity,status:document.querySelector('.gs-status').textContent}})()`);
+
+const prof=SP+"/chrome-prof-gs";rmSync(prof,{recursive:true,force:true});
+const b=await launch(prof,{size:"1300,950"});
+try{
+ const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center',inline:'center'});true`);await wait(120);return _c(q,o)};
+ await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(2000);
+ await ev(p,STUBS);
+
+ // ---- the tab ----
+ const bar=await ev(p,`(()=>{const T=[...document.querySelectorAll('#tabs .tab')];return {dom:T.map(t=>t.textContent),screen:[...T].sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left).map(t=>t.textContent)}})()`);
+ check("admin: one 🪄 tab, last on screen",bar.dom.filter(t=>t==="🪄").length===1&&bar.screen.at(-1)==="🪄",bar);
+ const others=bar.dom.filter(t=>t!=="🪄"), ti=others.indexOf("🎯 Targets");
+ check("the other tabs as they were: Targets before Sweet Spot, Thought last of them",ti>0&&others[ti+1]==="🏹 Sweet Spot"&&others.at(-1)==="🚂 Train of Thought"&&JSON.stringify(bar.screen.slice(0,-1))===JSON.stringify(others),bar);
+ check("served from its own folder: the module and the image",await ev(p,`Promise.all(['/gesture/detect.js','/gesture/ui.js','/gesture/ui.css','/gesture/raccoon_rose.jpg'].map(u=>fetch(u).then(r=>r.status+' '+(r.headers.get('content-type')||'').split(';')[0]))).then(a=>a.join())`).then(s=>/^200 .*javascript,200 .*javascript,200 text\/css,200 image\/jpeg$/.test(s)));
+ check("closed: nothing of it on screen, no camera asked for",await ev(p,`getComputedStyle(document.querySelector('#gs-canvas')).display==='none'`)&&await ev(p,`__tracks.length`)===0);
+
+ // ---- open ----
+ await p.clickOn('[data-gesture]');await wait(600);
+ check("open: its own area only, the page's canvas hidden",await ev(p,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='flex'&&getComputedStyle(document.querySelector('#canvas')).display==='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('#tabs .tab:not([data-gesture])')].every(t=>t.getAttribute('aria-selected')==='false')`));
+ check("one live camera track, shown mirrored and filling the stage",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),s=document.querySelector('.gs-stage').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&getComputedStyle(v).objectFit==='cover'&&Math.abs(r.width-s.width)<1&&Math.abs(r.height-s.height)<1&&s.height>300})()`));
+ check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&st.textContent==='waiting'&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
+
+ // ---- the rule, on recorded frames ----
+ await ev(p,`__frame='paws';true`);await wait(300);
+ check("paws held 300ms: no image yet",!(await onNow(p)).on&&!(await ev(p,`__everOn`)));
+ await wait(350);
+ let s=await onNow(p);
+ check("paws held 600ms: the image, and 🦝 detected",s.on&&s.status==="🦝 detected",s);
+ await wait(300);s=await onNow(p);
+ check("faded in within about 200ms, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
+ await wait(800);
+ check("stays while held",(await onNow(p)).on);
+ await ev(p,`__frame='none';true`);await wait(400);s=await onNow(p);
+ check("hands drop: still there, status back to waiting",s.on&&s.op===1&&s.status==="waiting",s);
+ await wait(800);
+ check("still there 1.2s after",(await onNow(p)).on);
+ await wait(1100);s=await onNow(p);
+ check("faded out after 1.5s",!s.on&&s.op===0,s);
+
+ await ev(p,`__everOn=false;__frame='paws';true`);await wait(300);await ev(p,`__frame='none';true`);await wait(700);
+ check("paws for 300ms then gone: never shown",!(await ev(p,`__everOn`)),await onNow(p));
+ await ev(p,`__everOn=false;__frame='one';true`);await wait(900);
+ check("one curled hand: not shown",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting");
+ await ev(p,`__everOn=false;__frame='open';true`);await wait(900);
+ check("two open palms: not shown",!(await ev(p,`__everOn`)));
+ await ev(p,`__everOn=false;__frame='close';true`);await wait(900);
+ check("two curled hands, wrists too close: not shown",!(await ev(p,`__everOn`)));
+ await ev(p,`__frame='none';true`);
+
+ // ---- leaving ----
+ await ev(p,`__frame='paws';true`);await wait(700);
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(500);
+ check("leaving the tab stops every camera track and clears the view",await ev(p,`__tracks.length>0&&__tracks.every(t=>t.readyState==='ended')&&!document.querySelector('.gs-video').srcObject&&!document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='none'&&!document.querySelector('.gs-img.on')`));
+ check("the page's own canvas is back",await ev(p,`getComputedStyle(document.querySelector('#canvas')).display!=='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='false'`));
+ await ev(p,`__frame='none';true`);
+ await p.clickOn('[data-gesture]');await wait(500);
+ check("open again: a new live track",await live(p)===1);
+ await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));true`);await wait(200);
+ check("page hidden: every track stopped",await live(p)===0);
+ await ev(p,`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));true`);await wait(500);
+ check("page visible again, tab still open: the camera comes back",await live(p)===1);
+ await p.clickOn('[data-targets]');await wait(800);
+ check("another module's tab (Targets) closes it, tracks stopped",await live(p)===0&&await ev(p,`document.body.classList.contains('targets-open')&&!document.body.classList.contains('gesture-open')`));
+ await p.clickOn('[data-gesture]');await wait(500);
+ check("and 🪄 closes Targets",await ev(p,`!document.body.classList.contains('targets-open')&&document.body.classList.contains('gesture-open')`)&&await live(p)===1);
+ await p.clickOn('[data-thought]');await wait(800);
+ check("Train of Thought closes it too",await live(p)===0&&await ev(p,`document.body.classList.contains('thought-open')&&!document.body.classList.contains('gesture-open')`));
+ await p.clickOn('[data-pipe]');await wait(600);
+ await p.clickOn('[data-gesture]');await wait(500);
+ check("and 🪄 closes Sweet Spot",await ev(p,`!document.body.classList.contains('pipe-open')&&document.body.classList.contains('gesture-open')`));
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(400);
+
+ // ---- denied ----
+ await ev(p,`__deny=true;true`);
+ await p.clickOn('[data-gesture]');await wait(500);
+ check("camera permission denied: the status line says so",(await onNow(p)).status==="camera permission denied");
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+
+ // ---- narrow window ----
+ await p.emulate({width:390,height:844});await ev(p,`__deny=false;true`);
+ await p.clickOn('[data-gesture]');await wait(600);
+ check("a phone-width window: stage and status line both on screen",await ev(p,`(()=>{const s=document.querySelector('.gs-stage').getBoundingClientRect(),t=document.querySelector('.gs-status').getBoundingClientRect();return s.width>200&&s.height>150&&t.bottom<=innerHeight&&s.right<=innerWidth+1})()`));
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+
+ check("no frame left the browser: no request outside this origin",JSON.stringify(await ev(p,`__ext.filter(u=>!/fonts\\.(googleapis|gstatic)\\.com/.test(u))`))==="[]",await ev(p,`__ext`));
+ check("no page errors",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
+
+ // ---- Alex ----
+ await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(2200);
+ check("alex-phone: no 🪄 tab, nothing of it on screen",await ev(p,`!document.querySelector('[data-gesture]')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='none'&&!document.querySelector('[data-targets]')`));
+}catch(e){bad++;console.log("FAIL threw",e.message)}
+finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+console.log(`${ok} passed, ${bad} failed`);

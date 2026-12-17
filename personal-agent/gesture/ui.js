@@ -1,0 +1,160 @@
+/**
+ * 🪄 Gesture, front end. Admin only, and nothing of it lives in the page's
+ * own script or state.
+ *
+ * It adds its tab at the end of the tab bar, draws into a content area of
+ * its own beside the page's #canvas, and asks /api/targets/access whether
+ * this link is an admin's, as Targets does; anyone else never sees the tab.
+ *
+ * While the tab is open the front camera runs, mirrored, and every frame
+ * goes through HandLandmarker in this browser only: no frame is uploaded
+ * or stored. Leaving the tab, or the page going hidden, stops every track.
+ * The rules and their thresholds are in detect.js.
+ */
+import { CONFIG, PAIRS, tracker } from "./detect.js";
+
+const $ = (s, r = document) => r.querySelector(s);
+
+const css = document.createElement("link");
+css.rel = "stylesheet"; css.href = "/gesture/ui.css";
+document.head.appendChild(css);
+
+/* ---- its own content area, in the page's canvas slot ---- */
+const main = document.createElement("main");
+main.className = "canvas gs-canvas";
+main.id = "gs-canvas";
+main.setAttribute("aria-label", "Gesture");
+main.innerHTML = `<div class="gs-stage"><video class="gs-video" muted playsinline autoplay></video><img class="gs-img" alt=""></div><p class="gs-status" role="status">waiting</p>`;
+$("#canvas").after(main);
+const video = $(".gs-video", main), img = $(".gs-img", main), statusEl = $(".gs-status", main);
+img.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
+img.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
+const say = (t) => { if (statusEl.textContent !== t) statusEl.textContent = t; };
+
+let admin = false, on = false;
+const shown = () => admin && on;
+
+/* ---- the tab ----
+   Last on screen. Train of Thought keeps itself last in the bar's DOM, so
+   this one takes the end through CSS order instead; the two never move
+   each other. It carries a data-id so Sweet Spot closes on
+   a click of it; its own handler stops the click there, so the page never
+   takes it for a canvas of its own. */
+const nav = $("#tabs");
+function syncTab() {
+  let b = nav.querySelector("[data-gesture]");
+  if (!admin) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement("button");
+    b.className = "tab gs-tab"; b.setAttribute("role", "tab");
+    b.dataset.gesture = "1"; b.dataset.id = "__gesture";
+    b.textContent = "🪄";
+    b.setAttribute("aria-label", "Gesture");
+    b.addEventListener("click", (e) => { e.stopPropagation(); setOn(true); });
+  }
+  /* In the DOM: right after the page's own tabs, before every module's,
+     so no module that keeps its own place ever has to move for it. */
+  const own = [...nav.querySelectorAll(".tab")].filter((t) => !t.dataset.gesture && !t.dataset.targets && !t.dataset.pipe && !t.dataset.thought);
+  const last = own[own.length - 1];
+  if (last ? last.nextElementSibling !== b : nav.firstElementChild !== b) last ? last.after(b) : nav.prepend(b);
+  b.setAttribute("aria-selected", String(shown()));
+  if (shown()) nav.querySelectorAll(".tab").forEach((t) => { if (t !== b && t.getAttribute("aria-selected") !== "false") t.setAttribute("aria-selected", "false"); });
+}
+new MutationObserver(syncTab).observe(nav, { childList: true });
+/* Any other tab closes this one before its own handler runs. */
+nav.addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (shown() && t && !t.dataset.gesture) setOn(false); }, true);
+/* If another area opens anyway (one restoring itself), it wins. */
+new MutationObserver(() => { const c = document.body.classList; if (shown() && (c.contains("pipe-open") || c.contains("thought-open") || c.contains("targets-open"))) setOn(false); })
+  .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+
+function setOn(v) {
+  on = !!v;
+  document.body.classList.toggle("gesture-open", shown());
+  syncTab();
+  if (shown() && !document.hidden) start(); else stop();
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); else if (shown()) start(); });
+addEventListener("pagehide", stop);
+
+/* ---- the hand model: loaded once, on first open ----
+   window.__gestureLoader, when a test sets it, stands in for the CDN. */
+let landmarkerP = null;
+async function loadLandmarker() {
+  const { FilesetResolver, HandLandmarker } = await import(CONFIG.vision + "/vision_bundle.mjs");
+  const files = await FilesetResolver.forVisionTasks(CONFIG.vision + "/wasm");
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: CONFIG.model, delegate }, runningMode: "VIDEO", numHands: CONFIG.numHands });
+  try { return await HandLandmarker.createFromOptions(files, opts("GPU")); }
+  catch (e) { return await HandLandmarker.createFromOptions(files, opts("CPU")); }
+}
+const landmarker = () => landmarkerP || (landmarkerP = (window.__gestureLoader || loadLandmarker)().catch((e) => { landmarkerP = null; throw e; }));
+
+/* ---- camera and loop ---- */
+let stream = null, run = 0, raf = 0, lastTs = -1, active = null, hideTimer = 0;
+const track = tracker(PAIRS, CONFIG);
+
+async function start() {
+  if (stream || run) return;
+  const me = ++run;
+  say("waiting");
+  let s;
+  try { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false }); }
+  catch (e) {
+    if (me !== run) return;
+    run = 0;
+    say(e && (e.name === "NotAllowedError" || e.name === "SecurityError") ? "camera permission denied" : e && e.name === "NotFoundError" ? "no camera found" : "camera unavailable");
+    return;
+  }
+  /* Closed while the camera was being asked for: give it straight back. */
+  if (me !== run || !shown() || document.hidden) { s.getTracks().forEach((t) => t.stop()); if (me === run) run = 0; return; }
+  stream = s;
+  video.srcObject = s;
+  video.play().catch(() => {});
+  let lm;
+  try { lm = await landmarker(); }
+  catch (e) { if (me === run) say("hand model did not load"); return; }
+  if (me !== run) return;
+  const tick = () => {
+    if (me !== run) return;
+    raf = requestAnimationFrame(tick);
+    if (video.readyState < 2) return;
+    const t = performance.now();
+    if (t <= lastTs) return;
+    lastTs = t;
+    let res;
+    try { res = lm.detectForVideo(video, t); } catch (e) { return; }
+    show(track.step(res, t));
+  };
+  tick();
+}
+
+function stop() {
+  run = 0;
+  cancelAnimationFrame(raf);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  video.srcObject = null;
+  track.reset();
+  clearTimeout(hideTimer);
+  active = null;
+  img.classList.remove("on");
+  say("waiting");
+}
+
+/* ---- the image: in while held, out lingerMs after ---- */
+function show(p) {
+  if (p) {
+    clearTimeout(hideTimer); hideTimer = 0;
+    if (active !== p) { active = p; img.src = p.image; }
+    img.classList.add("on");
+    say(p.emoji + " detected");
+  } else {
+    if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, CONFIG.lingerMs);
+    say("waiting");
+  }
+}
+
+/* ---- start: the tab appears only if the server says this link may use it ---- */
+fetch("/api/targets/access", { cache: "no-store" })
+  .then((r) => (r.ok ? r.json() : null))
+  .then((b) => { admin = !!(b && b.admin); syncTab(); })
+  .catch(() => {});

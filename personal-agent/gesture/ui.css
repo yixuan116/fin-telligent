@@ -1,0 +1,20 @@
+/* 🪄 Gesture's own styles. Loaded by gesture/ui.js; it reuses the page's
+   tokens and changes none of them. */
+
+/* The tab: last on screen, whatever its place in the bar's DOM. */
+.tabs .gs-tab{order:1}
+
+/* While it is open it owns the content area, and the ticker keeps its
+   height out of the way, as on every tab but Calendar. */
+.gs-canvas{display:none}
+body.gesture-open .gs-canvas{display:flex}
+body.gesture-open #canvas,body.gesture-open .pipe-canvas,body.gesture-open .thought-canvas,body.gesture-open .tg-canvas{display:none}
+body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
+
+.gs-canvas{flex-direction:column;gap:10px;min-height:0;overflow:hidden}
+.gs-stage{position:relative;flex:1;min-height:0;border-radius:12px;overflow:hidden;background:var(--rule)}
+.gs-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.gs-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;pointer-events:none;transition:opacity var(--gs-out,400ms) ease}
+.gs-img.on{opacity:1;transition-duration:var(--gs-in,200ms)}
+.gs-img:not([src]){visibility:hidden}
+.gs-status{margin:0;flex:none;font-size:12px;color:var(--soft);text-align:center;letter-spacing:.02em}

@@ -34,7 +34,7 @@ rm -rf $RUN && mkdir -p $RUN/dev
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $P/shared $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $P/gesture $P/shared $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
 cp $T/stub/model.js $RUN/dev/shared/model.js
 print -r -- 'name = "personal-agent-test"
@@ -132,6 +132,8 @@ load_state; run launch-test
 load_state; run link-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test
+# 🪄 Gesture: recorded landmark frames, a canvas stream for the camera.
+load_state; run gesture-test
 
 print "\n== results"
 print -l $RESULTS
