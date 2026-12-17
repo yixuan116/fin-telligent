@@ -32,3 +32,16 @@ body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
 .gs-tok img{display:block;width:100%;height:100%;object-fit:cover}
 .gs-drift.dim .gs-tok:not(.gs-fly){opacity:var(--gs-dim-op,.2)}
 .gs-drift .gs-tok.away{opacity:0;transition:none}
+/* An animal with no image: its emoji as text, in the system's emoji font
+   (Apple's on a Mac or iPhone, Samsung's on a Samsung phone), sized from
+   its token or, when shown, from the large box ui.js gives .gs-big. */
+.gs-face{display:block;width:100%;height:100%}
+.gs-emo{display:flex;align-items:center;justify-content:center;width:100%;height:100%;line-height:1;font-style:normal;font-family:emoji,"Apple Color Emoji","Segoe UI Emoji",sans-serif;font-size:calc(var(--gs-tok,72px) * var(--gs-emo,.62))}
+.gs-big{position:absolute;opacity:0;pointer-events:none;transition:opacity var(--gs-out,400ms) ease}
+.gs-big.on{opacity:1;transition-duration:var(--gs-in,200ms)}
+.gs-big .gs-emo{font-size:inherit}
+/* "alive": on top of the drift, the face sways and bobs gently. */
+@keyframes gs-sway{0%,100%{transform:translateY(0) rotate(calc(-1 * var(--gs-sway-deg,4deg)))}50%{transform:translateY(calc(-1 * var(--gs-sway-px,3px))) rotate(var(--gs-sway-deg,4deg))}}
+[data-motion="alive"]>.gs-face{animation:gs-sway var(--gs-sway-ms,1.2s) ease-in-out infinite}
+.gs-canvas.gs-still [data-motion="alive"]>.gs-face{animation:none}
+@media (prefers-reduced-motion:reduce){[data-motion="alive"]>.gs-face{animation:none}}

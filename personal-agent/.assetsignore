@@ -17,3 +17,4 @@ backups/
 .gitignore
 import/
 shared/
+gesture/squid_*.png

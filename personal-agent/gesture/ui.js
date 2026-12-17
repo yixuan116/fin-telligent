@@ -15,6 +15,10 @@
  * stops every track. Each frame is matched against the gestures listed in
  * gestures/index.json, each learned from a clip by
  * scripts/gesture-enroll.mjs; features and matching are in features.js.
+ * An entry with display: "only" has no rule yet: it drifts with the others
+ * and is never matched. An entry with an emoji and no image shows the emoji
+ * itself, in the system's emoji font, as its token and, large, when shown;
+ * its motion, "still" or "alive", says whether it also sways.
  */
 import { CONFIG, classify, tracker, motionTracker } from "./features.js";
 
@@ -35,8 +39,11 @@ const LAYOUT = {
   tokenPhone: 52,       // on a phone
   tokenOpacity: 0.5,
   dimOpacity: 0.2,      // the others, while one is shown
-  loopMin: 14000,       // ms per loop of a token's path, from
-  loopMax: 24000,       // to
+  driftSpeed: 20,       // px per second along its path, the same for every token
+  emojiShare: 0.62,     // an emoji's size, of its token or of the large box
+  swayDeg: 4,           // an "alive" animal sways this much either way,
+  swayPx: 3,            // bobs this much (at token size; scaled when large),
+  swayMs: 1200,         // once per this long, on top of the drift
   inset: 8,             // from the edges of the area a token drifts in
   flyMs: 500,           // a token to the centre, growing into the image
   shrinkMs: 400,        // the image back into its token, at the centre
@@ -54,10 +61,20 @@ const main = document.createElement("main");
 main.className = "canvas gs-canvas";
 main.id = "gs-canvas";
 main.setAttribute("aria-label", "Gesture");
-main.innerHTML = `<div class="gs-stage"><div class="gs-drift" aria-hidden="true"></div><img class="gs-img" alt=""></div><div class="gs-corner"><div class="gs-cam"><video class="gs-video" muted playsinline autoplay></video></div><p class="gs-status" role="status"><span class="gs-state">waiting</span><span class="gs-why"></span></p></div>`;
+main.innerHTML = `<div class="gs-stage"><div class="gs-drift" aria-hidden="true"></div><img class="gs-img" alt=""><div class="gs-big" aria-hidden="true"></div></div><div class="gs-corner"><div class="gs-cam"><video class="gs-video" muted playsinline autoplay></video></div><p class="gs-status" role="status"><span class="gs-state">waiting</span><span class="gs-why"></span></p></div>`;
 $("#canvas").after(main);
 const video = $(".gs-video", main), img = $(".gs-img", main), stateEl = $(".gs-state", main), whyEl = $(".gs-why", main);
-const corner = $(".gs-corner", main), cam = $(".gs-cam", main);
+const corner = $(".gs-corner", main), cam = $(".gs-cam", main), big = $(".gs-big", main);
+let pic = img;   // what shows the active animal large: the image, or the emoji box
+main.style.setProperty("--gs-emo", LAYOUT.emojiShare);
+main.style.setProperty("--gs-sway-deg", LAYOUT.swayDeg + "deg");
+main.style.setProperty("--gs-sway-px", LAYOUT.swayPx + "px");
+main.style.setProperty("--gs-sway-ms", LAYOUT.swayMs + "ms");
+big.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
+big.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
+/* An animal's face: its image, or its emoji as text in the system font. */
+const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const face = (g) => `<span class="gs-face">${g.image ? `<img alt="" src="${esc(g.image)}">` : `<span class="gs-emo">${esc(g.emoji || "")}</span>`}</span>`;
 img.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
 img.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
 /* The status line: the state, and beside it, for tuning, the live reason. */
@@ -76,7 +93,8 @@ function layout() {
   cam.style.height = Math.round(pw / aspect) + "px";
   corner.style.right = corner.style.bottom = LAYOUT.edge + "px";
   paths();
-  const iw = img.naturalWidth, ih = img.naturalHeight;
+  /* The emoji box is square; an image keeps its own shape. */
+  const iw = pic === img ? img.naturalWidth : 1, ih = pic === img ? img.naturalHeight : 1;
   if (!iw || !ih) return;
   const m = LAYOUT.margin, cx = W / 2, cy = H / 2;
   let k = Math.max(0, Math.min((W - 2 * m) / iw, (H - 2 * m) / ih));
@@ -85,7 +103,8 @@ function layout() {
   const left = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, top = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
   if (cx + (k * iw) / 2 > left && cy + (k * ih) / 2 > top) k = Math.max(0, Math.min(k, Math.max((2 * (left - cx)) / iw, (2 * (top - cy)) / ih)));
   const w = Math.round(k * iw), h = Math.round(k * ih);
-  Object.assign(img.style, { width: w + "px", height: h + "px", left: Math.round(cx - w / 2) + "px", top: Math.round(cy - h / 2) + "px" });
+  Object.assign(pic.style, { width: w + "px", height: h + "px", left: Math.round(cx - w / 2) + "px", top: Math.round(cy - h / 2) + "px" });
+  if (pic === big) { big.style.fontSize = Math.round(w * LAYOUT.emojiShare) + "px"; big.style.setProperty("--gs-sway-px", (LAYOUT.swayPx * w) / tokSize() + "px"); }
 }
 new ResizeObserver(layout).observe(main);
 img.addEventListener("load", layout);
@@ -95,25 +114,27 @@ video.addEventListener("resize", () => { if (video.videoWidth && video.videoHeig
 /* ---- the drift: one token per gesture, each on its own smooth loop ----
    A path is a Lissajous loop inside one of two strips that leave out the
    preview's corner: the strip left of it, or the strip above it, in turn
-   by token. Each loop is sampled into the keyframes of a transform
-   animation, so the page can tell where a token will be at any moment. */
+   by token. Each loop is sampled at equal steps along its length into the
+   keyframes of a linear transform animation that lasts its length over
+   driftSpeed: every token moves at the same px per second, whatever its
+   path, and the page can tell where a token will be at any moment. */
 const drift = $(".gs-drift", main);
 let tokens = [];   // { g, el, n, dur, pts, anim }
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const hash = (s) => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 16777619); return (h >>> 0) / 4294967296; };
 const tokSize = () => (innerWidth <= LAYOUT.phoneMaxWidth ? LAYOUT.tokenPhone : LAYOUT.token);
-const N = 64;
+const N = 128, FINE = 1024;
 function buildTokens(library) {
   if (tokens.length) return;
   drift.style.setProperty("--gs-tok-op", LAYOUT.tokenOpacity);
   drift.style.setProperty("--gs-dim-op", LAYOUT.dimOpacity);
   tokens = library.map((g, i) => {
     const el = document.createElement("div");
-    el.className = "gs-tok"; el.dataset.id = g.id;
-    el.innerHTML = `<img alt="" src="${g.image}">`;
+    el.className = "gs-tok"; el.dataset.id = g.id; el.dataset.motion = g.motion || "still";
+    el.innerHTML = face(g);
     drift.appendChild(el);
     const h = hash(g.id);
-    return { g, el, n: i, dur: LAYOUT.loopMin + h * (LAYOUT.loopMax - LAYOUT.loopMin), phase: hash(g.id + "~"), kx: 1 + (i % 2), ky: 2 - (i % 2), fx: h * 6.283, fy: hash(g.id + "y") * 6.283, pts: [], anim: null };
+    return { g, el, n: i, dur: 1, phase: hash(g.id + "~"), kx: 1 + (i % 2), ky: 2 - (i % 2), fx: h * 6.283, fy: hash(g.id + "y") * 6.283, pts: [], anim: null };
   });
   paths();
 }
@@ -122,13 +143,25 @@ function paths() {
   if (!W || !H || !tokens.length) return;
   const size = tokSize(), m = LAYOUT.inset, still = reduced();
   drift.style.setProperty("--gs-tok", size + "px");
+  main.classList.toggle("gs-still", still);
   const cl = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, ct = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
   for (const t of tokens) {
     /* Its strip, and the loop inside it. */
     const [x0, y0, x1, y1] = t.n % 2 === 0 ? [m, m, cl - m, H - m] : [m, m, W - m, ct - m];
     const ax = Math.max(0, (x1 - x0 - size) / 2), ay = Math.max(0, (y1 - y0 - size) / 2), cx = x0 + ax, cy = y0 + ay;
-    t.pts = Array.from({ length: N + 1 }, (_, k) => { const u = (k / N) * 2 * Math.PI; return [cx + ax * Math.sin(t.kx * u + t.fx), cy + ay * Math.sin(t.ky * u + t.fy)]; });
+    const raw = Array.from({ length: FINE + 1 }, (_, k) => { const u = (k / FINE) * 2 * Math.PI; return [cx + ax * Math.sin(t.kx * u + t.fx), cy + ay * Math.sin(t.ky * u + t.fy)]; });
+    const cum = [0];
+    for (let k = 1; k <= FINE; k++) cum.push(cum[k - 1] + Math.hypot(raw[k][0] - raw[k - 1][0], raw[k][1] - raw[k - 1][1]));
+    const len = cum[FINE];
+    let k = 0;
+    t.pts = Array.from({ length: N + 1 }, (_, j) => {
+      const d = (j / N) * len;
+      while (k < FINE - 1 && cum[k + 1] < d) k++;
+      const e = cum[k + 1] > cum[k] ? (d - cum[k]) / (cum[k + 1] - cum[k]) : 0;
+      return [raw[k][0] + (raw[k + 1][0] - raw[k][0]) * e, raw[k][1] + (raw[k + 1][1] - raw[k][1]) * e];
+    });
     const was = t.anim ? (t.anim.currentTime % t.dur) / t.dur : t.phase;
+    t.dur = Math.max(1000, (len / LAYOUT.driftSpeed) * 1000);
     if (t.anim) t.anim.cancel();
     t.anim = null;
     if (still) { const [x, y] = at(t, t.phase); t.el.style.transform = `translate(${x}px, ${y}px)`; continue; }
@@ -151,35 +184,35 @@ const tokenOf = (g) => tokens.find((t) => t.g.id === g.id);
 function newFlyer(t) {
   if (flyer) flyer.remove();
   flyer = document.createElement("div");
-  flyer.className = "gs-tok gs-fly";
-  flyer.innerHTML = `<img alt="" src="${t.g.image}">`;
+  flyer.className = "gs-tok gs-fly"; flyer.dataset.motion = t.g.motion || "still";
+  flyer.innerHTML = face(t.g);
   drift.appendChild(flyer);
   return flyer;
 }
 /* The image's box, and the transform that puts it where a token is. */
-function imgBox() { return { x: img.offsetLeft, y: img.offsetTop, w: img.offsetWidth, h: img.offsetHeight }; }
+function imgBox() { return { x: pic.offsetLeft, y: pic.offsetTop, w: pic.offsetWidth, h: pic.offsetHeight }; }
 const asToken = (b, [x, y], size) => { const k = size / Math.max(b.w, b.h); return `translate(${x + size / 2 - (b.x + b.w / 2)}px, ${y + size / 2 - (b.y + b.h / 2)}px) scale(${k})`; };
 function comeForward(g) {
   drift.classList.add("dim");
   const t = tokenOf(g);
-  img.classList.add("on");
-  if (!t || reduced() || !img.offsetWidth) return;
+  pic.classList.add("on");
+  if (!t || reduced() || !pic.offsetWidth) return;
   const size = tokSize(), b = imgBox(), from = ahead(t, 0), mid = [b.x + b.w / 2 - size / 2, b.y + b.h / 2 - size / 2], k = Math.max(b.w, b.h) / size;
   t.el.classList.add("away");
   const f = newFlyer(t);
   f.animate([{ transform: `translate(${from[0]}px, ${from[1]}px)`, opacity: LAYOUT.tokenOpacity }, { transform: `translate(${mid[0]}px, ${mid[1]}px) scale(${k})`, opacity: 0 }], { duration: LAYOUT.flyMs, easing: "ease-in-out", fill: "forwards" });
-  img.animate([{ transform: asToken(b, from, size), opacity: 0 }, { transform: "none", opacity: 1 }], { duration: LAYOUT.flyMs, easing: "ease-in-out" });
+  pic.animate([{ transform: asToken(b, from, size), opacity: 0 }, { transform: "none", opacity: 1 }], { duration: LAYOUT.flyMs, easing: "ease-in-out" });
 }
 /* ...and back: the image shrinks into its token at the centre, which
    rejoins its path where the path will be by then. */
 function goBack(g) {
-  const t = g && tokenOf(g);
-  const done = () => { img.classList.remove("on"); drift.classList.remove("dim"); if (t) t.el.classList.remove("away"); if (flyer) { flyer.remove(); flyer = null; } };
-  if (!t || reduced() || !img.offsetWidth) { done(); return; }
+  const t = g && tokenOf(g), el = pic;
+  const done = () => { el.classList.remove("on"); drift.classList.remove("dim"); if (t) t.el.classList.remove("away"); if (flyer) { flyer.remove(); flyer = null; } };
+  if (!t || reduced() || !el.offsetWidth) { done(); return; }
   const size = tokSize(), b = imgBox(), mid = [b.x + b.w / 2 - size / 2, b.y + b.h / 2 - size / 2], total = LAYOUT.shrinkMs + LAYOUT.rejoinMs;
   const to = ahead(t, total);
-  img.animate([{ transform: "none", opacity: 1 }, { transform: asToken(b, mid, size), opacity: 0 }], { duration: LAYOUT.shrinkMs, easing: "ease-in", fill: "forwards" })
-    .finished.then(() => { img.classList.remove("on"); img.getAnimations().forEach((a) => a.cancel()); }, () => {});
+  el.animate([{ transform: "none", opacity: 1 }, { transform: asToken(b, mid, size), opacity: 0 }], { duration: LAYOUT.shrinkMs, easing: "ease-in", fill: "forwards" })
+    .finished.then(() => { el.classList.remove("on"); el.getAnimations().forEach((a) => { if (!(a instanceof CSSAnimation)) a.cancel(); }); }, () => {});
   drift.classList.remove("dim");
   const f = newFlyer(t), p = LAYOUT.shrinkMs / total;
   const a = f.animate([{ transform: `translate(${mid[0]}px, ${mid[1]}px)`, opacity: 0, offset: 0 }, { transform: `translate(${mid[0]}px, ${mid[1]}px)`, opacity: LAYOUT.tokenOpacity, offset: p },
@@ -252,14 +285,16 @@ async function loadLibrary() {
   const get = (u) => fetch(u, { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error(u + " " + r.status); return r.json(); });
   const list = await get("/gesture/gestures/index.json");
   const all = await Promise.all(list.map((f) => get("/gesture/gestures/" + f)));
-  return all.map((g) => ({ ...g, image: "/gesture/" + g.image }));
+  return all.map((g) => ({ ...g, image: g.image ? "/gesture/" + g.image : null }));
 }
 let modelsP = null;
 const ready = () => modelsP || (modelsP = (window.__gestureLibrary ? Promise.resolve(window.__gestureLibrary) : loadLibrary())
   .then(async (library) => {
     buildTokens(library);
-    const faces = library.some((g) => (g.kind || "pose") === "pose");
-    return { models: await (window.__gestureLoader || loadModels)({ faces }), library, faces };
+    /* Only entries with a rule are matched; display-only ones just drift. */
+    const rules = library.filter((g) => g.display !== "only");
+    const faces = rules.some((g) => (g.kind || "pose") === "pose");
+    return { models: await (window.__gestureLoader || loadModels)({ faces }), library: rules, faces };
   }).catch((e) => { modelsP = null; throw e; }));
 
 /* ---- camera and loop ---- */
@@ -324,8 +359,7 @@ function stop() {
   if (motion) motion.reset();
   clearTimeout(hideTimer);
   active = null;
-  img.getAnimations().forEach((a) => a.cancel());
-  img.classList.remove("on");
+  for (const el of [img, big]) { el.getAnimations().forEach((a) => { if (!(a instanceof CSSAnimation)) a.cancel(); }); el.classList.remove("on"); }
   drift.classList.remove("dim");
   tokens.forEach((t) => t.el.classList.remove("away"));
   if (flyer) { flyer.remove(); flyer = null; }
@@ -341,10 +375,18 @@ function show(p, c, m) {
     clearTimeout(hideTimer); hideTimer = 0;
     if (active !== p) {
       active = p;
-      img.getAnimations().forEach((a) => a.cancel());
-      img.src = p.image;
-      /* Its token comes forward once the image's size is known. */
-      img.decode().catch(() => {}).then(() => { if (active === p) { layout(); comeForward(p); } });
+      for (const el of [img, big]) { el.getAnimations().forEach((a) => { if (!(a instanceof CSSAnimation)) a.cancel(); }); el.classList.remove("on"); }
+      if (p.image) {
+        pic = img;
+        img.src = p.image;
+        /* Its token comes forward once the image's size is known. */
+        img.decode().catch(() => {}).then(() => { if (active === p) { layout(); comeForward(p); } });
+      } else {
+        pic = big;
+        big.dataset.motion = p.motion || "still";
+        big.innerHTML = face(p);
+        layout(); comeForward(p);
+      }
     }
     say(p.emoji + " detected");
   } else {
