@@ -5,10 +5,11 @@
    the gesture library (gestures/, learned by scripts/gesture-enroll.mjs),
    fed the landmark fixtures of fixtures/gesture/ (see make.mjs: recorded
    from raccoon_paws.mov, derived from it, or made) instead of a live
-   camera: the held raccoon frames trigger, again and again, through short
-   dropouts; open palms, fists, a heart, hands away from the face or below
-   the chin, one hand and no face never do; a second gesture enrolled from
-   other fixtures and the raccoon never fire on each other. No camera and
+   camera. The raccoon is a motion: both hands opening and closing by the
+   face trigger it, again and again, and it fades 1.5s after they stop;
+   one hand moving, hands held still, the motion away from the face, no
+   face never do. A pose gesture beside it still holds 500ms, as in Step 83,
+   and neither fires on the other's frames. No camera and
    no CDN: getUserMedia gives a canvas stream, and window.__gestureLoader
    stands in for HandLandmarker and FaceDetector. */
 import { launch } from "../cdp.mjs";
@@ -30,7 +31,7 @@ const STUBS=`(()=>{
  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:gum}});
  /* Both detectors, from one recorded frame per tick: hands first, then the face. */
  window.__ts=[];window.__fi=0;window.__cur=null;window.__seen=new Set();
- window.__gestureLoader=async()=>({hands:{detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];__cur=q[__fi++%q.length];return {landmarks:__cur.landmarks,worldLandmarks:__cur.worldLandmarks}}},
+ window.__gestureLoader=async()=>({hands:{detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];if(window.__frame!==window.__lf){window.__lf=window.__frame;window.__t0=t}__fi++;__cur=q[Math.floor((t-__t0)/(1000/30))%q.length];return {landmarks:__cur.landmarks,worldLandmarks:__cur.worldLandmarks}}},
   faces:{detectForVideo:(v)=>({detections:__cur.faces.map(b=>({boundingBox:{originX:b.x*v.videoWidth,originY:b.y*v.videoHeight,width:b.w*v.videoWidth,height:b.h*v.videoHeight}}))})}});
  new MutationObserver(()=>{const e=document.querySelector('.gs-state');if(e)__seen.add(e.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true});
  window.__everOn=false;new MutationObserver(()=>{if(document.querySelector('.gs-img.on'))window.__everOn=true}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
@@ -68,54 +69,40 @@ try{
  check("one live camera track, shown mirrored in the preview window, at the camera's aspect ratio",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),c=document.querySelector('.gs-cam').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&Math.abs(c.width/c.height-v.videoWidth/v.videoHeight)<0.03&&r.width<=c.width})()`));
  check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&getComputedStyle(m.querySelector('.gs-stage')).backgroundColor==='rgba(0, 0, 0, 0)'&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
- // ---- the rule, on recorded frames ----
- await ev(p,`__frame='held';true`);await wait(300);
- check("paws held 300ms: no image yet",!(await onNow(p)).on&&!(await ev(p,`__everOn`)));
- await wait(350);
+ // ---- the raccoon, a motion, on recorded frames (30 a second, as recorded) ----
+ const MOT=/^🦝 cycles \d+\/2 · swing \d\.\d\d \/ 0\.10$/;
  let s=await onNow(p);
- check("held raccoon frames, 600ms: the image, and 🦝 detected",s.on&&s.status==="🦝 detected",s);
- for(let i=0;i<10&&(s=await onNow(p)).op<1;i++)await wait(50);
- check("faded in within about 200ms, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
- await wait(800);
- check("stays while held",(await onNow(p)).on);
- await ev(p,`__frame='none';true`);await wait(400);s=await onNow(p);
- check("hands drop: still there, status back to waiting, the reason beside it",s.on&&s.op===1&&s.status==="waiting"&&s.why==="0 hands",s);
- await wait(800);
- check("still there 1.2s after",(await onNow(p)).on);
- await wait(1100);s=await onNow(p);
- check("faded out after 1.5s",!s.on&&s.op===0,s);
-
- // the bug of Dec 16: it must trigger every time it is held, the loop running throughout
+ const watch=async(ms)=>{const out=[];for(let k=0;k<ms/100;k++){await wait(100);out.push(await onNow(p))}return out};
+ await ev(p,`__everOn=false;__frame='motion';true`);
+ let w=await watch(2200);
+ const firstOn=w.findIndex(x=>x.on);
+ check("both hands opening and closing twice by the face: the image, and 🦝 detected",firstOn>=0&&w.at(-1).on&&w.at(-1).status==="🦝 detected",w.map(x=>x.status+' '+x.why));
+ check("shown once the 2nd cycle completes, before 2.2s, with the cycles counting up before it",firstOn>3&&w.slice(0,firstOn).some(x=>/cycles 1\/2/.test(x.why))&&!w.slice(0,firstOn).some(x=>x.on),w.map(x=>x.why));
+ for(let k=0;k<10&&(s=await onNow(p)).op<1;k++)await wait(50);
+ check("faded in, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
+ w=await watch(3000);
+ check("stays the whole time the hands keep opening and closing (3s more)",w.every(x=>x.on),w.map(x=>x.on?1:0).join(''));
+ await ev(p,`__frame='still';true`);
+ w=await watch(2400);
+ const offAt=w.findIndex(x=>!x.on);
+ check("the motion stops, hands still by the face: it fades about 1.5s after",offAt>=11&&offAt<=22&&!w.at(-1).on&&w.at(-1).op===0,w.map(x=>x.on?1:0).join(''));
+ check("then the status line shows cycles and swing",MOT.test(w.at(-1).why)&&w.at(-1).status==="waiting",w.at(-1));
  const calls0=await ev(p,`__ts.length`);
  for(const n of ["second","third"]){
-  await ev(p,`__everOn=false;__frame='held';true`);await wait(750);s=await onNow(p);
-  check(`the held raccoon frames trigger a ${n} time`,s.on&&s.status==="🦝 detected",s);
-  await ev(p,`__frame='none';true`);await wait(2300);
-  check(`and fade out again after the ${n}`,!(await onNow(p)).on);
+  await ev(p,`__everOn=false;__frame='motion';true`);w=await watch(2200);
+  check(`the motion triggers a ${n} time`,w.at(-1).on,w.map(x=>x.why));
+  await ev(p,`__frame='none';true`);await wait(2400);
+  check(`and fades again after the ${n}`,!(await onNow(p)).on);
  }
  check("the loop kept running throughout, timestamps strictly increasing",await ev(p,`__ts.length`)>calls0+60&&await ev(p,`__ts.every((t,i)=>!i||t>__ts[i-1])`));
- await ev(p,`__everOn=false;__frame='held';true`);await wait(250);await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='held';true`);await wait(150);
- check("a 200ms dropout inside the hold: the hold goes on, it triggers",(await onNow(p)).on);
- await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='held';true`);await wait(100);s=await onNow(p);
- check("a 200ms dropout once showing: no fade, still detected",s.on&&s.op===1&&s.status==="🦝 detected",s);
- await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__everOn=false;__frame='unseen';true`);await wait(750);
- check("another paws hold of the clip, not enrolled: triggers too",(await onNow(p)).on);
- await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__everOn=false;__frame='held';true`);await wait(300);await ev(p,`__frame='none';true`);await wait(700);
- check("paws for 300ms then gone: never shown",!(await ev(p,`__everOn`)),await onNow(p));
- await ev(p,`__everOn=false;__frame='one';true`);await wait(900);
- check("one hand, recorded: never shown, the reason says 1 hand",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting"&&(await onNow(p)).why==="1 hand");
- await ev(p,`__everOn=false;__frame='open';true`);await wait(2500);
- s=await onNow(p);check("two open palms, recorded, 2.5s: never shown; the status line shows 🦝 distance / threshold",!(await ev(p,`__everOn`))&&/^🦝 \d\.\d{3} \/ \d\.\d{3}$/.test(s.why)&&+s.why.split(' ')[1]>+s.why.split(' ')[3],s);
- for(const [k,name] of [["fists","two fists (made from recorded palms)"],["heart","a heart with both hands (made)"],["away","hands raised away from the face (recorded paws, moved out)"],["below","hands below the chin (recorded paws, moved down)"],["noface","no face (recorded paws, face taken away)"]]){
-  await ev(p,`__everOn=false;__frame='${k}';true`);await wait(1500);s=await onNow(p);
-  check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&s.status==="waiting"&&(k!=="noface"||s.why==="no face"),s);
+ for(const [k,name,why] of [["onehand","one hand opening and closing, the other still (recorded, one hand held)",MOT],["still","both hands held still, closed (recorded)",MOT],["open","both hands held still, open (recorded)",MOT],["far","opening and closing far from the face (recorded, moved out)",/^hands away from face$/],["noface","no face (recorded, face taken away)",/^no face$/],["one","one hand (recorded)",/^1 hand$/]]){
+  await ev(p,`__everOn=false;__frame='${k}';true`);w=await watch(3000);
+  check(`never triggers: ${name}`,!(await ev(p,`__everOn`))&&w.every(x=>x.status==="waiting")&&why.test(w.at(-1).why),w.at(-1));
  }
  await ev(p,`__frame='none';true`);
 
  // ---- leaving ----
- await ev(p,`__frame='held';true`);await wait(700);
+ await ev(p,`__frame='motion';true`);await wait(2000);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(500);
  check("leaving the tab stops every camera track and clears the view",await ev(p,`__tracks.length>0&&__tracks.every(t=>t.readyState==='ended')&&!document.querySelector('.gs-video').srcObject&&!document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='none'&&!document.querySelector('.gs-img.on')`));
  check("the page's own canvas is back",await ev(p,`getComputedStyle(document.querySelector('#canvas')).display!=='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='false'`));
@@ -150,7 +137,7 @@ try{
  check("1440px: the preview in the bottom right, 160 to 280px wide, a hairline card",g.cam.w>=160&&g.cam.w<=280&&g.main.r-g.cam.r<=24&&g.main.b-g.corner.b<=24&&g.cam.l>g.main.l+g.main.w/2&&g.cam.t>g.main.t+g.main.h/2&&g.border==='1px'&&g.radius==='12px',g);
  check("1440px: the status line right under the preview, small and muted",g.st.t>=g.cam.b&&g.st.t-g.cam.b<=12&&Math.abs(g.st.r-g.cam.r)<=1&&g.stFont<=12,g);
  check("1440px, waiting: no image, the rest page background",!g.on&&g.stageBg==='rgba(0, 0, 0, 0)',g);
- await ev(p,`__frame='held';true`);await wait(900);
+ await ev(p,`__frame='motion';true`);await wait(2000);
  g=await geo(p);
  check("1440px, triggered: image centred, as large as the margins allow, larger than the preview, never over it",g.on&&g.centred&&g.bigger&&g.clear&&(g.img.h>=g.main.h-64-1||g.img.w>=g.main.w-64-1),g);
  check("1440px: a margin around the image",g.img.l-g.main.l>=31&&g.img.t-g.main.t>=31&&g.main.r-g.img.r>=31&&g.main.b-g.img.b>=31,g);
@@ -162,7 +149,7 @@ try{
  await p.emulate({width:390,height:844});await ev(p,`__deny=false;true`);
  await p.clickOn('[data-gesture]');await wait(600);
  check("390px: the preview about 35% of the screen width, it and the status line on screen",await ev(p,`(()=>{const c=document.querySelector('.gs-cam').getBoundingClientRect(),t=document.querySelector('.gs-status').getBoundingClientRect();return Math.abs(c.width-0.35*innerWidth)<2&&c.right<=innerWidth&&t.bottom<=innerHeight&&t.top>=c.bottom})()`),await geo(p));
- await ev(p,`__frame='held';true`);await wait(900);
+ await ev(p,`__frame='motion';true`);await wait(2000);
  const g390=await geo(p);
  check("390px, triggered: image centred, larger than the preview, clear of it",g390.on&&g390.centred&&g390.bigger&&g390.clear,g390);
  check("390px: nothing scrolls horizontally",await ev(p,`document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#gs-canvas').scrollWidth<=document.querySelector('#gs-canvas').clientWidth`));
@@ -173,25 +160,30 @@ try{
  check("no frame left the browser: no request outside this origin",JSON.stringify(await ev(p,`__ext.filter(u=>!/fonts\\.(googleapis|gstatic)\\.com/.test(u))`))==="[]",await ev(p,`__ext`));
  check("no page errors",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
 
- // ---- a second gesture, enrolled from other fixtures: neither fires on the other ----
+ // ---- a pose gesture still works as in Step 83, beside the motion ----
  const FX=JSON.parse(FRAMES), raccoon=JSON.parse(readFileSync(new URL("../../gesture/gestures/raccoon.json",import.meta.url),"utf8"));
+ check("the shipped raccoon is a motion",raccoon.kind==="motion"&&raccoon.signal==="curl"&&raccoon.hands===2&&raccoon.cycles===2&&raccoon.window===2500&&raccoon.minAmplitude>0&&raccoon.placement&&!raccoon.templates,raccoon);
  const dseq=[...FX.open.slice(0,8),...FX.fists,...FX.open.slice(8,16)].map((frame,i)=>({t:Math.round(i*1000/30),frame}));
- const dummy=enroll({frames:dseq,others:raccoon.templates});
- check("the dummy (two fists) enrolls from its fixtures, the raccoon as another gesture",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
- const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",emoji:"🐻",image:"/gesture/raccoon_rose.jpg",threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives}];
+ const dummy=enroll({frames:dseq,others:raccoon.templates||[]});
+ check("a pose (two fists) enrolls from its fixtures",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
+ const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",kind:"pose",emoji:"🐻",image:"/gesture/raccoon_rose.jpg",threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives}];
  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,`window.__gestureLibrary=${JSON.stringify(LIB)};true`);
  await p.clickOn('[data-gesture]');await wait(600);
- await ev(p,`__seen.clear();__frame='fists';true`);await wait(900);
- check("the dummy fires on its own frames",(await onNow(p)).status==="🐻 detected"&&!(await ev(p,`__seen.has('🦝 detected')`)),await onNow(p));
- await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__seen.clear();__frame='held';true`);await wait(1200);await ev(p,`__frame='unseen';true`);await wait(1200);
- check("raccoon frames: the raccoon fires, the dummy never",(await onNow(p)).status==="🦝 detected"&&!(await ev(p,`__seen.has('🐻 detected')`)),await ev(p,`[...__seen]`));
- await ev(p,`__frame='none';true`);await wait(2300);
- await ev(p,`__seen.clear();__frame='fists';true`);await wait(1500);
- check("dummy frames: the raccoon never fires",!(await ev(p,`__seen.has('🦝 detected')`)),await ev(p,`[...__seen]`));
+ await ev(p,`__everOn=false;__seen.clear();__frame='fists';true`);await wait(300);
+ check("pose held 300ms: not yet (the 500ms hold)",!(await ev(p,`__everOn`)));
+ await wait(400);
+ check("pose held 700ms: 🐻 detected",(await onNow(p)).status==="🐻 detected");
+ await ev(p,`__frame='none';true`);await wait(2400);
+ check("pose gone: faded",!(await onNow(p)).on);
+ await ev(p,`__everOn=false;__frame='fists';true`);await wait(250);await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='fists';true`);await wait(200);
+ check("pose: a 200ms dropout inside the hold does not reset it",(await onNow(p)).status==="🐻 detected");
+ await ev(p,`__frame='none';true`);await wait(2400);
+ check("pose frames: the raccoon never fires",!(await ev(p,`__seen.has('🦝 detected')`)),await ev(p,`[...__seen]`));
+ await ev(p,`__seen.clear();__frame='motion';true`);await wait(2500);
+ check("motion frames: the raccoon fires, the pose never",(await onNow(p)).status==="🦝 detected"&&!(await ev(p,`__seen.has('🐻 detected')`)),await ev(p,`[...__seen]`));
  await ev(p,`__frame='none';true`);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
- check("no page errors with two gestures",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
+ check("no page errors with both kinds",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
 
  // ---- Alex ----
  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(2200);
@@ -199,8 +191,8 @@ try{
  await ev(p,STUBS);
  await p.clickOn('[data-gesture]');await wait(600);
  check("alex-phone: 🪄 opens, the camera runs",await ev(p,`document.body.classList.contains('gesture-open')`)&&await live(p)===1);
- await ev(p,`__frame='held';true`);await wait(700);
- check("alex-phone: paws show the image",(await onNow(p)).on);
+ await ev(p,`__frame='motion';true`);await wait(2000);
+ check("alex-phone: the motion shows the image",(await onNow(p)).on);
  await ev(p,`__frame='none';true`);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture])');await wait(400);
  check("alex-phone: leaving stops every track",await ev(p,`__tracks.length>0&&__tracks.every(t=>t.readyState==='ended')`));

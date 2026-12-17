@@ -1,5 +1,12 @@
 /* 🪄 Enroll a gesture from a clip: one clip and one image make a new one.
  *
+ * A motion (open and close, open and close):
+ *   node personal-agent/scripts/gesture-enroll.mjs --kind motion --id raccoon --emoji 🦝 \
+ *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov [--video clip2.mov]
+ * counts the curl cycles of each hand in each clip, sets minAmplitude to half
+ * the median swing and the placement box from where the hands were.
+ *
+ * A pose (held still), the default kind:
  *   node personal-agent/scripts/gesture-enroll.mjs --id raccoon --emoji 🦝 \
  *     --image raccoon_rose.jpg --video personal-agent/import/gesture/raccoon_paws.mov \
  *     [--start 2.55 --end 3.85] [--negatives personal-agent/import/gesture/not_raccoon.mov]
@@ -24,7 +31,7 @@ import { tmpdir } from "node:os";
 import { join, dirname, extname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launch } from "./cdp.mjs";
-import { CONFIG, enroll } from "../gesture/features.js";
+import { CONFIG, enroll, enrollMotion } from "../gesture/features.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GESTURE = resolve(HERE, "../gesture"), LIB = join(GESTURE, "gestures");
@@ -34,10 +41,15 @@ for (let i = 2; i < process.argv.length; i++) {
   const a = process.argv[i];
   if (!a.startsWith("--")) continue;
   const k = a.slice(2), v = process.argv[i + 1];
-  if (v === undefined || v.startsWith("--")) args[k] = true; else { args[k] = v; i++; }
+  const val = v === undefined || v.startsWith("--") ? true : (i++, v);
+  if (k === "video") (args.videos = args.videos || []).push(val); else args[k] = val;
 }
 const fail = (m) => { console.error(m); process.exit(1); };
+args.video = args.videos && args.videos[0];
+const kind = args.kind || "pose";
+if (!["pose", "motion"].includes(kind)) fail("--kind: pose or motion");
 for (const k of ["id", "video"]) if (!args[k]) fail(`--${k} is needed`);
+for (const v of args.videos) if (!existsSync(v)) fail(`no such clip: ${v}`);
 if (!args.dry && (!args.emoji || !args.image)) fail("--emoji and --image are needed (or --dry)");
 if (!/^[a-z0-9-]+$/.test(args.id)) fail("--id: lower-case letters, digits and dashes");
 if (!existsSync(args.video)) fail(`no such clip: ${args.video}`);
@@ -103,7 +115,33 @@ async function framesOf(video, cut = []) {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-/* ---- enroll ---- */
+/* ---- enroll a motion ---- */
+if (kind === "motion") {
+  const clips = [];
+  for (const v of args.videos) { console.log(`reading ${v}`); clips.push(await framesOf(v)); }
+  if (args.dump) writeFileSync(args.dump, JSON.stringify({ clips: clips.map((c) => c.frames) }));
+  const r = enrollMotion({ clips: clips.map((c) => c.frames) });
+  r.per.forEach((p, i) => console.log(`${args.videos[i].split("/").pop()}: ${p.frames} frames, ${p.valid} with 2 hands and 1 face` +
+    (p.cycles ? `; cycles found: left hand ${p.cycles[0].length}, right hand ${p.cycles[1].length} (peaks ${p.cycles[0].map((c) => (c.peakT / 1000).toFixed(2) + "s").join(", ")} | ${p.cycles[1].map((c) => (c.peakT / 1000).toFixed(2) + "s").join(", ")})` : "")));
+  if (r.error) fail("not enrolled: " + r.error);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  console.log(`swing measured: ${r.swings.length} swings, ${r2(r.swings[0])} to ${r2(r.swings[r.swings.length - 1])}, median ${r2(r.median)}`);
+  console.log(`chosen: minAmplitude ${r2(r.minAmplitude)}; placement: hands within ${r2(r.placement.x)} face widths of the face centre, ${r2(r.placement.yMin)} to ${r2(r.placement.yMax)} face widths below it`);
+  const few = r.per.filter((p) => Math.min(...p.cycles.map((c) => c.length)) < CONFIG.motion.defaults.cycles);
+  if (few.length) console.log(`note: ${few.length} clip(s) show fewer than ${CONFIG.motion.defaults.cycles} cycles in a hand at that swing`);
+  if (args.dry) { console.log("--dry: nothing written"); process.exit(0); }
+  const index = existsSync(join(LIB, "index.json")) ? JSON.parse(readFileSync(join(LIB, "index.json"), "utf8")) : [];
+  const g = { id: args.id, emoji: args.emoji, image: args.image, kind: "motion", ...CONFIG.motion.defaults, minAmplitude: r2(r.minAmplitude),
+    placement: { x: r2(r.placement.x), yMin: r2(r.placement.yMin), yMax: r2(r.placement.yMax) },
+    enrolled: { from: args.videos.map((v) => v.split("/").pop()), cycles: r.per.map((p) => p.cycles.map((c) => c.length)), medianSwing: r2(r.median) } };
+  writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g, null, 1) + "\n");
+  if (!index.includes(`${args.id}.json`)) index.push(`${args.id}.json`);
+  writeFileSync(join(LIB, "index.json"), JSON.stringify(index, null, 1) + "\n");
+  console.log(`wrote personal-agent/gesture/gestures/${args.id}.json`);
+  process.exit(0);
+}
+
+/* ---- enroll a pose ---- */
 console.log(`reading ${args.video}`);
 for (const k of ["start", "end"]) if (args[k] !== undefined && !(+args[k] >= 0)) fail(`--${k}: seconds`);
 const cut = [...(args.start !== undefined ? ["-ss", String(+args.start)] : []), ...(args.end !== undefined ? ["-to", String(+args.end)] : [])];
@@ -122,7 +160,7 @@ if (r.threshold !== undefined) {
 if (r.error) fail("not enrolled: " + r.error);
 if (args.dry) { console.log("--dry: nothing written"); process.exit(0); }
 const r3 = (v) => Math.round(v * 1000) / 1000;
-const g = { id: args.id, emoji: args.emoji, image: args.image, threshold: r3(r.threshold), templates: r.templates.map((f) => f.map(r3)), negatives: r.negatives.map((f) => f.map(r3)),
+const g = { id: args.id, emoji: args.emoji, image: args.image, kind: "pose", threshold: r3(r.threshold), templates: r.templates.map((f) => f.map(r3)), negatives: r.negatives.map((f) => f.map(r3)),
   enrolled: { from: args.video.split("/").pop() + (cut.length ? ` ${args.start ?? 0}-${args.end ?? "end"}s` : ""), negatives: negPath ? negPath.split("/").pop() : null, held: r.held, accept: r3(r.acc), reject: r3(r.rej) } };
 writeFileSync(join(LIB, `${args.id}.json`), JSON.stringify(g) + "\n");
 if (!index.includes(`${args.id}.json`)) index.push(`${args.id}.json`);

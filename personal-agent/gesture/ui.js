@@ -15,7 +15,7 @@
  * gestures/index.json, each learned from a clip by
  * scripts/gesture-enroll.mjs; features and matching are in features.js.
  */
-import { CONFIG, classify, tracker } from "./features.js";
+import { CONFIG, classify, tracker, motionTracker } from "./features.js";
 
 /* Every size of the layout, in px unless said. The preview is a small
    window in the bottom right of the canvas area; the image takes the rest. */
@@ -152,6 +152,7 @@ const ready = () => modelsP || (modelsP = Promise.all([(window.__gestureLoader |
 /* ---- camera and loop ---- */
 let stream = null, run = 0, raf = 0, lastTs = -1, active = null, hideTimer = 0;
 const track = tracker(CONFIG);
+let motion = null;   // the motion gestures' tracker, once the library is in
 
 async function start() {
   if (stream || run) return;
@@ -189,9 +190,13 @@ async function start() {
       frame = { aspect: H / W, landmarks: h.landmarks, worldLandmarks: h.worldLandmarks,
         faces: f.detections.map((d) => ({ x: d.boundingBox.originX / W, y: d.boundingBox.originY / H, w: d.boundingBox.width / W, h: d.boundingBox.height / H })) };
     } catch (e) { say("waiting", "detector error: " + String((e && e.message) || e).slice(0, 60)); return; }
+    /* Pose gestures: a match held for holdMs. Motion gestures: shown as
+       soon as their cycles are counted, no hold. */
+    if (!motion) motion = motionTracker(library, CONFIG);
     const c = classify(frame, library, CONFIG);
-    const id = track.step(c.match && c.match.id, t);
-    show(id ? library.find((g) => g.id === id) : null, c);
+    const m = motion.step(frame, t);
+    const id = m.active || track.step(c.match && c.match.id, t);
+    show(id ? library.find((g) => g.id === id) : null, c, m);
   };
   tick();
 }
@@ -203,6 +208,7 @@ function stop() {
   stream = null;
   video.srcObject = null;
   track.reset();
+  if (motion) motion.reset();
   clearTimeout(hideTimer);
   active = null;
   img.classList.remove("on");
@@ -210,18 +216,20 @@ function stop() {
 }
 
 /* ---- the image: in while held, out lingerMs after ----
-   The tracker reports the end graceMs after the last good frame, so the
-   wait from here is shorter by that much. */
-function show(p, c) {
+   The pose tracker reports the end graceMs after the last good frame, the
+   motion tracker keepMs after the last cycle, so the wait from here is
+   shorter by that much. */
+function show(p, c, m) {
   if (p) {
     clearTimeout(hideTimer); hideTimer = 0;
     if (active !== p) { active = p; img.src = p.image; }
     img.classList.add("on");
     say(p.emoji + " detected");
   } else {
-    if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, Math.max(0, CONFIG.lingerMs - CONFIG.graceMs));
-    /* For tuning: the closest gesture, "🦝 0.042 / 0.044", or why none counts. */
-    say("waiting", c.best ? `${c.best.g.emoji} ${c.best.d.toFixed(3)} / ${c.best.g.threshold.toFixed(3)}` : c.why);
+    if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, Math.max(0, CONFIG.lingerMs - (active.kind === "motion" ? CONFIG.motion.keepMs : CONFIG.graceMs)));
+    /* For tuning: a motion's "🦝 cycles 1/2 · swing 0.31 / 0.20", else the
+       closest pose's "🐻 0.042 / 0.044", or why none counts. */
+    say("waiting", m.status && (motion.kinds || !c.best) ? m.status : c.best ? `${c.best.g.emoji} ${c.best.d.toFixed(3)} / ${c.best.g.threshold.toFixed(3)}` : c.why);
   }
 }
 

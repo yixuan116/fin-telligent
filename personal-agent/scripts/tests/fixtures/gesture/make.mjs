@@ -7,6 +7,8 @@
  *
  * What each fixture is:
  *   held    recorded: the held paws, frames 91-103 (the part enrolled)
+ *   still   recorded: the stillest closed paws, frames 96-100 and back to 97,
+ *           looping without a jump: both hands held still, closed
  *   unseen  recorded: another paws hold of the clip, frames 68-74, not enrolled
  *   open    recorded: two open palms by the face, frames 58-64, 78-86, 106-114
  *   one     recorded: one hand in view, frames 10, 42, 43, 132
@@ -16,6 +18,10 @@
  *   fists   made:     open palms with every finger bent shut, held, a little jitter
  *   heart   made:     fingers curved, thumbs straight, the hands together under the face
  *   none    nothing in view
+ *   motion  recorded: both hands opening and closing by the face, frames 44-131
+ *   onehand derived:  the motion with the right hand held open (frame 82's)
+ *   far     derived:  the motion, each hand moved 1.3 face widths out from the face
+ * Each fixture plays at 30 frames a second, as recorded.
  * The clip itself stays out of the repo; these are points, not pictures.
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -94,6 +100,7 @@ const held = R(91, 103).map((i) => D[i]);
 const out = {
   note: "See make.mjs: recorded, derived and made fixtures, from raccoon_paws.mov (Dec 16, not committed).",
   held: held.map(clean),
+  still: [...R(96, 100), ...R(97, 99).reverse()].map((i) => clean(D[i])),
   unseen: R(68, 74).map((i) => clean(D[i])),
   open: [...R(58, 64), ...R(78, 86), ...R(106, 114)].map((i) => clean(D[i])),
   one: [10, 42, 43, 132].map((i) => clean(D[i])),
@@ -102,6 +109,9 @@ const out = {
   below: held.map((f) => { const g = C(f); shift(g, 0, 0, 1.4); shift(g, 1, 0, 1.4); return clean(g); }),
   fists: R(1, 20).map(() => clean(jitter(C(fist), 0.002))),
   heart: R(1, 13).map(() => clean(jitter(C(heart), 0.002))),
+  motion: R(44, 131).map((i) => clean(D[i])),
+  onehand: R(44, 131).map((i) => { const g = C(D[i]), [, r] = side(g), [, r0] = side(D[82]); g.worldLandmarks[r] = C(D[82].worldLandmarks[r0]); g.landmarks[r] = C(D[82].landmarks[r0]); return clean(g); }),
+  far: R(44, 131).map((i) => { const g = C(D[i]), [l, r] = side(g); shift(g, l, -1.3, 0); shift(g, r, 1.3, 0); return clean(g); }),
   none: [{ aspect: r4(D[0].aspect), landmarks: [], worldLandmarks: [], faces: D[20].faces.map((b) => ({ x: r4(b.x), y: r4(b.y), w: r4(b.w), h: r4(b.h) })) }]
 };
 writeFileSync(new URL("./frames.json", import.meta.url), JSON.stringify(out));
