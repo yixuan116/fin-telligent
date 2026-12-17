@@ -37,6 +37,8 @@ body.targets-open .ticker{display:block!important;height:0;visibility:hidden}
 .tg-fv{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tg-fv.none{color:var(--soft);font-style:italic}
 .tg-fn{font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+/* 全选: the first row of each checklist, a hairline below it. */
+.tg-fo.tg-fa{border-bottom:1px solid var(--rule);margin-bottom:2px}
 .tg-pop.sheet{left:0;right:0;bottom:0;top:auto;max-width:none;border-radius:12px 12px 0 0;border-bottom:0}
 .tg-pop.sheet .tg-pb{max-height:65vh;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 .tg-ph{display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px 6px;font-size:12px;color:var(--soft)}

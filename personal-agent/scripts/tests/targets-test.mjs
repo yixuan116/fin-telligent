@@ -377,6 +377,37 @@ try{
  await p.clickOn('.tg-fclr');await wait(300);
  const fs2=await fstate();
  check("Clear filters restores every role, the line and the filled icons go",(await shownIds()).length===N&&fs2.line===null&&fs2.on.length===0&&!fs2.pop&&JSON.stringify(await ev(p,`JSON.parse(localStorage.getItem('shsf-targets-cols2')).f`))==='{}',fs2);
+ // 全选: a select-all row atop every checklist
+ const fa=(k)=>ev(p,`(()=>{const a=document.querySelector('.tg-pop input[data-tg-fa=${k}]'),b=[...document.querySelectorAll('.tg-pop input[data-tg-fk=${k}]')];return a?{checked:a.checked,dash:a.indeterminate,on:b.filter(i=>i.checked).length,all:b.length}:null})()`);
+ await p.clickOn('[data-tg-f=verdict]');await wait(200);
+ check("全选 is the first row of each checklist, a hairline below it",await ev(p,`[...document.querySelectorAll('.tg-pop .tg-fs')].every(s=>{const r=s.children[1];return r&&r.classList.contains('tg-fa')&&r.textContent==='全选'&&r.querySelector('input[type=checkbox][data-tg-fa]')&&getComputedStyle(r).borderBottomStyle==='solid'&&getComputedStyle(r).borderBottomWidth==='1px'})&&document.querySelectorAll('.tg-pop .tg-fa').length===2`));
+ {const f=await fa("verdict");check("nothing ticked: 全选 empty, no dash",f&&!f.checked&&!f.dash&&f.on===0,f);}
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
+ {const f=await fa("verdict");check("some ticked: 全选 shows the dash",f.dash&&!f.checked&&f.on===1,f);}
+ await p.clickOn('.tg-pop input[data-tg-fa=verdict]');await wait(300);
+ {const f=await fa("verdict"),st=await fstate();
+  check("全选 with some unticked ticks them all",f.on===f.all&&f.checked&&!f.dash,f);
+  check("…every value ticked is no filter: every role, no Showing line, icon not filled",(await shownIds()).length===N&&st.line===null&&st.on.length===0,st);}
+ await p.clickOn('.tg-pop input[data-tg-fa=verdict]');await wait(300);
+ {const f=await fa("verdict"),st=await fstate();
+  check("全选 with all ticked unticks them all",f.on===0&&!f.checked&&!f.dash,f);
+  check("…still every role, no Showing line",(await shownIds()).length===N&&st.line===null,st);}
+ await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
+ await p.clickOn('.tg-pop input[data-tg-fa=category]');await wait(300);
+ {const f=await fa("category");check("全选 on Category ticks every category",f.on===f.all&&f.checked,f);}
+ check("…冲 AND every category: the 冲 rows",same(await shownIds(),goIds)&&(await fstate()).line.startsWith(`Showing ${goIds.length} of ${N}`));
+ await p.clickOn('.tg-pop input[data-tg-fk=category][value="GTM"]');await wait(300);
+ const goNoGtm=fr.filter(r=>vOf(r)==="冲"&&r.category!=="GTM").map(r=>r.id);
+ {const f=await fa("category");check("one category unticked: the dash, and the rows and the Showing line follow",f.dash&&same(await shownIds(),goNoGtm)&&(await fstate()).line===`Showing ${goNoGtm.length} of ${N} · Clear filters`&&(await fstate()).on.join()==="verdict",{f,st:await fstate(),goNoGtm});}
+ await p.goto(`${B}/`);await wait(2500);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ check("全选 state survives a reload: the rows and the Showing line",same(await shownIds(),goNoGtm)&&(await fstate()).line.startsWith(`Showing ${goNoGtm.length} of ${N}`));
+ await p.clickOn('[data-tg-f=verdict]');await wait(200);
+ {const v=await fa("verdict"),c=await fa("category");check("…and the boxes: Verdict's 全选 dashed for 冲, Category's dashed with GTM off",v.dash&&v.on===1&&c.dash&&c.on===c.all-1,{v,c});}
+ await p.clickOn('[data-tg-f=company]');await wait(200);
+ {const f=await fa("company");check("Company has its 全选 too",f&&!f.checked&&f.all>3,f);}
+ await p.clickOn('.tg-fclr');await wait(300);
+ check("Clear filters again: every role",(await shownIds()).length===N&&(await fstate()).line===null);
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
@@ -388,6 +419,11 @@ try{
  check("phone: a Filter link by the title, no header icons",await ev(p,`getComputedStyle(document.querySelector('.tg-fbtn')).display!=='none'&&!document.querySelector('[data-tg-f]')`));
  await p.clickOn('.tg-fbtn');await wait(250);
  check("phone: the checklist is a bottom sheet with all four filters",await ev(p,`(()=>{const s=document.querySelector('.tg-pop'),r=s.getBoundingClientRect();return !s.hidden&&s.classList.contains('sheet')&&Math.abs(r.bottom-innerHeight)<1&&r.left===0&&Math.abs(r.width-innerWidth)<1&&[...s.querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Verdict,Category,Company,Source platform'})()`));
+ check("phone: 全选 heads all four checklists in the sheet",await ev(p,`[...document.querySelectorAll('.tg-pop.sheet .tg-fs')].map(s=>s.children[1]&&s.children[1].classList.contains('tg-fa')&&s.children[1].textContent==='全选'&&s.children[1].getBoundingClientRect().height>=30).join()==='true,true,true,true'`));
+ await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
+ {const f=await fa("platform");check("phone: 全选 ticks every platform, no filter",f.on===f.all&&f.checked&&(await fstate()).line===null,f);}
+ await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
+ {const f=await fa("platform");check("phone: 全选 again unticks them all",f.on===0&&!f.checked,f);}
  await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
  check("phone: 冲 filters the lines too",(await shownIds()).length===goIds.length&&(await fstate()).line.startsWith(`Showing ${goIds.length} of`));
  await p.clickOn('[data-tg-pclose]');await wait(150);

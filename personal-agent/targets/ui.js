@@ -232,7 +232,9 @@ function applyCols() {
   /* Wider than the page: the page scrolls sideways rather than squeeze. */
   listEl.style.minWidth = phone.matches ? "" : ws.reduce((a, w) => a + (w == null ? MIN_W : w), 0) + DEL_W + GAP * cols.order.length + "px";
 }
-const active = (k) => (cols.f[k] || []).length > 0;
+/* A column filters only if some role falls outside what is ticked: every
+   value ticked (全选) is no filter, the same as none. */
+const active = (k) => { const sel = cols.f[k] || []; return sel.length > 0 && roles.some((r) => !sel.includes(FILTERS[k].of(r))); };
 const anyActive = () => Object.keys(FILTERS).some(active);
 const passes = (r) => Object.keys(FILTERS).every((k) => !active(k) || cols.f[k].includes(FILTERS[k].of(r)));
 const FUNNEL = `<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M1.5 2h9L7 6.3V10L5 9V6.3z" fill="var(--tg-fill,none)" stroke="currentColor" stroke-linejoin="round"/></svg>`;
@@ -347,7 +349,7 @@ function section(k) {
   let vals = Object.keys(n);
   vals = F.order ? F.order.filter((v) => v in n).concat(vals.filter((v) => !F.order.includes(v)))
     : vals.sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
-  return `<div class="tg-fs"><div class="tg-fh">${F.label}</div>${vals.map((v) =>
+  return `<div class="tg-fs"><div class="tg-fh">${F.label}</div><label class="tg-fo tg-fa"><input type="checkbox" data-tg-fa="${k}"><span class="tg-fv">全选</span></label>${vals.map((v) =>
     `<label class="tg-fo"><input type="checkbox" data-tg-fk="${k}" value="${esc(v)}"${sel.includes(v) ? " checked" : ""}><span class="tg-fv${v ? "" : " none"}">${v ? esc(v) : "none"}</span><span class="tg-fn">${n[v]}</span></label>`).join("")}</div>`;
 }
 function openPop(key, anchor) {
@@ -357,6 +359,7 @@ function openPop(key, anchor) {
   pop.className = "tg-pop" + (sheet ? " sheet" : "");
   pop.innerHTML = (sheet ? `<div class="tg-ph"><span>Filter</span><button data-tg-pclose>Done</button></div>` : "") + `<div class="tg-pb">${keys.map(section).join("")}</div>`;
   pop.hidden = false;
+  syncAll();
   pop.style.left = pop.style.top = "";
   if (!sheet && anchor) {
     const a = anchor.getBoundingClientRect(), w = pop.offsetWidth;
@@ -364,12 +367,28 @@ function openPop(key, anchor) {
     pop.style.top = a.bottom + 6 + "px";
   }
 }
+/* 全选 acts on the values its checklist shows right now (all of them,
+   or what a search leaves): any unticked, it ticks them all; all
+   ticked, it unticks them all. Its box mirrors them: ticked, empty, or
+   a dash when only some are. */
+const shownBoxes = (k) => [...pop.querySelectorAll(`input[data-tg-fk="${k}"]`)].filter((i) => !i.closest("label").hidden && i.closest("label").offsetParent !== null);
+function syncAll() {
+  pop.querySelectorAll("[data-tg-fa]").forEach((a) => {
+    const bs = shownBoxes(a.dataset.tgFa), on = bs.filter((b) => b.checked).length;
+    a.checked = bs.length > 0 && on === bs.length;
+    a.indeterminate = on > 0 && on < bs.length;
+  });
+}
 pop.addEventListener("change", (ev) => {
-  const c = ev.target.closest("[data-tg-fk]"); if (!c) return;
-  const k = c.dataset.tgFk, sel = new Set(cols.f[k] || []);
-  c.checked ? sel.add(c.value) : sel.delete(c.value);
+  const a = ev.target.closest("[data-tg-fa]"), c = ev.target.closest("[data-tg-fk]");
+  if (!a && !c) return;
+  const k = a ? a.dataset.tgFa : c.dataset.tgFk, sel = new Set(cols.f[k] || []);
+  if (a) {
+    const bs = shownBoxes(k), tick = bs.some((b) => !b.checked);
+    bs.forEach((b) => { b.checked = tick; tick ? sel.add(b.value) : sel.delete(b.value); });
+  } else c.checked ? sel.add(c.value) : sel.delete(c.value);
   if (sel.size) cols.f[k] = [...sel]; else delete cols.f[k];
-  saveCols(); draw();
+  syncAll(); saveCols(); draw();
 });
 pop.addEventListener("click", (ev) => { if (ev.target.closest("[data-tg-pclose]")) closePop(); });
 document.addEventListener("pointerdown", (ev) => {
