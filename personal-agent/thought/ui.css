@@ -92,6 +92,10 @@ body.thought-open #canvas,body.thought-open .pipe-canvas{display:none}
    tools sit in .App-top-bar, with lock and hand beside them. */
 .thought-canvas .excalidraw .shapes-section,
 .thought-canvas .excalidraw .App-top-bar{display:none!important}
+/* Its properties panel is folded away unless our style toggle opens it
+   (the th-props class on the canvas container). */
+.thought-canvas .th-board:not(.th-props) .excalidraw .selected-shape-actions,
+.thought-canvas .th-board:not(.th-props) .excalidraw .App-mobile-menu{display:none!important}
 
 /* Our toolbar: a white card, hairline border, soft corners, the page's greys. */
 .th-tools{position:absolute;left:0;top:0;z-index:4;display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px 4px 2px;box-sizing:border-box;background:var(--paper);border:1px solid var(--edge);border-radius:10px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 6px 18px rgba(0,0,0,.06);color:var(--ink);touch-action:manipulation;user-select:none;-webkit-user-select:none}

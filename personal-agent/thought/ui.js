@@ -62,6 +62,7 @@ const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
 const KEY_AI = "shsf-thought-ai";         // "0": the AI layer is hidden on this device
+const KEY_PROPS = "shsf-thought-props";   // "1": Excalidraw's style panel is shown on this device
 const SUMMARY_AFTER = 3 * 60 * 1000;      // quiet time after the last change, and the least time between reads
 const VENDOR = "thought/vendor/";
 const SAVE_AFTER = 1000;
@@ -1145,6 +1146,35 @@ function chatZh(pid) {
   return mine ? /[\u3400-\u9fff]/.test(mine.text) : /^zh/i.test(navigator.language || "");
 }
 
+/* ---- the style panel's toggle, right before AI ----
+   Excalidraw's properties panel (stroke, background, width, opacity,
+   layers) is folded away by default, whatever the tool or selection, so
+   it neither takes room nor catches a hand while writing. The toggle
+   shows it as Excalidraw draws it, and hides it again; only a class on
+   the canvas container changes, never the tool, the selection or an
+   element. Kept on this device. */
+let propsOpen = store.get(KEY_PROPS) === "1";
+const SLIDERS = `<svg aria-hidden="true" focusable="false" role="img" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><g stroke-width="1.5"><path d="M4 6h8M16 6h4M4 12h2M10 12h10M4 18h11M19 18h1"></path><circle cx="14" cy="6" r="2"></circle><circle cx="8" cy="12" r="2"></circle><circle cx="17" cy="18" r="2"></circle></g></svg>`;
+function setProps(v) {
+  propsOpen = v; store.set(KEY_PROPS, v ? "1" : "0");
+  board.classList.toggle("th-props", v);
+  const b = main.querySelector("[data-props]");
+  if (b) {
+    const t = v ? "Hide the style panel" : "Show the style panel";
+    b.classList.toggle("th-active", v); b.setAttribute("aria-pressed", String(v));
+    b.title = t; b.setAttribute("aria-label", t);
+  }
+}
+function stylesButton() {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "th-tool th-props-btn"; b.dataset.props = "";
+  b.innerHTML = SLIDERS;
+  b.addEventListener("click", () => setProps(!propsOpen));
+  setTimeout(() => setProps(propsOpen), 0);
+  return b;
+}
+board.classList.toggle("th-props", propsOpen);
+
 /* ---- the AI layer's toggle, at the end of our toolbar ---- */
 let aiBtn = null;
 function aiButton() {
@@ -1156,7 +1186,7 @@ function aiButton() {
   aiBtn.type = "button"; aiBtn.className = "th-tool th-ai"; aiBtn.dataset.ai = "";
   aiBtn.innerHTML = `<span class="th-ait">AI</span>`;
   aiBtn.addEventListener("click", () => setAi(!aiShown));
-  bar.append(div, aiBtn);
+  bar.append(div, stylesButton(), aiBtn);
   syncAiBtn();
   if (tools && tools.place) tools.place();
 }

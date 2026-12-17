@@ -27,7 +27,8 @@ try{
 
  /* built-in bar hidden; the rest kept */
  check("Excalidraw's top tool bar is hidden",!(await visible('#thought-canvas .shapes-section'))&&!(await visible('#thought-canvas .App-toolbar')));
- check("its properties panel, zoom and undo/redo stay",await visible('#thought-canvas .App-menu__left')&&await visible('#thought-canvas .zoom-actions, #thought-canvas [aria-label="Zoom in"]')&&await visible('#thought-canvas [aria-label="Undo"]')&&await visible('#thought-canvas [aria-label="Redo"]'));
+ check("its menu, zoom and undo/redo stay",await visible('#thought-canvas .main-menu-trigger')&&await visible('#thought-canvas .zoom-actions, #thought-canvas [aria-label="Zoom in"]')&&await visible('#thought-canvas [aria-label="Undo"]')&&await visible('#thought-canvas [aria-label="Redo"]'));
+ check("on load with freehand: the style panel is drawn by Excalidraw but folded away",await ev(`document.querySelector('.excalidraw').querySelector('.selected-shape-actions')!==null`)&&!(await visible('#thought-canvas .selected-shape-actions')));
  /* same tools, order, icons */
  const order=await ev(`[...document.querySelectorAll('.th-tools [data-lock],.th-tools [data-tool],.th-tools [data-more]')].map(b=>b.dataset.tool||(b.dataset.lock!=null?'lock':'more'))`);
  check("same tools in the same order",JSON.stringify(order)===JSON.stringify(["lock","hand","selection","rectangle","diamond","ellipse","arrow","line","freedraw","text","image","eraser","more"]),order);
@@ -36,7 +37,7 @@ try{
  const bd=await rect('.th-board'),tb=await rect('.th-tools');
  check("default place: top centre",Math.abs((tb.l+tb.r)/2-(bd.l+bd.r)/2)<=2&&Math.abs(tb.t-(bd.t+8))<=2,{tb,bd});
  check("look: white card, hairline border, soft corners",await ev(`(()=>{const c=getComputedStyle(document.querySelector('.th-tools'));return c.backgroundColor==='rgb(255, 255, 255)'&&c.borderTopWidth==='1px'&&parseFloat(c.borderTopLeftRadius)>=8})()`));
- const active=()=>ev(`[...document.querySelectorAll('.th-tools .th-tool.th-active')].map(b=>b.dataset.tool||(b.dataset.lock!=null?'lock':'more'))`);
+ const active=()=>ev(`[...document.querySelectorAll('.th-tools .th-tool.th-active:not([data-props])')].map(b=>b.dataset.tool||(b.dataset.lock!=null?'lock':'more'))`);
  const real=tid=>ev(`document.querySelector('[data-testid="toolbar-${tid}"]')?.checked===true`);
  check("starts on freehand, shown as active",JSON.stringify(await active())==='["freedraw"]'&&await real('freedraw'));
 
@@ -127,6 +128,45 @@ try{
  const tb5=await rect('.th-tools');
  check("the same place on every page",Math.abs(tb5.l-tb4.l)<=1&&Math.abs(tb5.t-tb4.t)<=1,{tb4,tb5});
  await p.shot(SP+"/toolbar-desk.png");
+
+ /* the style panel: folded by default, a toggle right before AI */
+ const ED=`(()=>{const b=document.querySelector('.th-board');const k=Object.keys(b).find(k=>k.startsWith('__reactContainer'));const st=[b[k]];while(st.length){const f=st.pop();if(!f)continue;const s=f.stateNode;if(s&&s.scene&&typeof s.getSceneElementsIncludingDeleted==='function')return s;if(f.child)st.push(f.child);if(f.sibling)st.push(f.sibling)}return null})()`;
+ const ed=()=>ev(`(()=>{const a=${ED},s=a.state;return {tool:s.activeTool.type,sel:Object.keys(s.selectedElementIds).filter(k=>s.selectedElementIds[k]).sort().join(),els:a.scene.getNonDeletedElements().map(e=>[e.id,e.type,e.strokeColor,e.x,e.y,e.width,e.height,e.version].join()).join('|')}})()`);
+ const panel=()=>visible('#thought-canvas .selected-shape-actions');
+ const pBtn=()=>ev(`(()=>{const b=document.querySelector('.th-tools [data-props]');return b?{next:b.nextElementSibling&&b.nextElementSibling.hasAttribute('data-ai'),svg:!!b.querySelector('svg'),on:b.classList.contains('th-active'),pressed:b.getAttribute('aria-pressed')}:null})()`);
+ {const b=await pBtn();check("style toggle: in our toolbar right before AI, an icon, shown off",b&&b.next&&b.svg&&!b.on&&b.pressed==="false",b);}
+ await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(200);
+ check("freehand: the style panel is hidden",!(await panel()));
+ {const a=await ed();await p.clickOn('.th-tools [data-props]');await wait(300);const z=await ed();const b=await pBtn();
+  check("a tap on the toggle shows the panel, the toggle shown active",await panel()&&b.on&&b.pressed==="true",b);
+  check("…the tool, the selection and the elements unchanged",JSON.stringify(a)===JSON.stringify(z),[a,z]);}
+ {const a=await ed();await p.clickOn('.th-tools [data-props]');await wait(300);const z=await ed();
+  check("a second tap hides it again",!(await panel())&&!(await pBtn()).on);
+  check("…the tool, the selection and the elements unchanged",JSON.stringify(a)===JSON.stringify(z)&&z.tool==="freedraw",[a,z]);}
+ /* a rectangle, selected: the panel stays folded until asked for, then restyles it */
+ await p.clickOn('.th-tools [data-tool="rectangle"]');await wait(150);
+ {const c=await rect('#thought-canvas canvas.interactive'),x=c.l+c.w*0.5,y=c.t+c.h*0.45;
+  await p.mouse("mouseMoved",x,y,{buttons:0});await p.mouse("mousePressed",x,y,{buttons:1,clickCount:1});
+  for(let i=1;i<=8;i++){await p.mouse("mouseMoved",x+i*15,y+i*10,{buttons:1});await wait(16)}
+  await p.mouse("mouseReleased",x+120,y+80,{buttons:0,clickCount:1});await wait(400);}
+ {const a=await ed();
+  check("a selected rectangle: the panel still folded",a.sel.length>0&&a.tool==="selection"&&!(await panel()),a);
+  await p.clickOn('.th-tools [data-props]');await wait(300);const z=await ed();
+  check("open with a selection: the panel shows; tool and selection unchanged",await panel()&&z.tool===a.tool&&z.sel===a.sel&&z.els===a.els,[a,z]);
+  const before=await ev(`(${ED}).scene.getNonDeletedElements().find(e=>e.type==='rectangle').strokeColor`);
+  const pick=await ev(`(()=>{const b=[...document.querySelectorAll('#thought-canvas .selected-shape-actions .color-picker__button')].find(b=>b.title&&!b.classList.contains('active')&&!b.classList.contains('active-color'));if(!b)return null;b.click();return b.title})()`);
+  await wait(300);
+  const after=await ev(`(${ED}).scene.getNonDeletedElements().find(e=>e.type==='rectangle').strokeColor`);
+  check("…and a selected element can be restyled from it",pick&&after!==before,{pick,before,after});}
+ /* remembered on this device */
+ await p.goto(`${B}/`);await wait(1500);await ev(errs);
+ await until(()=>ev(`!!document.querySelector('.th-tools [data-props]')&&!!document.querySelector('#thought-canvas canvas.static')`),20000);await wait(800);
+ await p.clickOn('.th-tools [data-tool="freedraw"]');await wait(200);
+ check("reload: the panel is still open, the toggle active",await panel()&&(await pBtn()).on&&await ev(`localStorage.getItem('shsf-thought-props')==='1'`));
+ await p.clickOn('.th-tools [data-props]');await wait(300);
+ await p.goto(`${B}/`);await wait(1500);await ev(errs);
+ await until(()=>ev(`!!document.querySelector('.th-tools [data-props]')&&!!document.querySelector('#thought-canvas canvas.static')`),20000);await wait(800);
+ check("reload after closing: folded again",!(await panel())&&!(await pBtn()).on&&await ev(`localStorage.getItem('shsf-thought-props')==='0'`));
 
  /* phone width: fully on screen */
  await p.emulate({width:390,height:844,dpr:2,mobile:true});await wait(1200);
