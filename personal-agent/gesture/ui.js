@@ -3,8 +3,10 @@
  * own script or state.
  *
  * It adds its tab at the end of the tab bar, draws into a content area of
- * its own beside the page's #canvas, and asks /api/targets/access whether
- * this link is an admin's, as Targets does; anyone else never sees the tab.
+ * its own beside the page's #canvas. Like Calendar it is for every
+ * signed-in link, Alex's included: /api/targets/access answers 200 for an
+ * admin's and 403 for any other session, and either shows the tab; with
+ * no session (401) it stays hidden.
  *
  * While the tab is open the front camera runs, mirrored, and every frame
  * goes through HandLandmarker in this browser only: no frame is uploaded
@@ -31,8 +33,8 @@ img.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
 img.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
 const say = (t) => { if (statusEl.textContent !== t) statusEl.textContent = t; };
 
-let admin = false, on = false;
-const shown = () => admin && on;
+let allowed = false, on = false;
+const shown = () => allowed && on;
 
 /* ---- the tab ----
    Last on screen. Train of Thought keeps itself last in the bar's DOM, so
@@ -43,7 +45,7 @@ const shown = () => admin && on;
 const nav = $("#tabs");
 function syncTab() {
   let b = nav.querySelector("[data-gesture]");
-  if (!admin) { if (b) b.remove(); return; }
+  if (!allowed) { if (b) b.remove(); return; }
   if (!b) {
     b = document.createElement("button");
     b.className = "tab gs-tab"; b.setAttribute("role", "tab");
@@ -155,6 +157,5 @@ function show(p) {
 
 /* ---- start: the tab appears only if the server says this link may use it ---- */
 fetch("/api/targets/access", { cache: "no-store" })
-  .then((r) => (r.ok ? r.json() : null))
-  .then((b) => { admin = !!(b && b.admin); syncTab(); })
+  .then((r) => { allowed = r.status === 200 || r.status === 403; syncTab(); })
   .catch(() => {});

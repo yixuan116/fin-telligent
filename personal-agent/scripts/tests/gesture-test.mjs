@@ -1,7 +1,7 @@
-/* 🪄 Gesture: the tab (admin only, last on screen, the others as they
+/* 🪄 Gesture: the tab (every signed-in link, last on screen, the others as they
    were), the camera's life (live while the tab is open, every track
    stopped on leaving it or on the page going hidden, a denied permission
-   said in the status line), and the 🦝 rule fed recorded landmark frames
+   said in the status line), Alex's link seeing it too, and the 🦝 rule fed recorded landmark frames
    instead of a live camera: curled paws held 600ms show the image, 300ms
    do not, one hand and open palms do not, and the image fades after the
    hands drop. No camera and no CDN: getUserMedia gives a canvas stream,
@@ -57,7 +57,7 @@ try{
  await wait(350);
  let s=await onNow(p);
  check("paws held 600ms: the image, and 🦝 detected",s.on&&s.status==="🦝 detected",s);
- await wait(300);s=await onNow(p);
+ for(let i=0;i<10&&(s=await onNow(p)).op<1;i++)await wait(50);
  check("faded in within about 200ms, centred and fitted without cropping",s.op===1&&await ev(p,`(()=>{const i=document.querySelector('.gs-img'),cs=getComputedStyle(i);return i.naturalWidth>0&&cs.objectFit==='contain'&&cs.objectPosition==='50% 50%'&&cs.transitionDuration==='0.2s'&&i.getAttribute('src')==='/gesture/raccoon_rose.jpg'})()`),s);
  await wait(800);
  check("stays while held",(await onNow(p)).on);
@@ -118,7 +118,18 @@ try{
 
  // ---- Alex ----
  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(2200);
- check("alex-phone: no 🪄 tab, nothing of it on screen",await ev(p,`!document.querySelector('[data-gesture]')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='none'&&!document.querySelector('[data-targets]')`));
+ check("alex-phone: one 🪄 tab, last on screen; no Targets or Sweet Spot; Train of Thought as before, shared",await ev(p,`(()=>{const T=[...document.querySelectorAll('#tabs .tab')];const last=[...T].sort((a,b)=>a.getBoundingClientRect().left-b.getBoundingClientRect().left).at(-1);return T.filter(t=>t.dataset.gesture).length===1&&last.dataset.gesture==='1'&&!document.querySelector('[data-targets],[data-pipe]')&&!!document.querySelector('[data-thought]')})()`));
+ await ev(p,STUBS);
+ await p.clickOn('[data-gesture]');await wait(600);
+ check("alex-phone: 🪄 opens, the camera runs",await ev(p,`document.body.classList.contains('gesture-open')`)&&await live(p)===1);
+ await ev(p,`__frame='paws';true`);await wait(700);
+ check("alex-phone: paws show the image",(await onNow(p)).on);
+ await ev(p,`__frame='none';true`);
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture])');await wait(400);
+ check("alex-phone: leaving stops every track",await ev(p,`__tracks.length>0&&__tracks.every(t=>t.readyState==='ended')`));
+ const st=await ev(p,`Promise.all(['/api/targets','/api/targets/access','/api/pipeline','/api/thought'].map(u=>fetch(u).then(r=>r.status)))`);
+ check("alex-phone: the APIs answer him as before (targets 403, pipeline 404, thought shared 200)",st[0]===403&&st[1]===403&&st[2]===404&&st[3]===200,st);
+ check("no page errors on Alex's link",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
 }catch(e){bad++;console.log("FAIL threw",e.message)}
 finally{await b.close();rmSync(prof,{recursive:true,force:true})}
 console.log(`${ok} passed, ${bad} failed`);
