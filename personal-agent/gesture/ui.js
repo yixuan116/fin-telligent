@@ -26,12 +26,14 @@ const main = document.createElement("main");
 main.className = "canvas gs-canvas";
 main.id = "gs-canvas";
 main.setAttribute("aria-label", "Gesture");
-main.innerHTML = `<div class="gs-stage"><video class="gs-video" muted playsinline autoplay></video><img class="gs-img" alt=""></div><p class="gs-status" role="status">waiting</p>`;
+main.innerHTML = `<div class="gs-stage"><video class="gs-video" muted playsinline autoplay></video><img class="gs-img" alt=""></div><p class="gs-status" role="status"><span class="gs-state">waiting</span><span class="gs-why"></span></p>`;
 $("#canvas").after(main);
-const video = $(".gs-video", main), img = $(".gs-img", main), statusEl = $(".gs-status", main);
+const video = $(".gs-video", main), img = $(".gs-img", main), stateEl = $(".gs-state", main), whyEl = $(".gs-why", main);
 img.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
 img.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
-const say = (t) => { if (statusEl.textContent !== t) statusEl.textContent = t; };
+/* The status line: the state, and beside it, for tuning, the live reason. */
+const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+const say = (t, why = "") => { put(stateEl, t); put(whyEl, why); };
 
 let allowed = false, on = false;
 const shown = () => allowed && on;
@@ -123,8 +125,9 @@ async function start() {
     if (t <= lastTs) return;
     lastTs = t;
     let res;
-    try { res = lm.detectForVideo(video, t); } catch (e) { return; }
-    show(track.step(res, t));
+    /* A detector that throws says so, rather than a silent "waiting". */
+    try { res = lm.detectForVideo(video, t); } catch (e) { say("waiting", "detector error: " + String((e && e.message) || e).slice(0, 60)); return; }
+    show(track.step(res, t), res);
   };
   tick();
 }
@@ -142,16 +145,18 @@ function stop() {
   say("waiting");
 }
 
-/* ---- the image: in while held, out lingerMs after ---- */
-function show(p) {
+/* ---- the image: in while held, out lingerMs after ----
+   The tracker reports the end graceMs after the last good frame, so the
+   wait from here is shorter by that much. */
+function show(p, res) {
   if (p) {
     clearTimeout(hideTimer); hideTimer = 0;
     if (active !== p) { active = p; img.src = p.image; }
     img.classList.add("on");
     say(p.emoji + " detected");
   } else {
-    if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, CONFIG.lingerMs);
-    say("waiting");
+    if (active && !hideTimer) hideTimer = setTimeout(() => { hideTimer = 0; active = null; img.classList.remove("on"); }, Math.max(0, CONFIG.lingerMs - CONFIG.graceMs));
+    say("waiting", PAIRS[0].why ? PAIRS[0].why(res, CONFIG) : "");
   }
 }
 

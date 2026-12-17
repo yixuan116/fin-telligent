@@ -1,7 +1,7 @@
 /* 🪄 Gesture: the tab (every signed-in link, last on screen, the others as they
    were), the camera's life (live while the tab is open, every track
    stopped on leaving it or on the page going hidden, a denied permission
-   said in the status line), Alex's link seeing it too, and the 🦝 rule fed recorded landmark frames
+   said in the status line), Alex's link seeing it too, and the 🦝 rule fed landmark frames recorded from raccoon_paws.mov
    instead of a live camera: curled paws held 600ms show the image, 300ms
    do not, one hand and open palms do not, and the image fades after the
    hands drop. No camera and no CDN: getUserMedia gives a canvas stream,
@@ -22,13 +22,13 @@ const STUBS=`(()=>{
   const iv=setInterval(()=>{g.fillStyle=i++%2?'#888':'#999';g.fillRect(0,0,320,240)},40);
   const s=c.captureStream(30);s.getTracks().forEach(t=>{__tracks.push(t);const st=t.stop.bind(t);t.stop=()=>{clearInterval(iv);st()}});return s};
  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:gum}});
- window.__gestureLoader=async()=>({detectForVideo:()=>window.__FR[window.__frame]});
+ window.__ts=[];window.__fi=0;window.__gestureLoader=async()=>({detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];return q[__fi++%q.length]}});
  window.__everOn=false;new MutationObserver(()=>{if(document.querySelector('.gs-img.on'))window.__everOn=true}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
  new PerformanceObserver(l=>l.getEntries().forEach(e=>{if(!e.name.startsWith(location.origin))__ext.push(e.name)})).observe({type:'resource',buffered:true});
  window.__errs=[];addEventListener('error',e=>__errs.push(e.message||String(e.target&&e.target.src)),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
  return true})()`;
 const live=p=>ev(p,`__tracks.filter(t=>t.readyState==='live').length`);
-const onNow=p=>ev(p,`(()=>{const i=document.querySelector('.gs-img');return {on:i.classList.contains('on'),op:+getComputedStyle(i).opacity,status:document.querySelector('.gs-status').textContent}})()`);
+const onNow=p=>ev(p,`(()=>{const i=document.querySelector('.gs-img');return {on:i.classList.contains('on'),op:+getComputedStyle(i).opacity,status:document.querySelector('.gs-state').textContent,why:document.querySelector('.gs-why').textContent}})()`);
 
 const prof=SP+"/chrome-prof-gs";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
@@ -49,7 +49,7 @@ try{
  await p.clickOn('[data-gesture]');await wait(600);
  check("open: its own area only, the page's canvas hidden",await ev(p,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='flex'&&getComputedStyle(document.querySelector('#canvas')).display==='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('#tabs .tab:not([data-gesture])')].every(t=>t.getAttribute('aria-selected')==='false')`));
  check("one live camera track, shown mirrored and filling the stage",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),s=document.querySelector('.gs-stage').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&getComputedStyle(v).objectFit==='cover'&&Math.abs(r.width-s.width)<1&&Math.abs(r.height-s.height)<1&&s.height>300})()`));
- check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&st.textContent==='waiting'&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
+ check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
  // ---- the rule, on recorded frames ----
  await ev(p,`__frame='paws';true`);await wait(300);
@@ -62,18 +62,35 @@ try{
  await wait(800);
  check("stays while held",(await onNow(p)).on);
  await ev(p,`__frame='none';true`);await wait(400);s=await onNow(p);
- check("hands drop: still there, status back to waiting",s.on&&s.op===1&&s.status==="waiting",s);
+ check("hands drop: still there, status back to waiting, the reason beside it",s.on&&s.op===1&&s.status==="waiting"&&s.why==="0 hands",s);
  await wait(800);
  check("still there 1.2s after",(await onNow(p)).on);
  await wait(1100);s=await onNow(p);
  check("faded out after 1.5s",!s.on&&s.op===0,s);
 
+ // the bug of Dec 16: it must trigger every time it is held, the loop running throughout
+ const calls0=await ev(p,`__ts.length`);
+ for(const n of ["second","third"]){
+  await ev(p,`__everOn=false;__frame='paws';true`);await wait(750);s=await onNow(p);
+  check(`paws from raccoon_paws.mov trigger a ${n} time`,s.on&&s.status==="🦝 detected",s);
+  await ev(p,`__frame='none';true`);await wait(2300);
+  check(`and fade out again after the ${n}`,!(await onNow(p)).on);
+ }
+ check("the loop kept running throughout, timestamps strictly increasing",await ev(p,`__ts.length`)>calls0+60&&await ev(p,`__ts.every((t,i)=>!i||t>__ts[i-1])`));
+ await ev(p,`__everOn=false;__frame='paws';true`);await wait(250);await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='paws';true`);await wait(150);
+ check("a 200ms dropout inside the hold: the hold goes on, it triggers",(await onNow(p)).on);
+ await ev(p,`__frame='none';true`);await wait(200);await ev(p,`__frame='paws';true`);await wait(100);s=await onNow(p);
+ check("a 200ms dropout once showing: no fade, still detected",s.on&&s.op===1&&s.status==="🦝 detected",s);
+ await ev(p,`__frame='none';true`);await wait(2300);
+ await ev(p,`__everOn=false;__frame='alike';true`);await wait(750);
+ check("both hands labelled Left, as a mirrored camera may: still triggers",(await onNow(p)).on);
+ await ev(p,`__frame='none';true`);await wait(2300);
  await ev(p,`__everOn=false;__frame='paws';true`);await wait(300);await ev(p,`__frame='none';true`);await wait(700);
  check("paws for 300ms then gone: never shown",!(await ev(p,`__everOn`)),await onNow(p));
  await ev(p,`__everOn=false;__frame='one';true`);await wait(900);
- check("one curled hand: not shown",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting");
- await ev(p,`__everOn=false;__frame='open';true`);await wait(900);
- check("two open palms: not shown",!(await ev(p,`__everOn`)));
+ check("one curled hand from the recording: never shown, the reason says 1 hand",!(await ev(p,`__everOn`))&&(await onNow(p)).status==="waiting"&&(await onNow(p)).why==="1 hand");
+ await ev(p,`__everOn=false;__frame='open';true`);await wait(2500);
+ s=await onNow(p);check("two open palms from the recording, 2.5s: never shown, the reason shows the curl",!(await ev(p,`__everOn`))&&/^2 hands · curl \d\/4, \d\/4$/.test(s.why),s);
  await ev(p,`__everOn=false;__frame='close';true`);await wait(900);
  check("two curled hands, wrists too close: not shown",!(await ev(p,`__everOn`)));
  await ev(p,`__frame='none';true`);

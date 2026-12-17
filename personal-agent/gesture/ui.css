@@ -18,3 +18,5 @@ body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
 .gs-img.on{opacity:1;transition-duration:var(--gs-in,200ms)}
 .gs-img:not([src]){visibility:hidden}
 .gs-status{margin:0;flex:none;font-size:12px;color:var(--soft);text-align:center;letter-spacing:.02em}
+.gs-why{margin-left:10px;font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}
+.gs-why:empty{display:none}
