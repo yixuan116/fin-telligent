@@ -7,16 +7,21 @@
 /* While it is open it owns the content area, and the ticker keeps its
    height out of the way, as on every tab but Calendar. */
 .gs-canvas{display:none}
-body.gesture-open .gs-canvas{display:flex}
+body.gesture-open .gs-canvas{display:block}
 body.gesture-open #canvas,body.gesture-open .pipe-canvas,body.gesture-open .thought-canvas,body.gesture-open .tg-canvas{display:none}
 body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
 
-.gs-canvas{flex-direction:column;gap:10px;min-height:0;overflow:hidden}
-.gs-stage{position:relative;flex:1;min-height:0;border-radius:12px;overflow:hidden;background:var(--rule)}
-.gs-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
-.gs-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;pointer-events:none;transition:opacity var(--gs-out,400ms) ease}
+/* The whole canvas area is the stage, page background while waiting;
+   ui.js sizes the preview and the image, LAYOUT at its top. */
+.gs-canvas{position:relative;padding:0;overflow:hidden;min-height:0}
+.gs-stage{position:absolute;inset:0}
+.gs-img{position:absolute;object-fit:contain;opacity:0;pointer-events:none;transition:opacity var(--gs-out,400ms) ease}
 .gs-img.on{opacity:1;transition-duration:var(--gs-in,200ms)}
 .gs-img:not([src]){visibility:hidden}
-.gs-status{margin:0;flex:none;font-size:12px;color:var(--soft);text-align:center;letter-spacing:.02em}
+/* The preview: a small card, bottom right, mirrored; the status line under it. */
+.gs-corner{position:absolute;right:16px;bottom:16px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;z-index:1}
+.gs-cam{width:200px;aspect-ratio:16/9;border:1px solid var(--edge);border-radius:12px;overflow:hidden;background:var(--rule)}
+.gs-video{display:block;width:100%;height:100%;object-fit:cover;transform:scaleX(-1)}
+.gs-status{margin:0;font-size:12px;color:var(--soft);text-align:right;letter-spacing:.02em;white-space:nowrap}
 .gs-why{margin-left:10px;font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}
 .gs-why:empty{display:none}

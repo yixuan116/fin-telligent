@@ -15,6 +15,20 @@
  */
 import { CONFIG, PAIRS, tracker } from "./detect.js";
 
+/* Every size of the layout, in px unless said. The preview is a small
+   window in the bottom right of the canvas area; the image takes the rest. */
+const LAYOUT = {
+  previewShare: 0.25,   // of the canvas width
+  previewMin: 160,
+  previewMax: 280,
+  phoneMaxWidth: 760,   // at or below this window width, the phone share applies
+  phoneShare: 0.35,     // of the screen width
+  edge: 16,             // from the preview window to the canvas edges
+  margin: 32,           // around the image, from the canvas edges
+  gap: 16,              // between the image and the preview window
+  aspect: 16 / 9        // until the camera says otherwise
+};
+
 const $ = (s, r = document) => r.querySelector(s);
 
 const css = document.createElement("link");
@@ -26,14 +40,42 @@ const main = document.createElement("main");
 main.className = "canvas gs-canvas";
 main.id = "gs-canvas";
 main.setAttribute("aria-label", "Gesture");
-main.innerHTML = `<div class="gs-stage"><video class="gs-video" muted playsinline autoplay></video><img class="gs-img" alt=""></div><p class="gs-status" role="status"><span class="gs-state">waiting</span><span class="gs-why"></span></p>`;
+main.innerHTML = `<div class="gs-stage"><img class="gs-img" alt=""></div><div class="gs-corner"><div class="gs-cam"><video class="gs-video" muted playsinline autoplay></video></div><p class="gs-status" role="status"><span class="gs-state">waiting</span><span class="gs-why"></span></p></div>`;
 $("#canvas").after(main);
 const video = $(".gs-video", main), img = $(".gs-img", main), stateEl = $(".gs-state", main), whyEl = $(".gs-why", main);
+const corner = $(".gs-corner", main), cam = $(".gs-cam", main);
 img.style.setProperty("--gs-in", CONFIG.fadeInMs + "ms");
 img.style.setProperty("--gs-out", CONFIG.fadeOutMs + "ms");
 /* The status line: the state, and beside it, for tuning, the live reason. */
 const put = (el, t) => { if (el.textContent !== t) el.textContent = t; };
 const say = (t, why = "") => { put(stateEl, t); put(whyEl, why); };
+
+/* ---- layout: the preview in its corner, the image as large as fits,
+   centred, never over the preview ---- */
+let aspect = LAYOUT.aspect;
+function layout() {
+  const W = main.clientWidth, H = main.clientHeight;
+  if (!W || !H) return;
+  const pw = Math.round(innerWidth <= LAYOUT.phoneMaxWidth ? LAYOUT.phoneShare * innerWidth
+    : Math.min(LAYOUT.previewMax, Math.max(LAYOUT.previewMin, LAYOUT.previewShare * W)));
+  cam.style.width = pw + "px";
+  cam.style.height = Math.round(pw / aspect) + "px";
+  corner.style.right = corner.style.bottom = LAYOUT.edge + "px";
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  if (!iw || !ih) return;
+  const m = LAYOUT.margin, cx = W / 2, cy = H / 2;
+  let k = Math.max(0, Math.min((W - 2 * m) / iw, (H - 2 * m) / ih));
+  /* Into the preview's corner? Shrink about the centre until it clears
+     the preview's left edge or its top, whichever costs less. */
+  const left = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, top = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
+  if (cx + (k * iw) / 2 > left && cy + (k * ih) / 2 > top) k = Math.max(0, Math.min(k, Math.max((2 * (left - cx)) / iw, (2 * (top - cy)) / ih)));
+  const w = Math.round(k * iw), h = Math.round(k * ih);
+  Object.assign(img.style, { width: w + "px", height: h + "px", left: Math.round(cx - w / 2) + "px", top: Math.round(cy - h / 2) + "px" });
+}
+new ResizeObserver(layout).observe(main);
+img.addEventListener("load", layout);
+video.addEventListener("loadedmetadata", () => { if (video.videoWidth && video.videoHeight) { aspect = video.videoWidth / video.videoHeight; layout(); } });
+video.addEventListener("resize", () => { if (video.videoWidth && video.videoHeight) { aspect = video.videoWidth / video.videoHeight; layout(); } });
 
 let allowed = false, on = false;
 const shown = () => allowed && on;

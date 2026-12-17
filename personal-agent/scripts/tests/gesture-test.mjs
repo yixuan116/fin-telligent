@@ -30,6 +30,13 @@ const STUBS=`(()=>{
 const live=p=>ev(p,`__tracks.filter(t=>t.readyState==='live').length`);
 const onNow=p=>ev(p,`(()=>{const i=document.querySelector('.gs-img');return {on:i.classList.contains('on'),op:+getComputedStyle(i).opacity,status:document.querySelector('.gs-state').textContent,why:document.querySelector('.gs-why').textContent}})()`);
 
+/* The layout, measured: the canvas area, the preview card, the status line, the image. */
+const SHOTS=process.env.GS_SHOTS||SP;
+const geo=p=>ev(p,`(()=>{const R=e=>{const r=e.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,w:r.width,h:r.height}};
+ const m=R(document.querySelector('#gs-canvas')),c=R(document.querySelector('.gs-cam')),k=R(document.querySelector('.gs-corner')),s=R(document.querySelector('.gs-status')),im=document.querySelector('.gs-img'),i=R(im),cs=getComputedStyle(document.querySelector('.gs-cam'));
+ const on=im.classList.contains('on')&&+getComputedStyle(im).opacity>0.9;
+ return {main:m,cam:c,corner:k,st:s,img:i,on,border:cs.borderTopWidth,radius:cs.borderTopLeftRadius,stFont:parseFloat(getComputedStyle(document.querySelector('.gs-state')).fontSize),stageBg:getComputedStyle(document.querySelector('.gs-stage')).backgroundColor,
+  centred:Math.abs((i.l+i.r)/2-(m.l+m.r)/2)<=1.5&&Math.abs((i.t+i.b)/2-(m.t+m.b)/2)<=1.5,bigger:i.w>c.w&&i.h>c.h,clear:i.r<=k.l||i.b<=k.t}})()`);
 const prof=SP+"/chrome-prof-gs";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
 try{
@@ -47,9 +54,9 @@ try{
 
  // ---- open ----
  await p.clickOn('[data-gesture]');await wait(600);
- check("open: its own area only, the page's canvas hidden",await ev(p,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='flex'&&getComputedStyle(document.querySelector('#canvas')).display==='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('#tabs .tab:not([data-gesture])')].every(t=>t.getAttribute('aria-selected')==='false')`));
- check("one live camera track, shown mirrored and filling the stage",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),s=document.querySelector('.gs-stage').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&getComputedStyle(v).objectFit==='cover'&&Math.abs(r.width-s.width)<1&&Math.abs(r.height-s.height)<1&&s.height>300})()`));
- check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
+ check("open: its own area only, the page's canvas hidden",await ev(p,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='block'&&getComputedStyle(document.querySelector('#canvas')).display==='none'&&document.querySelector('[data-gesture]').getAttribute('aria-selected')==='true'&&[...document.querySelectorAll('#tabs .tab:not([data-gesture])')].every(t=>t.getAttribute('aria-selected')==='false')`));
+ check("one live camera track, shown mirrored in the preview window, at the camera's aspect ratio",await live(p)===1&&await ev(p,`(()=>{const v=document.querySelector('.gs-video'),c=document.querySelector('.gs-cam').getBoundingClientRect(),r=v.getBoundingClientRect();return !!v.srcObject&&getComputedStyle(v).transform.startsWith('matrix(-1')&&Math.abs(c.width/c.height-v.videoWidth/v.videoHeight)<0.03&&r.width<=c.width})()`));
+ check("nothing else on the page: the stage and one muted status line",await ev(p,`(()=>{const m=document.querySelector('#gs-canvas'),st=m.querySelector('.gs-status');return m.children.length===2&&!m.querySelector('h1,h2,button,input,select')&&getComputedStyle(m.querySelector('.gs-stage')).backgroundColor==='rgba(0, 0, 0, 0)'&&st.querySelector('.gs-state').textContent==='waiting'&&st.children.length===2&&getComputedStyle(st).color===getComputedStyle(document.querySelector('.tab:not([aria-selected=true])')).color})()`));
 
  // ---- the rule, on recorded frames ----
  await ev(p,`__frame='paws';true`);await wait(300);
@@ -124,10 +131,31 @@ try{
  check("camera permission denied: the status line says so",(await onNow(p)).status==="camera permission denied");
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
 
+ // ---- layout at 1440px ----
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await ev(p,`__deny=false;true`);
+ await p.clickOn('[data-gesture]');await wait(700);
+ let g=await geo(p);
+ check("1440px: the preview in the bottom right, 160 to 280px wide, a hairline card",g.cam.w>=160&&g.cam.w<=280&&g.main.r-g.cam.r<=24&&g.main.b-g.corner.b<=24&&g.cam.l>g.main.l+g.main.w/2&&g.cam.t>g.main.t+g.main.h/2&&g.border==='1px'&&g.radius==='12px',g);
+ check("1440px: the status line right under the preview, small and muted",g.st.t>=g.cam.b&&g.st.t-g.cam.b<=12&&Math.abs(g.st.r-g.cam.r)<=1&&g.stFont<=12,g);
+ check("1440px, waiting: no image, the rest page background",!g.on&&g.stageBg==='rgba(0, 0, 0, 0)',g);
+ await ev(p,`__frame='paws';true`);await wait(900);
+ g=await geo(p);
+ check("1440px, triggered: image centred, as large as the margins allow, larger than the preview, never over it",g.on&&g.centred&&g.bigger&&g.clear&&(g.img.h>=g.main.h-64-1||g.img.w>=g.main.w-64-1),g);
+ check("1440px: a margin around the image",g.img.l-g.main.l>=31&&g.img.t-g.main.t>=31&&g.main.r-g.img.r>=31&&g.main.b-g.img.b>=31,g);
+ await p.shot(SHOTS+"/gesture-1440.png");
+ await ev(p,`__frame='none';true`);await wait(2300);
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+
  // ---- narrow window ----
  await p.emulate({width:390,height:844});await ev(p,`__deny=false;true`);
  await p.clickOn('[data-gesture]');await wait(600);
- check("a phone-width window: stage and status line both on screen",await ev(p,`(()=>{const s=document.querySelector('.gs-stage').getBoundingClientRect(),t=document.querySelector('.gs-status').getBoundingClientRect();return s.width>200&&s.height>150&&t.bottom<=innerHeight&&s.right<=innerWidth+1})()`));
+ check("390px: the preview about 35% of the screen width, it and the status line on screen",await ev(p,`(()=>{const c=document.querySelector('.gs-cam').getBoundingClientRect(),t=document.querySelector('.gs-status').getBoundingClientRect();return Math.abs(c.width-0.35*innerWidth)<2&&c.right<=innerWidth&&t.bottom<=innerHeight&&t.top>=c.bottom})()`),await geo(p));
+ await ev(p,`__frame='paws';true`);await wait(900);
+ const g390=await geo(p);
+ check("390px, triggered: image centred, larger than the preview, clear of it",g390.on&&g390.centred&&g390.bigger&&g390.clear,g390);
+ check("390px: nothing scrolls horizontally",await ev(p,`document.documentElement.scrollWidth<=innerWidth&&document.querySelector('#gs-canvas').scrollWidth<=document.querySelector('#gs-canvas').clientWidth`));
+ await p.shot(SHOTS+"/gesture-390.png");
+ await ev(p,`__frame='none';true`);await wait(2300);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
 
  check("no frame left the browser: no request outside this origin",JSON.stringify(await ev(p,`__ext.filter(u=>!/fonts\\.(googleapis|gstatic)\\.com/.test(u))`))==="[]",await ev(p,`__ext`));
