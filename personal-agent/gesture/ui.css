@@ -45,3 +45,8 @@ body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
 [data-motion="alive"]>.gs-face{animation:gs-sway var(--gs-sway-ms,1.2s) ease-in-out infinite}
 .gs-canvas.gs-still [data-motion="alive"]>.gs-face{animation:none}
 @media (prefers-reduced-motion:reduce){[data-motion="alive"]>.gs-face{animation:none}}
+/* The tab's name: on a phone, only 🪄. */
+@media(max-width:760px){.gs-tab .gs-tab-t{display:none}}
+/* The line among the animals: the A&Y serif italic, muted, on one line. */
+.gs-tok.gs-line{width:auto;height:auto;border:0;border-radius:0;overflow:visible;white-space:nowrap;background:none;
+  font:italic 500 var(--gs-line,18px)/1.2 var(--fd,"Cormorant Garamond"),serif;color:var(--soft);opacity:var(--gs-line-op,.85)}

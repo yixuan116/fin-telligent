@@ -47,7 +47,12 @@ const LAYOUT = {
   inset: 8,             // from the edges of the area a token drifts in
   flyMs: 500,           // a token to the centre, growing into the image
   shrinkMs: 400,        // the image back into its token, at the centre
-  rejoinMs: 900         // the token from the centre back onto its path
+  rejoinMs: 900,        // the token from the centre back onto its path
+  /* The line that drifts with them: never a gesture, never comes forward. */
+  line: "It\u2019s harder and harder to explain",
+  lineSize: 18,         // px
+  linePhone: 15,
+  lineOpacity: 0.85
 };
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -113,11 +118,14 @@ function fit(el, iw, ih, W, H) {
   return w;
 }
 new ResizeObserver(layout).observe(main);
+/* The line's width depends on its font: its path again once fonts are in. */
+if (document.fonts) document.fonts.ready.then(() => paths());
 img.addEventListener("load", layout);
 video.addEventListener("loadedmetadata", () => { if (video.videoWidth && video.videoHeight) { aspect = video.videoWidth / video.videoHeight; layout(); } });
 video.addEventListener("resize", () => { if (video.videoWidth && video.videoHeight) { aspect = video.videoWidth / video.videoHeight; layout(); } });
 
-/* ---- the drift: one token per gesture, each on its own smooth loop ----
+/* ---- the drift: one token per gesture, each on its own smooth loop, and
+   the line among them ----
    A path is a Lissajous loop inside one of two strips that leave out the
    preview's corner: the strip left of it, or the strip above it, in turn
    by token. Each loop is sampled at equal steps along its length into the
@@ -142,6 +150,11 @@ function buildTokens(library) {
     const h = hash(g.id);
     return { g, el, n: i, dur: 1, phase: hash(g.id + "~"), kx: 1 + (i % 2), ky: 2 - (i % 2), fx: h * 6.283, fy: hash(g.id + "y") * 6.283, pts: [], anim: null };
   });
+  /* The line: a text token, on the strip above the preview, never a gesture. */
+  const el = document.createElement("div");
+  el.className = "gs-tok gs-line"; el.dataset.id = "__line"; el.textContent = LAYOUT.line;
+  drift.appendChild(el);
+  tokens.push({ g: { id: "__line" }, el, n: 1, line: true, dur: 1, phase: hash("line~"), kx: 2, ky: 1, fx: hash("line") * 6.283, fy: hash("liney") * 6.283, pts: [], anim: null });
   paths();
 }
 function paths() {
@@ -149,12 +162,16 @@ function paths() {
   if (!W || !H || !tokens.length) return;
   const size = tokSize(), m = LAYOUT.inset, still = reduced();
   drift.style.setProperty("--gs-tok", size + "px");
+  drift.style.setProperty("--gs-line", (innerWidth <= LAYOUT.phoneMaxWidth ? LAYOUT.linePhone : LAYOUT.lineSize) + "px");
+  drift.style.setProperty("--gs-line-op", LAYOUT.lineOpacity);
   main.classList.toggle("gs-still", still);
   const cl = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, ct = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
   for (const t of tokens) {
     /* Its strip, and the loop inside it. */
     const [x0, y0, x1, y1] = t.n % 2 === 0 ? [m, m, cl - m, H - m] : [m, m, W - m, ct - m];
-    const ax = Math.max(0, (x1 - x0 - size) / 2), ay = Math.max(0, (y1 - y0 - size) / 2), cx = x0 + ax, cy = y0 + ay;
+    /* Its own box: a token's circle, or the line's width and height. */
+    const bw = t.line ? t.el.offsetWidth : size, bh = t.line ? t.el.offsetHeight : size;
+    const ax = Math.max(0, (x1 - x0 - bw) / 2), ay = Math.max(0, (y1 - y0 - bh) / 2), cx = x0 + ax, cy = y0 + ay;
     const raw = Array.from({ length: FINE + 1 }, (_, k) => { const u = (k / FINE) * 2 * Math.PI; return [cx + ax * Math.sin(t.kx * u + t.fx), cy + ay * Math.sin(t.ky * u + t.fy)]; });
     const cum = [0];
     for (let k = 1; k <= FINE; k++) cum.push(cum[k - 1] + Math.hypot(raw[k][0] - raw[k - 1][0], raw[k][1] - raw[k - 1][1]));
@@ -243,8 +260,9 @@ function syncTab() {
     b = document.createElement("button");
     b.className = "tab gs-tab"; b.setAttribute("role", "tab");
     b.dataset.gesture = "1"; b.dataset.id = "__gesture";
-    b.textContent = "🪄";
-    b.setAttribute("aria-label", "Gesture");
+    /* Its name; on a phone the words give way and 🪄 stays. */
+    b.innerHTML = `🪄<span class="gs-tab-t"> It\u2019s hard to explain</span>`;
+    b.setAttribute("aria-label", "It\u2019s hard to explain");
     b.addEventListener("click", (e) => { e.stopPropagation(); setOn(true); });
   }
   /* In the DOM: right after the page's own tabs, before every module's,
