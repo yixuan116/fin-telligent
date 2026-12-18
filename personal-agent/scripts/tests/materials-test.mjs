@@ -200,7 +200,8 @@ try{
  await p.clickOn('.ptitle');await p.eval(`document.activeElement.blur();true`);
  for(let i=0;i<40&&!(await ev(p,`[...document.querySelectorAll('.ksn')].some(x=>x.textContent==='Reading list')`));i++)await wait(500);
  secs=await sections();
- check("the page shows Claude's section and blocks without a reload",secs.length===4&&secs[3].name==="Reading list"&&secs[3].blocks.length===2&&secs[2].count==="3",secs);
+ const diag=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>({server:d.updatedAt,base:JSON.parse(localStorage.getItem('shsf-base')).at,dirty:JSON.parse(localStorage.getItem('shsf-base')).dirty,active:document.activeElement.tagName+'#'+document.activeElement.id+'.'+document.activeElement.className,hidden:document.hidden,sync:document.querySelector('#sync').textContent}))`);
+ check("the page shows Claude's section and blocks without a reload",secs.length===4&&secs[3].name==="Reading list"&&secs[3].blocks.length===2&&secs[2].count==="3",{secs,diag});
  await wait(2500);
  srv=await server();
  check("after the page has synced, the server still has Claude's section and blocks",srv.secs[CID].some(x=>x.name==="Reading list")&&srv.pages[CID].filter(x=>x.text==="Mission Peak at sunrise"||x.text==="Second read").length===2,{secs:srv.secs[CID],n:srv.pages[CID].length});
@@ -215,6 +216,102 @@ try{
  check("search stays pinned while scrolling",await ev(p,`(()=>{const c=document.querySelector('#canvas').getBoundingClientRect(),t=document.querySelector('.ktool').getBoundingClientRect();return document.querySelector('#canvas').scrollTop>0&&Math.abs(t.top-c.top)<2})()`),await ev(p,`[document.querySelector('#canvas').scrollTop,document.querySelector('#canvas').getBoundingClientRect().top,document.querySelector('.ktool').getBoundingClientRect().top]`));
  await p.shot(SHOTS+"/materials-phone.png");
  await p.emulate({width:1300,height:950,mobile:false,dpr:1});await wait(300);
+
+ /* ---- layout: vertical / horizontal ---- */
+ const reopen=async()=>{await p.goto(`${B}/`);await wait(1500);await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);if(!(await ev(p,`!!document.querySelector('.ksec')`))){await p.clickOn(`#tabs .tab[data-id="${CID}"]`);await wait(500)}};
+ const texts0=await ev(p,`Object.fromEntries(JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].map(b=>[b.id,b.text]))`);
+ await p.emulate({width:1440,height:900,mobile:false,dpr:1});await reopen();
+ check("a Vertical / Horizontal toggle under the title, Vertical by default",await ev(p,`(()=>{const g=document.querySelector('.seg.ksw');const t=document.querySelector('.ptitle').getBoundingClientRect(),r=g&&g.getBoundingClientRect();return !!g&&[...g.querySelectorAll('button')].map(b=>b.textContent+':'+b.getAttribute('aria-pressed')).join()==='Vertical:true,Horizontal:false'&&r.top>=t.bottom-1&&r.top<document.querySelector('.ktool').getBoundingClientRect().top})()`));
+ check("styled like the Launch toggles",await ev(p,`(()=>{const a=getComputedStyle(document.querySelector('.ksw')),b=document.querySelector('.ksw button[aria-pressed=true]');return a.borderRadius==='20px'&&getComputedStyle(b).backgroundColor!=='rgba(0, 0, 0, 0)'})()`));
+ const rows=()=>ev(p,`[...document.querySelectorAll('.ksec')].map(e=>{const r=e.getBoundingClientRect();return {id:e.dataset.sec,l:Math.round(r.left),t:Math.round(r.top),w:Math.round(r.width)}})`);
+ let rs=await rows();
+ check("vertical: one column",rs.every(r=>r.l===rs[0].l)&&rs.every((r,i)=>!i||r.t>rs[i-1].t),rs);
+ await p.shot(SHOTS+"/materials-1440-vertical.png");
+ await p.clickOn('[data-klay="h"]');await wait(300);
+ rs=await rows();
+ check("horizontal at 1440px: sections side by side as cards",await ev(p,`document.querySelector('#blocks').classList.contains('kgrid')&&getComputedStyle(document.querySelector('.ksec')).borderRadius==='12px'`)&&rs[0].t===rs[1].t&&rs[1].l>rs[0].l+rs[0].w-1&&rs[0].w>=260,rs);
+ await p.shot(SHOTS+"/materials-1440-horizontal.png");
+ await reopen();
+ check("the layout survives a reload",await ev(p,`document.querySelector('[data-klay="h"]').getAttribute('aria-pressed')==='true'&&document.querySelector('#blocks').classList.contains('kgrid')`));
+ await p.clickOn('[data-kfold="k2"]');await wait(200);
+ check("folding works the same in cards",(await sections()).find(x=>x.id==='k2').shut&&(await sections()).find(x=>x.id==='k2').blocks.length===0);
+ await p.clickOn('[data-kfold="k2"]');await wait(200);
+ await search("yale");
+ check("search works in cards",JSON.stringify((await sections()).map(x=>x.blocks))===JSON.stringify([[106]]));
+ await search("");
+ await ev(p,`(()=>{const s=document.querySelector('#kcsec');s.value='k2';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+ await p.clickOn('#kcap');await p.type("Captured in cards");await p.key("Enter");await wait(300);
+ const cc=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.text==='Captured in cards')`);
+ check("quick capture works in cards",cc&&cc.s==='k2'&&(await sections()).find(x=>x.id==='k2').blocks[0]===cc.id,cc);
+ texts0[cc.id]=cc.text;
+ await p.emulate({width:390,height:844});await wait(400);
+ rs=await rows();
+ check("horizontal at 390px: one card per row, no horizontal scroll",rs.every(r=>r.l===rs[0].l)&&rs.every((r,i)=>!i||r.t>rs[i-1].t)&&await ev(p,`(()=>{const c=document.querySelector('#canvas');return c.scrollWidth<=c.clientWidth+1&&[...document.querySelectorAll('.ksec')].every(e=>e.getBoundingClientRect().right<=390)})()`),rs);
+ check("on a phone the handles show without hover",await ev(p,`+getComputedStyle(document.querySelector('.kgh')).opacity>0&&+getComputedStyle(document.querySelector('.bl .bh')).opacity>0`));
+ await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);
+ await p.shot(SHOTS+"/materials-390-horizontal.png");
+ await p.clickOn('[data-klay="v"]');await wait(300);
+ check("back to vertical",await ev(p,`!document.querySelector('#blocks').classList.contains('kgrid')`));
+ await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);
+ await p.shot(SHOTS+"/materials-390-vertical.png");
+ await p.emulate({width:1440,height:900,mobile:false,dpr:1});await wait(400);
+
+ /* ---- drag to reorder ---- */
+ const order=()=>ev(p,`(()=>{const st=JSON.parse(localStorage.getItem('shsf-proto'));return {secs:st.secs['${CID}'].map(x=>x.id),blocks:st.pages['${CID}'].map(b=>[b.id,b.s])}})()`);
+ const handle=async sel=>{await p.eval(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({block:'center'});true`);await wait(100);return p.at(sel)};
+ const o0=await order();
+ // a section, in one column: 生活 · Hiking to the top
+ let from=await handle('[data-kgh="k3"]'),to=await p.at('.ksec[data-sec="k1"] .ksh');
+ await p.drag(from,{x:to.x,y:to.y-12});await wait(300);
+ let o1=await order();
+ check("dragging a section heading moves the whole section",JSON.stringify(o1.secs)===JSON.stringify(["k3",...o0.secs.filter(x=>x!=="k3")])&&JSON.stringify((await sections()).map(x=>x.id))===JSON.stringify(o1.secs),{o0:o0.secs,o1:o1.secs});
+ check("and its blocks go with it, unchanged",JSON.stringify(o1.blocks)===JSON.stringify(o0.blocks));
+ // a block within its section: 109 above 101
+ from=await handle('[data-bh="109"]');to=await p.at('[data-b="101"]');
+ await p.drag(from,{x:to.x,y:to.y-6});await wait(300);
+ let o2=await order();const ix=id=>o2.blocks.findIndex(b=>b[0]===id);
+ check("dragging a block moves it within its section",ix(109)===ix(101)-1&&o2.blocks[ix(109)][1]==="k1",o2.blocks);
+ // a block into another section: 106 (求职材料) above 101 (基本信息)
+ from=await handle('[data-bh="106"]');to=await p.at('[data-b="101"]');
+ await p.drag(from,{x:to.x,y:to.y-6});await wait(300);
+ o2=await order();
+ check("dragging a block into another section moves it there",o2.blocks[ix(106)][1]==="k1"&&ix(106)===ix(101)-1&&(await sections()).find(x=>x.id==='k1').blocks.includes(106),o2.blocks);
+ // in cards: a section and a block across cards
+ await p.clickOn('[data-klay="h"]');await wait(300);
+ const cardsBefore=(await sections()).map(x=>x.id);
+ from=await handle(`[data-kgh="${cardsBefore[2]}"]`);to=await p.at(`.ksec[data-sec="${cardsBefore[0]}"]`);
+ const r0=await ev(p,`(()=>{const r=document.querySelector('.ksec[data-sec="${cardsBefore[0]}"]').getBoundingClientRect();return {x:r.left+10,y:r.top+30}})()`);
+ await p.drag(from,r0);await wait(300);
+ let o3=await order();
+ check("in cards, a section dropped on the first card goes first",JSON.stringify(o3.secs)===JSON.stringify([cardsBefore[2],...cardsBefore.filter(x=>x!==cardsBefore[2])]),{was:cardsBefore,now:o3.secs});
+ from=await handle('[data-bh="108"]');to=await p.at('.ksec[data-sec="k2"] .ksh');
+ const k2r=await ev(p,`(()=>{const r=document.querySelector('.ksec[data-sec="k2"]').getBoundingClientRect();return {x:r.left+r.width/2,y:r.bottom-4}})()`);
+ await p.drag(from,k2r);await wait(300);
+ o3=await order();
+ const k2b=o3.blocks.filter(b=>b[1]==="k2").map(b=>b[0]);
+ check("in cards, a block dragged into another card lands last in it",k2b[k2b.length-1]===108&&(await sections()).find(x=>x.id==='k2').blocks.slice(-1)[0]===108,{k2b});
+ const texts1=await ev(p,`Object.fromEntries(JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].map(b=>[b.id,b.text]))`);
+ const same=Object.keys(texts0).length===Object.keys(texts1).length&&Object.keys(texts0).every(k=>texts1[k]===texts0[k]);
+ check("dragging never changed a block's text, nor the count",same,{texts0,texts1});
+ await p.clickOn('[data-klay="v"]');await wait(300);
+ await wait(2500);
+ srv=await server();
+ const want=await order();
+ check("the new order is saved on the server",JSON.stringify(srv.secs[CID].map(x=>x.id))===JSON.stringify(want.secs)&&JSON.stringify(srv.pages[CID].map(b=>[b.id,b.s]))===JSON.stringify(want.blocks));
+ {
+  const prof3=SP+"/chrome-prof-materials-other";rmSync(prof3,{recursive:true,force:true});
+  const b3=await launch(prof3,{size:"1300,950"});
+  try{
+   const q3=await b3.page("about:blank");
+   await q3.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
+   await q3.clickOn(`#tabs .tab[data-id="${CID}"]`);await wait(600);
+   const seen=await ev(q3,`[...document.querySelectorAll('.ksec')].map(s=>[s.dataset.sec,[...s.querySelectorAll('.bl')].map(x=>+x.dataset.b)])`);
+   const exp=want.secs.map(id=>[id,want.blocks.filter(b=>(b[1]||'k1')===id).map(b=>b[0])]);
+   check("another session sees the same order after a reload",JSON.stringify(seen.map(x=>x[0]))===JSON.stringify(exp.map(x=>x[0]))&&seen.every((x,i)=>exp[i][1].length===0||JSON.stringify(x[1])===JSON.stringify(exp[i][1])),{seen,exp});
+   await q3.shot(SHOTS+"/materials-other-session.png");
+  }finally{await b3.close()}
+  rmSync(prof3,{recursive:true,force:true});
+ }
 
  /* ---- other tabs ---- */
  srv=await server();

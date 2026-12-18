@@ -610,6 +610,25 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .kadd:hover{color:var(--ink)}
 .knone{color:var(--soft);font-size:14px;padding:10px 0}
 .bt mark{background:color-mix(in srgb,var(--gold) 32%,transparent);color:inherit;border-radius:2px}
+/* Vertical is one column; horizontal lays the sections out as cards that
+   reflow with the window, the way Launch lays out its groups. */
+.ksw{margin:0 0 4px}
+.page.lib.wide{max-width:1240px}
+.kgrid{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:14px;align-items:start}
+.kgrid .ksec{margin:0;border:1px solid var(--edge);border-radius:12px;padding:2px 12px 6px;background:var(--paper)}
+.kgrid .bl{padding-left:40px}
+/* A section is carried by its handle, beside its options. */
+.kgh{position:static;flex:none;opacity:0;margin:0 2px 0 10px}
+.ksh:hover .kgh,.ksh:focus-within .kgh{opacity:.75}
+@media(hover:none),(max-width:760px){.lib .kgh,.lib .bl .bh{opacity:.5}}
+.ksec.klift{opacity:.5}
+.ksec.kdrop{box-shadow:0 -2px 0 var(--blue)}
+.kgrid .ksec.kdrop{box-shadow:-3px 0 0 var(--blue)}
+.blocks.kdropend::after{content:'';display:block;height:2px;background:var(--blue)}
+.kgrid.kdropend::after{display:none}
+.kgrid.kdropend>.ksec:last-of-type{box-shadow:3px 0 0 var(--blue)}
+.ksec.kdropin .ksb::after{content:'';display:block;height:2px;margin-left:44px;background:var(--blue)}
+.ksec.kdropin.kshut .ksh{border-bottom-color:var(--blue)}
 .blank{max-width:640px;margin:12vh auto 0;text-align:center}
 .blank p{color:var(--soft)}
 /* Until the chat answers, nothing on the page offers it. */
@@ -1586,7 +1605,9 @@ const secIdOf=(secs,b)=>secs.some(x=>x.id===b.s)?b.s:secs[0].id;
 const secAt=bid=>{const el=document.querySelector(`[data-b="${bid}"]`),x=el&&el.closest('[data-sec]');return x?x.dataset.sec:undefined};
 const freshBlock=(bid,t,text)=>{const b={id:bid,t,text},s=secAt(bid);if(s)b.s=s;return b};
 const withSec=(b,from)=>{if(from&&from.s)b.s=from.s;return b};
-const KFOLD='shsf-kfold',KLAST='shsf-klast';
+const KFOLD='shsf-kfold',KLAST='shsf-klast',KLAY='shsf-klay';
+/* Vertical or horizontal: a fact about this screen, kept on this device. */
+let klay='v';try{klay=localStorage.getItem(KLAY)==='h'?'h':'v'}catch(e){}
 /* kmenu: the section whose options are open, and how far: menu, confirm, rename. */
 let kfold={},libQ='',kmenu=null;
 try{kfold=JSON.parse(localStorage.getItem(KFOLD))||{}}catch(e){}
@@ -1611,7 +1632,7 @@ function libBody(c){
   /* An empty section still shows one line to write on. */
   const draw=shown.length||q?shown:[{id:nid(),t:'p',text:''}];
   return `<section class="ksec${shut?' kshut':''}" data-sec="${esc(s.id)}">
-   <div class="ksh">${head}<button class="kso" data-kopt="${esc(s.id)}" aria-label="Section options" aria-expanded="${m==='menu'}">⋯</button></div>${act}
+   <div class="ksh">${head}${q?'':`<span class="bh kgh" data-kgh="${esc(s.id)}" aria-label="Drag to move this section" role="button" tabindex="-1"></span>`}<button class="kso" data-kopt="${esc(s.id)}" aria-label="Section options" aria-expanded="${m==='menu'}">⋯</button></div>${act}
    ${shut?'':`<div class="ksb">${draw.map(b=>blockHtml(b,all.length?'':'Start writing.',q)).join('')}</div>`}</section>`;
  }).join('');
  return out||`<p class="knone">Nothing matches “${esc(libQ.trim())}”.</p>`;
@@ -1621,13 +1642,14 @@ function renderLib(c){
  /* A redraw keeps whatever was being typed at the top, caret and all. */
  const keep=a&&(a.id==='ksearch'||a.id==='kcap')?{id:a.id,s:a.selectionStart,e:a.selectionEnd}:null;
  const cap=$('#kcap')?$('#kcap').value:'',pick=lastSec(secs);
- $('#canvas').innerHTML=`<div class="page lib">
+ $('#canvas').innerHTML=`<div class="page lib${klay==='h'?' wide':''}">
   ${pageHead(c)}
+  <div class="seg ksw" role="group" aria-label="Layout"><button data-klay="v" aria-pressed="${klay==='v'}">Vertical</button><button data-klay="h" aria-pressed="${klay==='h'}">Horizontal</button></div>
   <div class="ktool">
    <input type="search" id="ksearch" placeholder="Search" aria-label="Search ${esc(c.name)}" value="${esc(libQ)}" autocomplete="off" enterkeyhint="search">
    <div class="kcap"><input id="kcap" placeholder="Add to…" aria-label="Add to a section" value="${esc(cap)}" autocomplete="off" enterkeyhint="done"><select id="kcsec" aria-label="Section to add to">${secs.map(s=>`<option value="${esc(s.id)}"${s.id===pick?' selected':''}>${esc(s.name)}</option>`).join('')}</select></div>
   </div>
-  <div class="blocks" id="blocks">${libBody(c)}</div>
+  <div class="blocks${klay==='h'?' kgrid':''}" id="blocks">${libBody(c)}</div>
   <button class="kadd" data-kadd="${esc(c.id)}">+ Section</button>
  </div>`;
  if(keep){const el=$('#'+keep.id);if(el){el.focus();try{el.setSelectionRange(keep.s,keep.e)}catch(e){}}}
@@ -1672,6 +1694,8 @@ $('#canvas').addEventListener('focusout',ev=>{
  setTimeout(render,0);
 });
 $('#canvas').addEventListener('click',ev=>{
+ const lay=ev.target.closest('[data-klay]');
+ if(lay){ev.preventDefault();klay=lay.dataset.klay==='h'?'h':'v';try{localStorage.setItem(KLAY,klay)}catch(e){}render();return}
  const t=ev.target.closest('[data-kfold],[data-kopt],[data-krename],[data-kdel],[data-kdelok],[data-kclose],[data-kadd]');if(!t)return;
  const d=t.dataset,cid=activeId(),secs=libOf(cid);if(!secs)return;
  ev.preventDefault();
@@ -1971,8 +1995,25 @@ $('#canvas').addEventListener('pointerdown',ev=>{
  try{h.setPointerCapture(ev.pointerId)}catch(e){}
  h.closest('.bl').classList.add('lift');
 });
+/* In a library the drop is read off the section under the pointer first,
+   then the block in it, so it works the same with sections side by side. */
+function libDropAt(list,x,y){
+ const secs=[...list.querySelectorAll('.ksec')];if(!secs.length)return null;
+ const dist=r=>Math.hypot(x<r.left?r.left-x:x>r.right?x-r.right:0,y<r.top?r.top-y:y>r.bottom?y-r.bottom:0);
+ const sec=secs.reduce((a,b)=>dist(b.getBoundingClientRect())<dist(a.getBoundingClientRect())?b:a);
+ const els=[...sec.querySelectorAll('.bl')];
+ const at=els.find(e=>{const r=e.getBoundingClientRect();return y<r.top+r.height/2})||null;
+ return {sec,at};
+}
 $('#canvas').addEventListener('pointermove',ev=>{
  if(!bdrag)return;
+ if(libOf(activeId())){
+  const d=libDropAt(bdrag.list,ev.clientX,ev.clientY);
+  bdrag.lib=d?{sec:d.sec.dataset.sec,at:d.at?+d.at.dataset.b:null}:null;bdrag.to=d?0:-1;
+  bdrag.list.querySelectorAll('.bl').forEach(e=>e.classList.toggle('dropline',!!d&&e===d.at));
+  bdrag.list.querySelectorAll('.ksec').forEach(e=>e.classList.toggle('kdropin',!!d&&!d.at&&e===d.sec));
+  return;
+ }
  const els=[...bdrag.list.querySelectorAll('.bl')];
  let idx=els.length;
  for(let i=0;i<els.length;i++){const r=els[i].getBoundingClientRect();if(ev.clientY<r.top+r.height/2){idx=i;break}}
@@ -1982,19 +2023,19 @@ $('#canvas').addEventListener('pointermove',ev=>{
 });
 const endDrag=()=>{
  if(!bdrag)return;
- const {bid,to,list}=bdrag;bdrag=null;
+ const {bid,to,lib}=bdrag;bdrag=null;
  const cid=activeId(),L=pageOf(cid),from=L.findIndex(b=>b.id===bid);
  if(from<0||to<0){render();return}
- /* In a library the drawn order is section by section, so the drop is
-    read off the block it lands on: before that one, in its section; past
-    the end, last in the last open section. */
- if(libOf(cid)){
-  const els=[...list.querySelectorAll('.bl')],at=els[to]||els[els.length-1],past=!els[to];
-  if(!at||+at.dataset.b===bid){render();return}
-  const [x]=L.splice(from,1),sec=at.closest('[data-sec]');
-  if(sec)x.s=sec.dataset.sec;
-  const k=L.findIndex(b=>b.id===+at.dataset.b);
-  L.splice(k<0||past?(k<0?L.length:k+1):k,0,x);
+ /* In a library: before the block it lands on, in that block's section,
+    or last in the section it lands in. Only the place changes, never the
+    text. */
+ const secs=libOf(cid);
+ if(secs){
+  if(!lib||lib.at===bid){render();return}
+  const [x]=L.splice(from,1);x.s=lib.sec;
+  let k=lib.at!=null?L.findIndex(b=>b.id===lib.at):-1;
+  if(k<0){k=L.length;for(let i=L.length-1;i>=0;i--)if(secIdOf(secs,L[i])===lib.sec){k=i+1;break}}
+  L.splice(k,0,x);
   save();render();return;
  }
  let t=to;if(t>from)t--;
@@ -2003,6 +2044,44 @@ const endDrag=()=>{
 };
 $('#canvas').addEventListener('pointerup',endDrag);
 $('#canvas').addEventListener('pointercancel',endDrag);
+
+/* ---- carrying a whole section ----
+   By its handle, at once (no long press). The drop goes before the
+   section it lands on: by height in one column, and in reading order
+   among cards. Only the order of the sections list changes. */
+let sdrag=null;
+$('#canvas').addEventListener('pointerdown',ev=>{
+ const h=ev.target.closest('[data-kgh]');if(!h)return;
+ const list=$('#blocks');if(!list)return;
+ ev.preventDefault();kmenu=null;
+ sdrag={id:h.dataset.kgh,list,before:undefined};
+ try{h.setPointerCapture(ev.pointerId)}catch(e){}
+ h.closest('.ksec').classList.add('klift');
+});
+$('#canvas').addEventListener('pointermove',ev=>{
+ if(!sdrag)return;
+ const grid=sdrag.list.classList.contains('kgrid'),x=ev.clientX,y=ev.clientY;
+ const els=[...sdrag.list.querySelectorAll('.ksec')];
+ const at=els.find(e=>{const r=e.getBoundingClientRect();
+  return grid?(y<r.top||(y<=r.bottom&&x<r.left+r.width/2)):y<r.top+r.height/2})||null;
+ sdrag.before=at?at.dataset.sec:null;
+ els.forEach(e=>e.classList.toggle('kdrop',e===at));
+ sdrag.list.classList.toggle('kdropend',!at);
+});
+const endSecDrag=()=>{
+ if(!sdrag)return;
+ const {id,before}=sdrag;sdrag=null;
+ const secs=libOf(activeId()),from=secs?secs.findIndex(x=>x.id===id):-1;
+ if(from<0||before===undefined||before===id){render();return}
+ const was=secs.map(x=>x.id).join();
+ const [m]=secs.splice(from,1);
+ const k=before===null?secs.length:secs.findIndex(x=>x.id===before);
+ secs.splice(k<0?secs.length:k,0,m);
+ if(secs.map(x=>x.id).join()!==was)save();
+ render();
+};
+$('#canvas').addEventListener('pointerup',endSecDrag);
+$('#canvas').addEventListener('pointercancel',endSecDrag);
 
 /* ---- what to do with the page itself ---- */
 function deletePage(cid){
