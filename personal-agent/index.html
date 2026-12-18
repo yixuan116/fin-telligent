@@ -788,14 +788,16 @@ const seed=()=>({
    gains the id of its section, and the sections themselves are a list of
    their own, S.secs[canvas id]. Once, the three first sections are made
    with fixed ids, so two devices doing this apart arrive at the same page:
-   the Yale OCS line goes under 求职材料, everything else under 基本信息.
+   the Yale OCS line goes under 求职材料, a place (a line with 📍) under
+   生活 · Hiking, everything else under 基本信息. The page is known by its
+   id, since it has been renamed since, or by its old name.
    No block's text is touched and none is added or taken away. */
 function libMigrate(S){
  S.secs=(S.secs&&typeof S.secs==='object'&&!Array.isArray(S.secs))?S.secs:{};
- const c=(S.canvases||[]).find(c=>c&&c.type==='blank'&&c.name==='Key Materials');
+ const c=(S.canvases||[]).find(c=>c&&c.type==='blank'&&(c.id==='c1795812602618608'||c.name==='Key Materials'));
  if(!c||Array.isArray(S.secs[c.id]))return;
  S.secs[c.id]=[{id:'k1',name:'基本信息'},{id:'k2',name:'求职材料'},{id:'k3',name:'生活 · Hiking'}];
- ((S.pages||{})[c.id]||[]).forEach(b=>{if(b&&!b.s)b.s=/Yale OCS/i.test(b.text||'')?'k2':'k1'});
+ ((S.pages||{})[c.id]||[]).forEach(b=>{if(b&&!b.s){const t=b.text||'';b.s=/Yale OCS/i.test(t)?'k2':/📍/u.test(t)?'k3':'k1'}});
 }
 /* @end materials-migrate */
 /* Everything a stored state needs before the page can draw it: defaults for

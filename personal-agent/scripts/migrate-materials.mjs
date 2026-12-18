@@ -31,11 +31,13 @@ const write = process.argv.includes("--write");
 const rows = d1(["--command", "SELECT user_id, state, updated_at FROM states"]).results;
 for (const row of rows) {
   const before = JSON.parse(row.state);
-  const page = (before.canvases || []).find((c) => c && c.type === "blank" && c.name === "Key Materials");
-  if (!page) { console.log(`${row.user_id}: no Key Materials page`); continue; }
-  if (before.secs && Array.isArray(before.secs[page.id])) { console.log(`${row.user_id}: already in sections`); continue; }
   const after = JSON.parse(row.state);
   libMigrate(after);
+  /* The page is whichever one the migration gave sections to just now. */
+  const had = (before.secs && typeof before.secs === "object") ? before.secs : {};
+  const page = (after.canvases || []).find((c) => c && Array.isArray(after.secs[c.id]) && !Array.isArray(had[c.id]));
+  if (!page) { console.log(`${row.user_id}: nothing to migrate (no Key Materials page, or already in sections)`); continue; }
+  console.log(`${row.user_id}: page ${page.id} "${page.name}"`);
   const a = (before.pages || {})[page.id] || [], b = (after.pages || {})[page.id] || [];
   console.log(`${row.user_id}: Key Materials blocks before ${a.length}, after ${b.length}`);
   for (const s of after.secs[page.id]) {

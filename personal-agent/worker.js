@@ -276,7 +276,7 @@ async function materialsItem(request, env) {
     const state = JSON.parse(row.state);
     const secsAll = state.secs && typeof state.secs === "object" && !Array.isArray(state.secs) ? state.secs : null;
     const canvas = (state.canvases || []).find((c) => c && secsAll && Array.isArray(secsAll[c.id]))
-      || (state.canvases || []).find((c) => c && c.type === "blank" && c.name === "Key Materials");
+      || (state.canvases || []).find((c) => c && c.type === "blank" && (c.id === "c1795812602618608" || c.name === "Key Materials"));
     if (!canvas) return json({ error: "there is no Key Materials page" }, 404);
     /* The page makes its first sections itself, the first time it opens. */
     if (!secsAll || !Array.isArray(secsAll[canvas.id]))

@@ -27,11 +27,14 @@ const SEED=[
  {id:107,t:"p",text:"文本替换快捷键 mylinked → LinkedIn: https://www.linkedin.com/in/example"},
  {id:108,t:"p",text:"文本替换快捷键 mygit → GitHub: https://github.com/example/example"},
  {id:109,t:"p",text:"Hayward hills trailhead, parking on Garin Ave"},
- {id:110,t:"p",text:""}
+ {id:110,t:"p",text:""},
+ {id:111,t:"p",text:"⛰️ Example ridge trail\n📍 1 Example Rd"}
 ];
 const row=sql(["--command","SELECT user_id, state FROM states"])[0];
 const st0=JSON.parse(row.state);
 st0.pages[CID]=SEED;delete st0.secs;
+/* Renamed since, as the real page was: it is known by its id. */
+st0.canvases.find(c=>c.id===CID).name="🏠 Home Base";
 const q=s=>"'"+String(s).replace(/'/g,"''")+"'";
 const seedSql=SP+"/materials-seed.sql";
 (await import("node:fs")).writeFileSync(seedSql,`UPDATE states SET state=${q(JSON.stringify(st0))}, updated_at=${Date.now()} WHERE user_id=${q(row.user_id)};`);
@@ -56,11 +59,11 @@ try{
  /* ---- the migration ---- */
  let secs=await sections();
  check("three sections, in order",JSON.stringify(secs.map(s=>s.name))===JSON.stringify(["基本信息","求职材料","生活 · Hiking"]),secs);
- const k1=SEED.filter(x=>x.id!==106).map(x=>x.id);
+ const k1=SEED.filter(x=>x.id!==106&&x.id!==111).map(x=>x.id);
  check("基本信息 holds LinkedIn, schools, text replacements and the rest, in their order",JSON.stringify(secs[0].blocks)===JSON.stringify(k1),secs[0].blocks);
  check("求职材料 holds the Yale OCS line",JSON.stringify(secs[1].blocks)===JSON.stringify([106]),secs[1].blocks);
- check("生活 · Hiking starts empty, with one line to write on",secs[2].blocks.length===1&&!SEED.some(x=>x.id===secs[2].blocks[0]),secs[2]);
- check("each heading shows its item count",secs.map(s=>s.count).join()==="6,1,0",secs.map(s=>s.count));
+ check("生活 · Hiking holds the place (the line with 📍)",JSON.stringify(secs[2].blocks)===JSON.stringify([111]),secs[2]);
+ check("each heading shows its item count",secs.map(s=>s.count).join()==="6,1,1",secs.map(s=>s.count));
  const mig=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}']`);
  check("block count unchanged, every text unchanged",mig.length===SEED.length&&SEED.every((x,i)=>mig[i].id===x.id&&mig[i].text===x.text),mig);
  check("the heading is a small serif",await ev(p,`(()=>{const c=getComputedStyle(document.querySelector('.ksn'));return /Cormorant/.test(c.fontFamily)&&parseFloat(c.fontSize)<=22})()`));
@@ -107,7 +110,7 @@ try{
  await p.clickOn('#kcap');await p.type("Hayward Regional Shoreline loop");await p.key("Enter");await wait(300);
  secs=await sections();
  const hay=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.text==='Hayward Regional Shoreline loop')`);
- check("Enter adds the text as a block in the chosen section",hay&&hay.s==="k3"&&JSON.stringify(secs[2].blocks)===JSON.stringify([hay.id])&&secs[2].count==="1",{secs,hay});
+ check("Enter adds the text as a block in the chosen section",hay&&hay.s==="k3"&&JSON.stringify(secs[2].blocks)===JSON.stringify([hay.id,111])&&secs[2].count==="2",{secs,hay});
  check("and the line is cleared, ready for the next",await ev(p,`document.querySelector('#kcap').value===''&&document.activeElement.id==='kcap'`));
  await p.type("Example capture for the top");await ev(p,`(()=>{const s=document.querySelector('#kcsec');s.value='k1';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
  await p.clickOn('#kcap');await p.key("Enter");await wait(300);
@@ -197,7 +200,7 @@ try{
  await p.clickOn('.ptitle');await p.eval(`document.activeElement.blur();true`);
  for(let i=0;i<40&&!(await ev(p,`[...document.querySelectorAll('.ksn')].some(x=>x.textContent==='Reading list')`));i++)await wait(500);
  secs=await sections();
- check("the page shows Claude's section and blocks without a reload",secs.length===4&&secs[3].name==="Reading list"&&secs[3].blocks.length===2&&secs[2].count==="2",secs);
+ check("the page shows Claude's section and blocks without a reload",secs.length===4&&secs[3].name==="Reading list"&&secs[3].blocks.length===2&&secs[2].count==="3",secs);
  await wait(2500);
  srv=await server();
  check("after the page has synced, the server still has Claude's section and blocks",srv.secs[CID].some(x=>x.name==="Reading list")&&srv.pages[CID].filter(x=>x.text==="Mission Peak at sunrise"||x.text==="Second read").length===2,{secs:srv.secs[CID],n:srv.pages[CID].length});
