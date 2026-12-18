@@ -2910,5 +2910,7 @@ render();renderMsgs();pull();healIcons();
 <script src="thought/ui.js"></script>
 <script src="targets/ui.js"></script>
 <script type="module" src="gesture/ui.js"></script>
+<!-- Offline loading for 🪄 (sw.js): nothing on the page changes. -->
+<script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));</script>
 </body>
 </html>

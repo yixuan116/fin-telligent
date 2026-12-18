@@ -113,7 +113,7 @@ async function framesOf(video, cut = [], vf = null) {
     const [a, b] = probe.split("/").map(Number), fps = b ? a / b : a || 30;
     execFileSync("ffmpeg", ["-v", "error", ...cut, "-i", video, ...(vf ? ["-vf", vf] : []), "-vsync", "0", "-q:v", "2", join(dir, "%04d.jpg")]);
     const n = readdirSync(dir).filter((f) => f.endsWith(".jpg")).length;
-    const types = { ".js": "text/javascript", ".jpg": "image/jpeg" };
+    const types = { ".js": "text/javascript", ".mjs": "text/javascript", ".jpg": "image/jpeg", ".wasm": "application/wasm" };
     const server = createServer((req, res) => {
       const u = new URL(req.url, "http://x");
       let file = null;
@@ -121,6 +121,8 @@ async function framesOf(video, cut = [], vf = null) {
       if (u.pathname === "/meta") { res.writeHead(200, { "content-type": "application/json" }); return res.end(JSON.stringify({ n, fps })); }
       if (/^\/f\/\d{4}\.jpg$/.test(u.pathname)) file = join(dir, u.pathname.slice(3));
       if (u.pathname === "/gesture/features.js") file = join(GESTURE, "features.js");
+      /* The models, from the page's own copy of them. */
+      if (/^\/gesture\/vendor\/[\w.\/-]+$/.test(u.pathname) && !u.pathname.includes("..")) file = join(GESTURE, u.pathname.slice("/gesture/".length));
       if (!file || !existsSync(file)) { res.writeHead(404); return res.end(); }
       res.writeHead(200, { "content-type": types[extname(file)] || "application/octet-stream" });
       res.end(readFileSync(file));

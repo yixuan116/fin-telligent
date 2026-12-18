@@ -423,7 +423,10 @@ function show(p, c, m) {
   }
 }
 
-/* ---- start: the tab appears only if the server says this link may use it ---- */
+/* ---- start: the tab appears only if the server says this link may use it ----
+   The answer is remembered on this device, and with no network the last
+   answer stands, so 🪄 still opens offline (sw.js keeps the files). */
+const ACCESS = "gs-allowed";
 fetch("/api/targets/access", { cache: "no-store" })
-  .then((r) => { allowed = r.status === 200 || r.status === 403; syncTab(); })
-  .catch(() => {});
+  .then((r) => { allowed = r.status === 200 || r.status === 403; try { localStorage.setItem(ACCESS, allowed ? "1" : "0"); } catch {} syncTab(); })
+  .catch(() => { try { allowed = localStorage.getItem(ACCESS) === "1"; } catch {} syncTab(); });

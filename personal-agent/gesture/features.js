@@ -60,10 +60,12 @@ export const CONFIG = {
   accept: 0.9,        // of held frames, at the threshold
   reject: 0.98,       // of negative frames, at the threshold
   maxNegatives: 150,  // kept in a gesture's file for the margin test
-  /* The models, the same on the page and in the enroll script. */
-  vision: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0",
-  handModel: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
-  faceModel: "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+  /* The models, the same on the page and in the enroll script: served
+     from this origin (vendor/README.md says where each came from), so 🪄
+     loads without a CDN and works offline once cached by /sw.js. */
+  vision: "/gesture/vendor/tasks-vision-1.4.0",
+  handModel: "/gesture/vendor/models/hand_landmarker.task",
+  faceModel: "/gesture/vendor/models/blaze_face_short_range.tflite",
   numHands: 2,
   /* Motion gestures. */
   motion: {

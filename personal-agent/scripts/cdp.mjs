@@ -62,8 +62,12 @@ function connect(url) {
   };
 }
 
-export async function launch(dir, { headless = true, size = "1280,900" } = {}) {
+/* extra: more Chrome flags, e.g. a proxy that is not there, for a
+   browser with no network at all. */
+export async function launch(dir, { headless = true, size = "1280,900", extra = [] } = {}) {
   mkdirSync(dir, { recursive: true });
+  /* A profile opened before still holds the last browser's port. */
+  rmSync(dir + "/DevToolsActivePort", { force: true });
   const args = [
     "--user-data-dir=" + dir,
     "--remote-debugging-port=0",
@@ -71,6 +75,7 @@ export async function launch(dir, { headless = true, size = "1280,900" } = {}) {
     "--disable-background-networking", "--disable-sync",
     "--password-store=basic", "--use-mock-keychain",
     "--window-size=" + size,
+    ...extra,
     "about:blank"
   ];
   if (headless) args.unshift("--headless=new");
