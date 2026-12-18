@@ -34,7 +34,7 @@ rm -rf $RUN && mkdir -p $RUN/dev
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/pipeline $P/thought $P/targets $P/gesture $P/shared $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/search $P/pipeline $P/thought $P/targets $P/gesture $P/shared $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
 cp $T/stub/model.js $RUN/dev/shared/model.js
 print -r -- 'name = "personal-agent-test"

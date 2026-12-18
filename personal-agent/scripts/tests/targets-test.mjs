@@ -444,7 +444,7 @@ try{
   await esc('.tg-pop');await wait(100);}
  await p.clickOn('[data-tg-f=company]');await wait(200);
  const allCo=await opts();
- check("the company box is on top, above the list",allCo.length>8&&await ev(p,`document.querySelector('.tg-pop').firstElementChild.classList.contains('tg-pq')`));
+ check("the company box is on top, above the list",allCo.length>8&&await ev(p,`document.querySelector('.tg-pop').firstElementChild.classList.contains('tg-pqi')`));
  await p.clickOn('.tg-pop input[data-tg-fk=company][value="Globex"]');await wait(200);
  await type('.tg-pqi','FILTER go');
  check("options by the start of a word, any case",same(await opts(),["Filter Go GTM","Filter Go Acct"]),await opts());
@@ -452,8 +452,12 @@ try{
  await p.clickOn('.tg-pop input[data-tg-fa=company]');await wait(300);
  check("全选 ticks only what the search shows; a hidden tick is kept",same(await cos(),["Globex","Filter Go GTM","Filter Go Acct"]),await cos());
  await type('.tg-pqi','ilter');check("no option: No match",(await opts()).length===0&&await ev(p,`!document.querySelector('.tg-pe').hidden&&!document.querySelector('.tg-pop .tg-fa').offsetParent`));
- await esc('.tg-pqi');check("Escape empties the box first, every option back",same(await opts(),allCo)&&(await fstate()).pop);
- await esc('.tg-pqi');await wait(100);check("…then closes the checklist",!(await fstate()).pop);
+ await type('.tg-pqi','');check("emptied: every option back",same(await opts(),allCo));
+ await type('.tg-pqi','fil');await esc('.tg-pqi');await wait(100);check("Escape in the box closes the checklist, as in Sweet Spot",!(await fstate()).pop);
+ const look=(q)=>ev(p,`(()=>{const e=document.querySelector(${JSON.stringify(q)}),c=getComputedStyle(e);return [e.classList.contains('sb-i'),...['borderRadius','borderBottomWidth','borderBottomColor','backgroundColor','fontSize','paddingLeft','paddingRight'].map(k=>c[k])].join()})()`);
+ const lookT=await look('.tg-qi');await p.clickOn('[data-pipe]');await wait(1200);const lookS=await look('.psq');
+ check("both pages use the one search box, with the same look",lookT.startsWith('true')&&lookT===lookS&&await ev(p,`document.querySelector('.pcoq').classList.contains('sb-line')`),{lookT,lookS});
+ await p.clickOn('[data-targets]');await wait(1200);
  await p.clickOn('.tg-fclr');await wait(300);
  check("after the searches: every role",(await shownIds()).length===N&&(await fstate()).line===null);
  // phone: one column, time under the title
@@ -471,7 +475,7 @@ try{
  check("phone: one search box atop the sheet",await ev(p,`document.querySelectorAll('.tg-pop.sheet .tg-pqi').length===1`));
  {const h0=await ev(p,`document.querySelector('.tg-pop').offsetHeight`);await type('.tg-pqi','green');
   check("phone: it searches all four, the sheet keeps its height",same(await opts(),["Greenhouse"])&&await ev(p,`document.querySelector('.tg-pop').offsetHeight`)===h0,await opts());
-  await p.shot(SP+"/targets-phone-sheet.png");await esc('.tg-pqi');}
+  await p.shot(SP+"/targets-phone-sheet.png");await type('.tg-pqi','');}
  check("phone: title, search and Filter share one line",await ev(p,`(()=>{const [t,q,f]=['.tg-title','.tg-q','.tg-fbtn'].map(s=>document.querySelector(s).getBoundingClientRect());return q.left>t.right&&f.left>q.right&&f.right<=390&&q.width>90&&f.top<t.bottom})()`));
  await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
  {const f=await fa("platform");check("phone: 全选 ticks every platform, no filter",f.on===f.all&&f.checked&&(await fstate()).line===null,f);}

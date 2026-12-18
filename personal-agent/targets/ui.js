@@ -29,34 +29,15 @@ const main = document.createElement("main");
 main.className = "canvas tg-canvas";
 main.id = "tg-canvas";
 main.setAttribute("aria-label", "Targets");
-main.innerHTML = `<div class="tg"><div class="tg-top"><h1 class="tg-title">Targets</h1><span class="tg-q"><input type="text" class="tg-qi" placeholder="Search company, role, verdict" aria-label="Search Targets" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="tg-qx" aria-label="Clear search" hidden>×</button></span><span class="tg-fl" hidden></span><button class="tg-fbtn" data-tg-fall-open>Filter</button></div><p class="tg-sub">先瞄准，再出手</p><div class="tg-list" role="list"></div></div>`;
+main.innerHTML = `<div class="tg"><div class="tg-top"><h1 class="tg-title">Targets</h1>${SearchBox.page({ box: "tg-q", cls: "tg-qi", clear: "tg-qx", placeholder: "Search company, role, verdict", label: "Search Targets" })}<span class="tg-fl" hidden></span><button class="tg-fbtn" data-tg-fall-open>Filter</button></div><p class="tg-sub">先瞄准，再出手</p><div class="tg-list" role="list"></div></div>`;
 $("#canvas").after(main);
 const listEl = $(".tg-list", main);
 
 /* ---- search ----
-   One rule for the page's box and the checklists': every word typed must
-   start a word of the text, in any case. A word starts after anything that
-   is not a letter or a digit, so "a" finds FP&A, and 冲 does not find 不冲. */
-const matcher = (q) => {
-  const res = q.trim().split(/\s+/).filter(Boolean).map((w) =>
-    new RegExp((/^[\p{L}\p{N}]/u.test(w) ? "(?:^|[^\\p{L}\\p{N}])" : "") + w.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&"), "iu"));
-  return (text) => res.every((re) => re.test(text));
-};
-/* Calls back with the box's text as it changes, but not with the half-typed
-   letters of a Chinese input method. Escape empties a box that has text. */
-function onSearch(inp, fn) {
-  inp.addEventListener("input", (e) => { if (!e.isComposing) fn(inp.value); });
-  inp.addEventListener("compositionend", () => fn(inp.value));
-  inp.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape" || e.isComposing || !inp.value) return;
-    e.preventDefault(); e.stopPropagation(); inp.value = ""; fn("");
-  });
-}
-/* What the page's box holds; not saved, so a reload starts with every role. */
+   The app's shared box (search/ui.js), matching at the start of a word.
+   What it holds is not saved, so a reload starts with every role. */
 let query = "";
-const qBox = $(".tg-qi", main), qClear = $(".tg-qx", main);
-onSearch(qBox, (v) => { query = v; draw(); });
-qClear.addEventListener("click", () => { qBox.value = query = ""; draw(); qBox.focus(); });
+SearchBox.wire($(".tg-qi", main), { onText: (v) => { query = v; draw(); } });
 
 /* ---- the tab ----
    It carries a data-id, as Train of Thought's does, so that Sweet Spot
@@ -299,11 +280,10 @@ const ordered = () => [...roles].sort((a, b) => at(b) - at(a) || b.id - a.id);
 function draw() {
   const wide = !phone.matches;
   let out = wide ? head() : "";
-  const hit = matcher(query), list = ordered().filter((r) => passes(r) && hit(searched(r)));
+  const hit = SearchBox.starts(query), list = ordered().filter((r) => passes(r) && hit(searched(r)));
   for (const r of list) out += wide ? wideLine(r) : line(r);
   const fl = $(".tg-fl", main);
   const filtered = anyActive(), searching = !!query.trim();
-  qClear.hidden = !query;
   fl.hidden = !filtered && !searching;
   fl.innerHTML = fl.hidden ? "" : `Showing ${list.length} of ${roles.length}` + (filtered ? ` · <button class="tg-fclr" data-tg-fall>Clear filters</button>` : "");
   $(".tg-fbtn", main).classList.toggle("on", filtered);
@@ -405,10 +385,10 @@ function openPop(key, anchor) {
 const SEARCH_OVER = 8;
 function addPopSearch(sheet) {
   const pb = $(".tg-pb", pop);
-  pb.insertAdjacentHTML("beforebegin", `<div class="tg-pq"><input type="text" class="tg-pqi" placeholder="Search" aria-label="Search options" autocomplete="off" autocapitalize="off" spellcheck="false"></div>`);
+  pb.insertAdjacentHTML("beforebegin", SearchBox.line({ cls: "tg-pqi", placeholder: "Search", label: "Search options" }));
   if (sheet) pb.style.height = pb.offsetHeight + "px"; else pop.style.width = pop.offsetWidth + "px";
-  onSearch($(".tg-pqi", pop), (q) => {
-    const hit = matcher(q);
+  SearchBox.wire($(".tg-pqi", pop), { onEscape: closePop, onText: (q) => {
+    const hit = SearchBox.starts(q);
     let any = false;
     pop.querySelectorAll(".tg-fs").forEach((s) => {
       let n = 0;
@@ -418,7 +398,7 @@ function addPopSearch(sheet) {
     $(".tg-pe", pop).hidden = any;
     pb.scrollTop = 0;
     syncAll();
-  });
+  } });
 }
 /* 全选 acts on the values its checklist shows right now (all of them,
    or what a search leaves): any unticked, it ticks them all; all

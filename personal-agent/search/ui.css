@@ -1,0 +1,12 @@
+/* The app's one search box: see ui.js here. Each page sets only where its
+   box sits and how wide it is. Loaded before the pages' own styles. */
+.sb{position:relative;display:block;min-width:0}
+.sb-i{font-size:14px;outline:none;color:var(--ink);text-overflow:ellipsis}
+.sb-i:focus{border-color:var(--blue)}
+.sb-pill{width:100%;border:1px solid var(--rule);border-radius:999px;background:var(--paper);padding:8px 36px 8px 16px}
+.sb-x{position:absolute;right:8px;top:50%;transform:translateY(-50%);width:26px;height:26px;color:var(--soft);font-size:17px;line-height:1}
+.sb-x:hover{color:var(--ink)}
+.sb-x[hidden]{display:none}
+.sb-line{display:block;width:calc(100% - 24px);margin:0 12px 6px;border:0;border-bottom:1px solid var(--rule);border-radius:0;background:none;padding:6px 2px}
+/* 16px keeps iOS from zooming in on a box when it is tapped. */
+@media(max-width:760px){.sb-i{font-size:16px}}

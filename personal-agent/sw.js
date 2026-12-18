@@ -16,10 +16,11 @@
    VERSION names the copy. Raise it when the list below or the vendor
    files change: the next online visit installs the new copy and the old
    one is deleted. */
-const VERSION = "2026-12-17.1";
+const VERSION = "2026-12-18.1";
 const CACHE = "pa-offline-" + VERSION;
 const SHELL = [
   "/", "/manifest.json", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/cat.svg", "/raccoon.svg",
+  "/search/ui.js", "/search/ui.css",
   "/pipeline/ui.js", "/pipeline/ui.css", "/thought/ui.js", "/thought/ui.css", "/targets/ui.js", "/targets/ui.css",
   "/gesture/ui.js", "/gesture/ui.css", "/gesture/features.js", "/gesture/gestures/index.json",
   "/gesture/vendor/tasks-vision-1.4.0/vision_bundle.mjs",

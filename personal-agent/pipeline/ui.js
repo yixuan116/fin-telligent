@@ -203,25 +203,23 @@ function draw() {
     /* The title scrolls away. One line stays pinned: search, companies,
        the view and + Add person. The table's own pills scroll with it. */
     body.innerHTML = `<div class="pp"><h1 class="pptitle">Sweet Spot</h1>
-      <div class="ppbar"><div class="ppbar1"><div class="psearch"><input type="text" class="psq" placeholder="Search name, company, title" aria-label="Search" autocomplete="off" spellcheck="false"><button type="button" class="psx" data-pp="clearq" aria-label="Clear search" hidden>×</button></div><div class="pcos"><button type="button" class="pcob" data-pp="cos" aria-haspopup="true" aria-expanded="false"><span class="pcol-l">All companies</span><span class="pcav" aria-hidden="true"></span></button><div class="pcop" hidden><input type="text" class="pcoq" placeholder="Find a company" aria-label="Find a company" autocomplete="off" spellcheck="false"><div class="pcolist" role="group" aria-label="Companies"></div><button type="button" class="pcoclr" data-pp="cosclear">Clear</button></div></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div></div><div class="pslot"></div><div class="pview"></div></div>`;
+      <div class="ppbar"><div class="ppbar1">${SearchBox.page({ box: "psearch", cls: "psq", clear: "psx", placeholder: "Search name, company, title", label: "Search" })}<div class="pcos"><button type="button" class="pcob" data-pp="cos" aria-haspopup="true" aria-expanded="false"><span class="pcol-l">All companies</span><span class="pcav" aria-hidden="true"></span></button><div class="pcop" hidden>${SearchBox.line({ cls: "pcoq", placeholder: "Find a company" })}<div class="pcolist" role="group" aria-label="Companies"></div><button type="button" class="pcoclr" data-pp="cosclear">Clear</button></div></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div></div><div class="pslot"></div><div class="pview"></div></div>`;
     pp = body.querySelector(".pp");
     const inp = pp.querySelector(".psq");
     inp.value = query;
-    inp.addEventListener("input", () => { query = inp.value; drawView(); });
-    inp.addEventListener("keydown", (e) => { if (e.key === "Escape" && inp.value) { e.preventDefault(); e.stopPropagation(); clearQuery(); } });
+    SearchBox.wire(inp, { onText: (v) => { query = v; drawView(); } });
     /* The table header pins right under the bar, at its height. */
     const bar = pp.querySelector(".ppbar");
     const fit = () => pp.style.setProperty("--pbar-h", bar.getBoundingClientRect().height + "px");
     if (window.ResizeObserver) new ResizeObserver(fit).observe(bar);
     fit(); stuck();
     const pop = pp.querySelector(".pcop");
-    pp.querySelector(".pcoq").addEventListener("input", coList);
+    SearchBox.wire(pp.querySelector(".pcoq"), { onText: coList, onEscape: () => coOpen(false) });
     pop.addEventListener("change", (e) => {
       const k = e.target.dataset && e.target.dataset.co; if (k == null) return;
       const set = new Set(pick); e.target.checked ? set.add(k) : set.delete(k); pick = [...set];
       remember(); coLabel(); drawView();
     });
-    pp.querySelector(".pcoq").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); coOpen(false); } });
   }
   coLabel();
   pp.querySelectorAll("[data-pp=view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === view)));
@@ -229,7 +227,6 @@ function draw() {
 }
 function drawView() {
   const v = body.querySelector(".pview"); if (!v) return;
-  body.querySelector(".psx").hidden = !query;
   const [tools, html] = view === "org" ? org() : table();
   body.querySelector(".pslot").innerHTML = tools;
   v.innerHTML = html;
@@ -249,8 +246,8 @@ function coLabel() {
 }
 function coList() {
   const box = body.querySelector(".pcolist"); if (!box) return;
-  const q = norm(body.querySelector(".pcoq").value), set = new Set(pick);
-  const list = allCompanies().filter(([k, n]) => !q || k.includes(q) || (!k && "no company".includes(q)));
+  const hit = SearchBox.contains(body.querySelector(".pcoq").value), set = new Set(pick);
+  const list = allCompanies().filter(([k]) => hit(k || "no company"));
   box.innerHTML = list.length ? list.map(([k, n]) => `<label class="pcoi"><input type="checkbox" data-co="${esc(k)}"${set.has(k) ? " checked" : ""}><span>${esc(n || "No company")}</span></label>`).join("") : '<p class="pcoe">No company matches.</p>';
 }
 function coOpen(open) {
@@ -267,11 +264,10 @@ function stuck() {
   bar.classList.toggle("stuck", main.scrollTop > 0 && bar.getBoundingClientRect().top - main.getBoundingClientRect().top < 1);
 }
 main.addEventListener("scroll", stuck, { passive: true });
-function clearQuery() { query = ""; const i = body.querySelector(".psq"); if (i) { i.value = ""; i.focus(); } drawView(); }
 /* Case-insensitive, on name, title, company, found via, work emails and what they are hiring for. */
 function matches(p) {
-  const s = query.trim().toLowerCase(); if (!s) return true;
-  const has = (v) => String(v || "").toLowerCase().includes(s);
+  if (!query.trim()) return true;
+  const has = SearchBox.contains(query);
   return has(p.full_name) || has(p.title) || has(p.company) || has(p.found_via) || P.posts.some((x) => x.person_id === p.id && has(x.hiring_for))
     || emailsOf(p.id).some((e) => has(e.email) || has(e.source));
 }
@@ -681,7 +677,6 @@ main.addEventListener("click", (ev) => {
     else if (a === "open") openPanel(id, b.dataset.focus);
     else if (a === "boss" || a === "peer") grow(id, a);
     else if (a === "order") { order = b.dataset.v; remember(); drawView(); }
-    else if (a === "clearq") clearQuery();
     else if (a === "addcol") headEdit(b.closest("th"), null);
     else if (a === "colname") { const col = P.columns.find((c) => c.id === id); if (col) headEdit(b.closest("th"), col); }
     return;
