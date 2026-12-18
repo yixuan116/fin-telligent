@@ -408,6 +408,54 @@ try{
  {const f=await fa("company");check("Company has its 全选 too",f&&!f.checked&&f.all>3,f);}
  await p.clickOn('.tg-fclr');await wait(300);
  check("Clear filters again: every role",(await shownIds()).length===N&&(await fstate()).line===null);
+ // the search box by the title: Company, Role and Verdict's tags, at the start of a word
+ const type=(q,v)=>ev(p,`(()=>{const i=document.querySelector(${JSON.stringify(q)});i.focus();i.value=${JSON.stringify(v)};i.dispatchEvent(new InputEvent('input',{bubbles:true}));return document.activeElement===i})()`);
+ const esc=(q)=>ev(p,`document.querySelector(${JSON.stringify(q)}).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));true`);
+ const cos=()=>ev(p,`[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>e.querySelector('.tg-co').textContent)`);
+ check("search sits right beside the title",await ev(p,`(()=>{const t=document.querySelector('.tg-title').getBoundingClientRect(),q=document.querySelector('.tg-qi').getBoundingClientRect();return q.left>t.right&&q.left-t.right<40&&q.top<t.bottom&&q.bottom>t.top})()`));
+ check("typing keeps the focus; company by the start of a word, any case",await type('.tg-qi','ROBO')&&JSON.stringify(await cos())==='["Acme Robotics"]',await cos());
+ check("…with the Showing line, no Clear filters",(await fstate()).line===`Showing 1 of ${N}`,await fstate());
+ await type('.tg-qi','obotics');check("the middle of a word does not match",(await cos()).length===0);
+ await type('.tg-qi','business');check("Role is searched",JSON.stringify(await cos())==='["Globex"]',await cos());
+ await type('.tg-qi','acme fp&a');check("several words: each must start a word, across the columns",JSON.stringify(await cos())==='["Acme Robotics"]',await cos());
+ await type('.tg-qi','(');check("punctuation is plain text, no error",Array.isArray(await cos()));
+ await type('.tg-qi','冲');check("冲 finds 冲 and not 不冲",same(await shownIds(),goIds),await cos());
+ const maybeIds=fr.filter(r=>vOf(r)==="可能已投").map(r=>r.id);
+ await type('.tg-qi','可能');check("可能 finds the 可能已投 tags",same(await shownIds(),maybeIds)&&maybeIds.length>0);
+ await type('.tg-qi','gtm');check("the category tag in Verdict is searched too",same(await shownIds(),fr.filter(r=>/(^|[^a-z0-9])gtm/i.test([r.company,r.title,r.category].join("\n"))).map(r=>r.id)));
+ await type('.tg-qi','wellfound');check("Source is not searched",(await cos()).length===0);
+ await ev(p,`(()=>{const i=document.querySelector('.tg-qi');i.value='';i.dispatchEvent(new InputEvent('input',{bubbles:true}));i.value='chong';i.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));return true})()`);
+ check("half-typed pinyin does not filter",(await cos()).length===N);
+ await ev(p,`(()=>{const i=document.querySelector('.tg-qi');i.value='冲';i.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));return true})()`);
+ check("…the finished word does",same(await shownIds(),goIds));
+ // on top of a filter, and back
+ await p.clickOn('[data-tg-f=verdict]');await wait(200);await p.clickOn('.tg-pop input[data-tg-fk=category][value="GTM"]');await wait(300);
+ check("search and filter combine with AND",same(await shownIds(),goGtm)&&(await fstate()).line===`Showing ${goGtm.length} of ${N} · Clear filters`,await fstate());
+ await p.clickOn('.tg-qx');await wait(200);
+ check("× empties the search, the filter stays",same(await shownIds(),fr.filter(r=>r.category==="GTM").map(r=>r.id))&&await ev(p,`document.querySelector('.tg-qi').value===''&&document.querySelector('.tg-qx').hidden`));
+ await type('.tg-qi','冲');await p.clickOn('.tg-fclr');await wait(200);
+ check("Clear filters leaves the search",same(await shownIds(),goIds)&&(await fstate()).line===`Showing ${goIds.length} of ${N}`);
+ await esc('.tg-qi');check("emptied: every role again, no Showing line",(await shownIds()).length===N&&(await fstate()).line===null);
+ // a search box atop a checklist, only over 8 options
+ const opts=()=>ev(p,`[...document.querySelectorAll('.tg-pop [data-tg-fk]')].filter(i=>i.offsetParent).map(i=>i.value)`);
+ for(const k of ["company","src","verdict"]){await p.clickOn(`[data-tg-f=${k}]`);await wait(200);
+  const n=(await opts()).length,has=await ev(p,`!!document.querySelector('.tg-pop .tg-pqi')`);
+  check(`${k}: the box shows only with more than 8 options (${n})`,has===(n>8),{n,has});
+  await esc('.tg-pop');await wait(100);}
+ await p.clickOn('[data-tg-f=company]');await wait(200);
+ const allCo=await opts();
+ check("the company box is on top, above the list",allCo.length>8&&await ev(p,`document.querySelector('.tg-pop').firstElementChild.classList.contains('tg-pq')`));
+ await p.clickOn('.tg-pop input[data-tg-fk=company][value="Globex"]');await wait(200);
+ await type('.tg-pqi','FILTER go');
+ check("options by the start of a word, any case",same(await opts(),["Filter Go GTM","Filter Go Acct"]),await opts());
+ await p.shot(SP+"/targets-search.png");
+ await p.clickOn('.tg-pop input[data-tg-fa=company]');await wait(300);
+ check("全选 ticks only what the search shows; a hidden tick is kept",same(await cos(),["Globex","Filter Go GTM","Filter Go Acct"]),await cos());
+ await type('.tg-pqi','ilter');check("no option: No match",(await opts()).length===0&&await ev(p,`!document.querySelector('.tg-pe').hidden&&!document.querySelector('.tg-pop .tg-fa').offsetParent`));
+ await esc('.tg-pqi');check("Escape empties the box first, every option back",same(await opts(),allCo)&&(await fstate()).pop);
+ await esc('.tg-pqi');await wait(100);check("…then closes the checklist",!(await fstate()).pop);
+ await p.clickOn('.tg-fclr');await wait(300);
+ check("after the searches: every role",(await shownIds()).length===N&&(await fstate()).line===null);
  // phone: one column, time under the title
  await p.emulate({width:390,height:844});await p.clickOn('[data-targets]');await wait(900);
  check("phone: the time sits under the title",await ev(p,`(()=>{const r=document.querySelector('${row(ids["Acme Robotics"])}');const a=r.querySelector('.tg-what').getBoundingClientRect(),t=r.querySelector('.tg-time').getBoundingClientRect();return document.body.classList.contains('targets-open')&&a.height>0&&t.height>0&&t.top>=a.bottom-1&&Math.abs(t.left-a.left)<2&&r.getBoundingClientRect().right<=391})()`));
@@ -420,6 +468,11 @@ try{
  await p.clickOn('.tg-fbtn');await wait(250);
  check("phone: the checklist is a bottom sheet with all four filters",await ev(p,`(()=>{const s=document.querySelector('.tg-pop'),r=s.getBoundingClientRect();return !s.hidden&&s.classList.contains('sheet')&&Math.abs(r.bottom-innerHeight)<1&&r.left===0&&Math.abs(r.width-innerWidth)<1&&[...s.querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Verdict,Category,Company,Source platform'})()`));
  check("phone: 全选 heads all four checklists in the sheet",await ev(p,`[...document.querySelectorAll('.tg-pop.sheet .tg-fs')].map(s=>s.children[1]&&s.children[1].classList.contains('tg-fa')&&s.children[1].textContent==='全选'&&s.children[1].getBoundingClientRect().height>=30).join()==='true,true,true,true'`));
+ check("phone: one search box atop the sheet",await ev(p,`document.querySelectorAll('.tg-pop.sheet .tg-pqi').length===1`));
+ {const h0=await ev(p,`document.querySelector('.tg-pop').offsetHeight`);await type('.tg-pqi','green');
+  check("phone: it searches all four, the sheet keeps its height",same(await opts(),["Greenhouse"])&&await ev(p,`document.querySelector('.tg-pop').offsetHeight`)===h0,await opts());
+  await p.shot(SP+"/targets-phone-sheet.png");await esc('.tg-pqi');}
+ check("phone: title, search and Filter share one line",await ev(p,`(()=>{const [t,q,f]=['.tg-title','.tg-q','.tg-fbtn'].map(s=>document.querySelector(s).getBoundingClientRect());return q.left>t.right&&f.left>q.right&&f.right<=390&&q.width>90&&f.top<t.bottom})()`));
  await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
  {const f=await fa("platform");check("phone: 全选 ticks every platform, no filter",f.on===f.all&&f.checked&&(await fstate()).line===null,f);}
  await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
