@@ -1174,6 +1174,33 @@ function control(f,dk,compact){
  return `<label class="wkv${v?' set':''}" ${st} title="${lbl}">${icon(ficon(f))}<input type="text" data-f="${f.id}" data-d="${dk}" value="${esc(v??'')}" aria-label="${lbl}"></label>`;
 }
 
+/* ---- a Launch group's name, linked to a tab ----
+   A group is stored by name, and its tasks point at it by that name. A
+   Launch canvas may also say which tab a group stands for (agentTabs:
+   {stored name: tab id}); the group then shows that tab's label as the
+   tab bar has it now, like a linked cell, and the stored name is only the
+   fallback when that tab is not there. Nothing is copied into the state. */
+/* The tab bar is redrawn with every render and a module puts its own tab
+   back a moment later, so the last label each tab showed is remembered
+   for the moments in between. */
+const tabSeen={};
+function tabLabel(id){
+ const c=S.canvases.find(x=>x.id===id);if(c)return c.name;
+ const b=document.querySelector(`#tabs .tab[data-id="${CSS.escape(String(id))}"]`);
+ const t=b?b.textContent.replace(/\s+/g,' ').trim():'';
+ if(t)tabSeen[id]=t;
+ return t||tabSeen[id]||'';
+}
+const agName=(c,a)=>{const id=c&&c.agentTabs&&typeof c.agentTabs==='object'?c.agentTabs[a]:null;return (id&&tabLabel(id))||a};
+/* A module draws its tab after the page has drawn Launch, and a tab can be
+   renamed while Launch is open: when a linked label changes, Launch is
+   drawn again. Only the drawing; nothing is saved. */
+let agTimer=0;
+new MutationObserver(()=>{clearTimeout(agTimer);agTimer=setTimeout(()=>{
+ const c=S.canvases.find(x=>x.id===S.active);if(!c||c.type!=='tasks'||!c.agentTabs)return;
+ const drawn=[...document.querySelectorAll('#canvas .agn')].map(e=>e.textContent);
+ if(drawn.length&&drawn.join('\n')!==(c.agents||[]).map(a=>agName(c,a)).join('\n'))render();
+},30)}).observe(document.querySelector('#tabs'),{childList:true,subtree:true,characterData:true});
 function renderTabs(){
  $('#tabs').innerHTML=S.canvases.map(c=>`<button class="tab" role="tab" data-id="${esc(c.id)}" aria-selected="${c.id===S.active}">${esc(c.name)}</button>`).join('');
 }
@@ -1517,7 +1544,7 @@ function renderTasks(c){
  const blocks=!ags?blocksOf(L)+'<input class="addtk" id="addtk" placeholder="+ Task">'
   :ags.map((a,i)=>{
    const M=L.filter(t=>(ags.includes(t.agent)?t.agent:ags[0])===a),md=M.filter(t=>t.done).length,shut=!!tshut[c.id+'|'+i];
-   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(a)}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
+   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(agName(c,a))}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
     ${shut?'':`<div class="agb">${blocksOf(M)}<input class="addtk" data-agent="${i}" placeholder="+ Task"></div>`}</section>`;
   }).join('');
  $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done${ns?` · ⭐ ${ns}`:''}</p>

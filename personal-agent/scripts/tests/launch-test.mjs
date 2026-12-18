@@ -1,5 +1,5 @@
 import { launch } from "../cdp.mjs";
-import { rmSync } from "node:fs";
+import { rmSync, readFileSync, writeFileSync } from "node:fs";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
@@ -139,6 +139,57 @@ try{
  check("star: off survives a reload, the field taken away",!(await sline()).star&&(await savedStar())==='none');
  await p.clickOn(`[data-rmtk="${sl.id}"]`);await wait(2800);
  check("star: test item removed, 63 left, no star anywhere",(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch.length+'|'+d.state.tasks.launch.filter(t=>'star' in t).length)`))==='63|0');
+ /* ---- a group's name linked to a tab ----
+    The 🪄 group points at the 🪄 tab (agentTabs), so it reads the tab's
+    label as the bar has it; Train of Thought points at a tab that is not
+    there and keeps its stored name; Sweet Spot has no link at all. */
+ {
+  const cur=await ev(p,`fetch('/api/state').then(r=>r.json())`);
+  const st=cur.state,L0=st.canvases.find(c=>c.id==='launch');
+  L0.agents=[...L0.agents,"🪄"];L0.agentTabs={"🪄":"__gesture","🚂 Train of Thought":"__gone"};
+  st.tasks.launch.push({id:1799000000000001,group:"",text:"Gesture test step",done:true,agent:"🪄",doneAt:"2026-12-16"});
+  const put=await ev(p,`fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:${JSON.stringify(JSON.stringify(st))}===undefined?null:JSON.parse(${JSON.stringify(JSON.stringify(st))}),baseUpdatedAt:${cur.updatedAt},owner:${JSON.stringify(cur.userId)}})}).then(r=>r.status)`);
+  check("link: test state written",put===200,put);
+ }
+ await p.goto(`${B}/`);await wait(1800);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));window.__puts=0;const f0=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('/api/state')&&o&&o.method==='PUT')__puts++;return f0(u,o)};true`);
+ await p.clickOn('#tabs .tab[data-id="launch"]');await wait(900);
+ const names=()=>ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`);
+ const GT="🪄 It’s hard to explain";
+ let nm=await names();
+ check("link: the 🪄 group reads the 🪄 tab's label",nm[3]===GT&&await ev(p,`document.querySelector('[data-gesture]')?.textContent.replace(/\\s+/g,' ').trim()===${JSON.stringify(GT)}`),nm);
+ check("link: a group without a link shows its stored name; one linked to a tab that is gone falls back to its stored name",JSON.stringify(nm.slice(0,3))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]),nm);
+ check("link: the 🪄 group keeps its item and count",(await ev(p,`[...document.querySelectorAll('.agrp')][3].querySelector('.agc').textContent`))==='1 of 1 done');
+ await ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp .agh')][3];if(g.getAttribute('aria-expanded')!=='true')g.click();return true})()`);await wait(400);
+ check("link: expanded, it still reads the tab's label",(await names())[3]===GT&&await ev(p,`[...document.querySelectorAll('.agrp')][3].getAttribute('class').indexOf('agshut')<0`));
+ /* The label lives in the 🪄 module's source; the suite's copy of the app
+    (.run/dev) is renamed there, the way a real rename would be, and put
+    back afterwards. */
+ const GSRC=SP+"/dev/gesture/ui.js",gsrc=readFileSync(GSRC,"utf8");
+ try{
+  writeFileSync(GSRC,gsrc.replaceAll("It\\u2019s hard to explain","Renamed in a test"));await wait(2500);
+  await p.goto(`${B}/`);await wait(1800);
+  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
+  if(!(await ev(p,`!!document.querySelector('.agrp')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
+  await ev(p,`window.__puts=0;const f0=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('/api/state')&&o&&o.method==='PUT')__puts++;return f0(u,o)};true`);
+  const at1=(await ev(p,`fetch('/api/state').then(r=>r.json())`)).updatedAt;
+  await wait(600);
+  nm=await names();
+  check("link: renaming the tab renames the group",nm[3]==="🪄 Renamed in a test"&&await ev(p,`document.querySelector('[data-gesture]').textContent.replace(/\\s+/g,' ').trim()==='🪄 Renamed in a test'`)&&JSON.stringify(nm.slice(0,3))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]),nm);
+  await wait(2500);
+  check("link: showing the new name wrote nothing to the saved state",(await ev(p,`__puts`))===0&&(await ev(p,`fetch('/api/state').then(r=>r.json())`)).updatedAt===at1,{puts:await ev(p,`__puts`),at1});
+  await p.clickOn('#tabs .tab[data-id="cal"]');await wait(400);await ev(p,`__puts=0;true`);
+  await p.clickOn('#tabs .tab[data-id="launch"]');await wait(600);
+  check("link: drawn again after a tab switch, still the tab's label",(await names())[3]==="🪄 Renamed in a test",await names());
+  await wait(2500);
+  const after=await ev(p,`fetch('/api/state').then(r=>r.json())`);
+  check("link: no label text in the saved state",!/Renamed in a test|hard to explain/.test(JSON.stringify(after.state)));
+  check("link: only the link is stored, no label text",JSON.stringify(after.state.canvases.find(c=>c.id==='launch').agentTabs)===JSON.stringify({"🪄":"__gesture","🚂 Train of Thought":"__gone"}));
+  check("link: the tasks still point at the stored name",after.state.tasks.launch.filter(t=>t.agent==="🪄").length===1);
+  const bodies=await ev(p,`__puts`);
+  check("link: switching back to Launch saves only the open tab, never a name",bodies<=1,bodies);
+ }finally{writeFileSync(GSRC,gsrc)}
+ await ev(p,`document.querySelector('[data-gesture]')?.remove();true`);await wait(300);
  check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
 }finally{await b.close();rmSync(prof,{recursive:true,force:true});}
 console.log(`${ok} passed, ${bad} failed`);
