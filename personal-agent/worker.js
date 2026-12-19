@@ -14,6 +14,7 @@
 import { pipeline, backupPipeline } from "./pipeline/server/api.js";
 import { thought, backupThought } from "./thought/server/api.js";
 import { targets, targetsImport, backupTargets } from "./targets/server/api.js";
+import { mcp, mcpLog } from "./mcp/server/api.js";
 import { chatTurn, isQuota, QUOTA_LINE } from "./shared/model.js";
 
 const YEAR_SECONDS = 31536000;
@@ -314,11 +315,15 @@ const newId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 const KEEP_DAYS = 365;
 
 async function backup(env) {
-  const { results } = await env.DB.prepare("SELECT user_id, state, updated_at FROM states").all();
+  const [{ results }, versions] = await env.DB.batch([
+    env.DB.prepare("SELECT user_id, state, updated_at FROM states"),
+    env.DB.prepare("SELECT * FROM mcp_versions ORDER BY id")
+  ]);
   const day = new Date().toISOString().slice(0, 10);
   const doc = {
     takenAt: new Date().toISOString(),
-    users: results.map((r) => ({ user_id: r.user_id, updated_at: r.updated_at, state: JSON.parse(r.state) }))
+    users: results.map((r) => ({ user_id: r.user_id, updated_at: r.updated_at, state: JSON.parse(r.state) })),
+    mcp_versions: versions.results
   };
   await env.BACKUPS.put(`daily/${day}.json`, JSON.stringify(doc), {
     httpMetadata: { contentType: "application/json" }
@@ -342,6 +347,9 @@ export default {
 
     if (url.pathname === "/join") return join(request, env, url);
 
+    /* Claude's connector: the secret in the path is checked there. */
+    if (url.pathname === "/mcp" || url.pathname.startsWith("/mcp/")) return mcp(request, env, url);
+
     /* Claude's write path for Targets: a bearer token, checked there, in
        place of a session. Only this one route. */
     if (url.pathname === "/api/targets/import") return targetsImport(request, env);
@@ -354,6 +362,8 @@ export default {
       if (url.pathname === "/api/pipeline" || url.pathname.startsWith("/api/pipeline/")) return pipeline(request, env, url);
       if (url.pathname === "/api/thought" || url.pathname.startsWith("/api/thought/")) return thought(request, env, url, userId);
       if (url.pathname === "/api/targets" || url.pathname.startsWith("/api/targets/")) return targets(request, env, url);
+
+      if (url.pathname === "/api/mcp-log") return mcpLog(request, env, userId);
 
       if (url.pathname === "/api/state") {
         if (request.method === "GET") return getState(userId, env);

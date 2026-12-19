@@ -356,7 +356,7 @@ async function sha256Hex(value) {
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 /* Unlabelled sessions predate link labels and are not admin. */
-async function isAdmin(request, env) {
+export async function isAdmin(request, env) {
   const raw = cookie(request, SESSION_COOKIE);
   if (!raw) return false;
   const row = await env.DB

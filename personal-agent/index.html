@@ -110,6 +110,12 @@ body:is(:not([data-tab=calendar]),.pipe-open,.thought-open) .ticker{display:bloc
 /* The native colour well is square until it is told otherwise. */
 .pf .sw input[type=color]::-webkit-color-swatch-wrapper{padding:0}
 .pf .sw input[type=color]::-webkit-color-swatch{border:0;border-radius:50%}
+/* What Claude changed through MCP: read only, the admin links only. */
+.pf[hidden]{display:none}
+.mlog{display:grid;max-height:320px;overflow:auto}
+.mlog div{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:8px 0;border-bottom:1px solid var(--rule)}
+.mlog b{font-weight:400;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mlog i{font-style:normal;font-size:12px;color:var(--soft)}
 .reset{color:var(--soft);font-size:14px;margin-top:18px;min-height:44px}
 .tabs{display:flex;gap:22px;overflow-x:auto;scrollbar-width:none;flex:1}
 .tab{padding:6px 0 14px;font-size:15px;color:var(--soft);border-bottom:1.5px solid transparent;white-space:nowrap;min-height:44px}
@@ -779,6 +785,7 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
  <div class="pf"><span>Weekend tint</span><div class="seg" data-seg="weekend"><button data-v="true">On</button><button data-v="false">Off</button></div></div>
  <div class="pf"><span>Shanghai time under each event</span><div class="seg" data-seg="shTime"><button data-v="true">Show</button><button data-v="false">Hide</button></div></div>
  <div class="pf"><span>Week starts on</span><div class="seg" data-seg="weekStart"><button data-v="mon">Monday</button><button data-v="sun">Sunday</button></div></div>
+ <div class="pf" id="mlog" hidden><span>MCP log</span><div class="mlog" id="mlist"></div></div>
  <button class="reset" id="preset">Reset to default</button>
 </aside>
 
@@ -2877,7 +2884,14 @@ function syncPanel(){
   g.innerHTML=SW[k].map(c=>`<button style="background:${c}" data-c="${c}" aria-label="${c}" aria-pressed="${cur.toLowerCase()===c}"></button>`).join('')+`<input type="color" value="${HEX.test(cur)?cur:SW[k][0]}" aria-label="Custom colour">`});
 }
 const setK=(k,v)=>{S.settings[k]=v;save();render()};
-$('#gear').addEventListener('click',()=>{syncPanel();$('#panel').classList.add('open');$('#panel').setAttribute('aria-hidden','false')});
+/* The server answers only an admin link; for anyone else this stays hidden. */
+async function loadMcpLog(){
+ let log=null;
+ try{const r=await fetch('/api/mcp-log',{cache:'no-store'});if(r.ok)log=(await r.json()).log}catch(e){}
+ $('#mlog').hidden=!log;
+ $('#mlist').innerHTML=!log?'':log.length?log.map(x=>`<div><b title="${esc(x.title)}">${esc(x.title)}</b><i>${esc(x.action)}</i><i>${esc(x.canvas)}</i><i>${new Date(x.at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</i></div>`).join(''):'<p class="hint2">Nothing yet.</p>';
+}
+$('#gear').addEventListener('click',()=>{syncPanel();loadMcpLog();$('#panel').classList.add('open');$('#panel').setAttribute('aria-hidden','false')});
 $('#pclose').addEventListener('click',()=>{$('#panel').classList.remove('open');$('#panel').setAttribute('aria-hidden','true')});
 /* The list: rename, re-icon, recolour, reorder, remove. */
 $('#panel').addEventListener('input',ev=>{const el=ev.target;

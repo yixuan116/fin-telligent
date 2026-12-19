@@ -63,5 +63,10 @@ bucket_name = "personal-agent-backups"
 binding = "PHOTOS"
 bucket_name = "personal-agent-photos"
 
+# Workers Logs stay off: a log line holds the request's whole address, and
+# the MCP address has its secret in the path. There is no per-route switch.
+[observability]
+enabled = false
+
 [triggers]
 crons = ["17 11 * * *"]   # 11:17 UTC, about 3am in California

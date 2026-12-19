@@ -3,6 +3,7 @@ worker.js
 pipeline/server/
 thought/server/
 targets/server/
+mcp/
 thought/vendor/README.md
 wrangler.toml
 schema.sql

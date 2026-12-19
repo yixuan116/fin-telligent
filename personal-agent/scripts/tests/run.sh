@@ -34,7 +34,7 @@ rm -rf $RUN && mkdir -p $RUN/dev
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/search $P/pipeline $P/thought $P/targets $P/gesture $P/shared $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/search $P/pipeline $P/thought $P/targets $P/mcp $P/gesture $P/shared $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
 cp $T/stub/model.js $RUN/dev/shared/model.js
 print -r -- 'name = "personal-agent-test"
@@ -73,12 +73,14 @@ bucket_name = "personal-agent-photos"' > $RUN/dev/wrangler.toml
 # (label alex-phone); both belong to one made-up account.
 d1() { (cd $RUN/dev && $W d1 execute $1 --local --persist-to $RUN/wr "${@:2}" >/dev/null 2>&1) }
 d1 personal-agent-db --file $P/schema.sql
+d1 personal-agent-db --file $P/mcp/server/schema.sql
 d1 a-y-pipeline --file $P/pipeline/server/schema.sql
 d1 a-y-thought --file $P/thought/server/schema.sql
 d1 a-y-targets --file $P/targets/server/schema.sql
-# Targets' and Key Materials' write tokens, for this local server only.
+# Targets' and Key Materials' write tokens and the MCP secret, for this local server only.
 print -r -- 'TARGETS_WRITE_TOKEN=test-targets-token
-MATERIALS_WRITE_TOKEN=test-materials-token' > $RUN/dev/.dev.vars
+MATERIALS_WRITE_TOKEN=test-materials-token
+MCP_SECRET=test-mcp-secret' > $RUN/dev/.dev.vars
 hash() { printf %s $1 | shasum -a 256 | cut -d' ' -f1 }
 d1 personal-agent-db --command "INSERT INTO invites (token_hash, user_id, label, created_at) VALUES ('$(hash ADMINTOKEN)', '$TEST_USER', 'yixuan-mac', 1), ('$(hash ALEXTOKEN)', '$TEST_USER', 'alex-phone', 1)"
 node $T/fixtures/state.mjs $TEST_USER > $RUN/state.sql
@@ -133,6 +135,8 @@ load_state; run launch-test
 load_state; run link-test
 # Key Materials as a library: the fixture state, its page replaced by the suite.
 load_state; run materials-test
+# MCP: its six tools, its log and its backup, from the fixture state.
+load_state; run mcp-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test
 # 🪄 Gesture: recorded landmark frames, a canvas stream for the camera.
