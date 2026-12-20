@@ -26,7 +26,7 @@ check("initialize",ini.result?.serverInfo?.name==="ay-agent",ini);
 check("initialized notification accepted",(await post(URL_,{jsonrpc:"2.0",method:"notifications/initialized"})).status===202);
 const tl=await rpc("tools/list",{});
 check("exactly the thirteen tools",JSON.stringify(tl.result?.tools.map(t=>t.name))===JSON.stringify(["list_canvases","get_canvas","add_item","update_item","delete_item","restore_item","add_items","move_item","add_section","update_section","delete_section","restore_section","move_section"]),tl);
-check("list_canvases: id, name, type only",JSON.stringify((await tool("list_canvases")).v.canvases.map(c=>Object.keys(c).join()))===JSON.stringify(Array(3).fill("id,name,type")));
+check("list_canvases: id, name, type only",JSON.stringify((await tool("list_canvases")).v.canvases.map(c=>Object.keys(c).join()))===JSON.stringify(Array(6).fill("id,name,type")));
 const cal=(await tool("get_canvas",{canvas_id:"cal"})).v;
 check("get_canvas calendar, no settings or covers",cal.items.length===4&&Object.keys(cal).join()==="id,name,type,items",cal);
 const d=cal.items[1].date;

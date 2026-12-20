@@ -137,6 +137,9 @@ load_state; run link-test
 load_state; run materials-test
 # MCP: its thirteen tools, its log and its backup, from the fixture state.
 load_state; run mcp-test
+# MCP on Targets, Sweet Spot and Train of Thought: its own rows in their
+# databases, taken out again at the end, because targets-test starts empty.
+load_state; run mcp-pages-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test
 # 🪄 Gesture: recorded landmark frames, a canvas stream for the camera.

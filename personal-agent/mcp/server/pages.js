@@ -1,0 +1,436 @@
+/**
+ * MCP's reach into the pages that are not in the saved state: Targets,
+ * Sweet Spot and Train of Thought. Each is a tab its own module draws, with
+ * a D1 database of its own, so states.canvases never names them. Here they
+ * are listed as canvases and their rows as items; nothing is copied or moved.
+ *
+ * Ids: every table counts from 1, so an item's id here is its row id plus
+ * an offset per table. The offsets stand above any id the page makes
+ * (Date.now() * 1000), and inside what a number holds exactly.
+ *
+ * Sections: Train of Thought's topics; on the other two, the values of one
+ * field the app fixes (a role's verdict, a person's role_type), so items
+ * move between them but the sections themselves cannot change.
+ *
+ * Writes keep the modules' own rules for an agent: a field set by hand is
+ * never overwritten, deletes are soft, and a deleted record is not made
+ * again. Only what delete_item or delete_section removed can be restored.
+ * The version kept in mcp_versions is in another database than the row, so
+ * it is written first, and taken back if the write does not happen.
+ */
+import { z } from "zod";
+import { Refused, check, day, webLink, words, secName } from "./common.js";
+
+const PAGES = [
+  { id: "targets", name: "🎯 Targets", type: "targets" },
+  { id: "sweet-spot", name: "🏹 Sweet Spot", type: "people" },
+  { id: "thought", name: "🚂 Train of Thought", type: "drawings" }
+];
+const PAGE_CHARS = 60000;   // about what one get_canvas answer holds of a long page
+
+/* ---- the tables ---- */
+const line = (max) => z.string().transform((v) => v.replace(/\s+/g, " ").trim()).pipe(z.string().max(max));
+const lineNull = (max) => line(max).nullable().transform((v) => v || null);
+const linkNull = webLink.or(z.literal("")).nullable().transform((v) => v || null);
+const name = line(200).pipe(words(200));
+const ref = z.number().int().positive().nullable();
+const CATEGORIES = ["R&D / Product", "GTM", "Ops / Supply Chain", "Corporate", "Accounting", "Non-finance"];   // as targets/server/api.js
+
+const KINDS = {
+  role: {
+    page: "targets", db: "TARGETS_DB", table: "roles", base: 5e15, needs: ["company", "title"], label: (r) => `${r.title} · ${r.company}`,
+    refs: { hm_person_id: "person" },
+    input: z.strictObject({
+      company: name, title: name, company_domain: z.string().trim().toLowerCase().regex(/^[a-z0-9.-]+\.[a-z]{2,}$/, "must be a domain, like example.com"),
+      verdict: z.enum(["go", "hold", "pass"]), category: z.enum(CATEGORIES),
+      received_at: z.string().refine((v) => !Number.isNaN(Date.parse(v)), "must be a date or an ISO time").transform((v) => Date.parse(v)),
+      source: lineNull(200), platform: lineNull(200), email_link: linkNull, posting_url: linkNull,
+      jd: z.string().trim().max(50000).nullable().transform((v) => v || null), hm_person_id: ref,
+      applied_at: day.nullable(), applied_match: z.enum(["exact", "maybe"]).nullable()
+    }).partial()
+  },
+  person: {
+    page: "sweet-spot", db: "PIPELINE_DB", table: "people", base: 6e15, needs: ["full_name"], label: (r) => r.full_name,
+    refs: { reports_to: "person" },
+    input: z.strictObject({
+      full_name: name, title: line(200), company: line(200), role_type: z.enum(["hm", "poster", "recruiter"]),
+      reports_to: ref, reports_to_confidence: z.enum(["confirmed", "inferred"]),
+      name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000)
+    }).partial()
+  },
+  post: {
+    page: "sweet-spot", db: "PIPELINE_DB", table: "posts", base: 7e15, needs: ["person_id", "hiring_for"], label: (r) => r.hiring_for,
+    refs: { person_id: "person" },
+    input: z.strictObject({ person_id: z.number().int().positive(), hiring_for: name, post_date: day.nullable(), link: linkNull }).partial()
+  },
+  sheet: {
+    page: "thought", db: "THOUGHT_DB", table: "pages", base: 8e15, needs: ["title"], label: (r) => r.title, refs: {},
+    input: z.strictObject({ title: name, s: z.string() }).partial()
+  }
+};
+const SPAN = 1e15;
+const idOut = (kind, rowId) => KINDS[kind].base + rowId;
+const locate = (itemId) => {
+  const hit = Object.entries(KINDS).find(([, k]) => itemId > k.base && itemId < k.base + SPAN);
+  return hit ? { kind: hit[0], k: hit[1], rowId: itemId - hit[1].base } : null;
+};
+
+/* The fixed sections: the field, and its values with the page's own words. */
+const FIXED = {
+  targets: { kind: "role", field: "verdict", pre: "verdict:", names: { go: "冲 (go)", hold: "待定 (hold)", pass: "不冲 (pass)", "": "No verdict" } },
+  "sweet-spot": { kind: "person", field: "role_type", pre: "role:", names: { hm: "HM", poster: "Poster", recruiter: "Recruiter" } }
+};
+const TOPIC = /^topic:([1-9]\d{0,14})$/;
+const fixedIds = (f) => Object.keys(f.names).filter(Boolean).map((v) => f.pre + v);
+const pageOfSection = (sid) => /^topic:/.test(sid) ? "thought" : Object.keys(FIXED).find((p) => sid.startsWith(FIXED[p].pre)) || null;
+
+export const pageList = () => PAGES.map((p) => ({ ...p }));
+export const hasPage = (canvasId) => PAGES.some((p) => p.id === canvasId);
+export const hasItem = (itemId) => !!locate(itemId);
+export const hasSection = (sectionId) => !!pageOfSection(sectionId);
+
+/* ---- rows ---- */
+const pageName = (id) => PAGES.find((p) => p.id === id).name;
+const sourcesOf = (row) => { try { return JSON.parse(row.field_sources || "{}") || {}; } catch { return {}; } };
+const listJson = (v) => { try { const a = JSON.parse(v || "[]"); return Array.isArray(a) ? a : []; } catch { return []; } };
+const empty = (v) => v == null || v === "";
+const marks = (n, from = 1) => Array.from({ length: n }, (_, i) => "?" + (i + from)).join(", ");
+
+/** One live row, or null. A post of a deleted person, or a sheet of a
+    deleted topic, is not live either, as on the pages. */
+function liveRow(env, user, kind, rowId) {
+  const db = env[KINDS[kind].db];
+  if (kind === "post") return db.prepare("SELECT q.* FROM posts q JOIN people p ON p.id = q.person_id WHERE q.id = ?1 AND q.deleted_at IS NULL AND p.deleted_at IS NULL").bind(rowId).first();
+  if (kind === "sheet") return db.prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND t.deleted_at IS NULL").bind(rowId, user).first();
+  return db.prepare(`SELECT * FROM ${KINDS[kind].table} WHERE id = ?1 AND deleted_at IS NULL`).bind(rowId).first();
+}
+async function needRow(env, user, itemId) {
+  const at = locate(itemId), row = await liveRow(env, user, at.kind, at.rowId);
+  if (!row) throw new Refused("item_id: no item with that id");
+  return { ...at, row };
+}
+const liveTopics = async (env, user) =>
+  (await env.THOUGHT_DB.prepare("SELECT * FROM topics WHERE user_id = ?1 AND deleted_at IS NULL ORDER BY id").bind(user).all()).results;
+async function topicOf(env, user, sid, field) {
+  const m = TOPIC.exec(sid), topics = await liveTopics(env, user), t = m && topics.find((x) => x.id === Number(m[1]));
+  if (!t) throw new Refused(`${field}: must be one of ${topics.map((x) => `topic:${x.id} (${x.title})`).join(", ") || "(there are none)"}`);
+  return t;
+}
+
+/** A row as an item: its words only, with nothing that is empty. by_hand
+    names the fields a person set, which no tool here changes. */
+function itemOf(kind, row) {
+  if (kind === "sheet") return { id: idOut(kind, row.id), title: row.title, s: "topic:" + row.topic_id, updated_at: new Date(row.updated_at).toISOString() };
+  const k = KINDS[kind], o = { id: idOut(kind, row.id) };
+  for (const f of Object.keys(k.input.shape)) if (!empty(row[f])) o[f] = k.refs[f] ? idOut(k.refs[f], row[f]) : row[f];
+  if (o.received_at) o.received_at = new Date(o.received_at).toISOString();
+  if (kind === "person") { if (row.name_incomplete) o.name_incomplete = true; else delete o.name_incomplete; }
+  const hand = Object.entries(sourcesOf(row)).filter(([, by]) => by === "manual").map(([f]) => f);
+  if (hand.length) o.by_hand = hand;
+  return o;
+}
+
+/* ---- reading ---- */
+const laDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(ms));
+
+async function itemsOf(env, user, pageId) {
+  if (pageId === "targets") {
+    const { results } = await env.TARGETS_DB.prepare("SELECT * FROM roles WHERE deleted_at IS NULL ORDER BY COALESCE(received_at, created_at) DESC, id DESC").all();
+    return results.map((r) => ({ at: r.received_at || r.created_at, item: itemOf("role", r) }));
+  }
+  if (pageId === "sweet-spot") {
+    const db = env.PIPELINE_DB;
+    const [people, posts, emails, values] = (await db.batch([
+      db.prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
+      db.prepare("SELECT * FROM posts WHERE deleted_at IS NULL ORDER BY id"),
+      db.prepare("SELECT person_id, email, source FROM person_emails WHERE deleted_at IS NULL ORDER BY id"),
+      db.prepare("SELECT v.person_id, c.name, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL AND v.value <> '' ORDER BY c.position, c.id")
+    ])).map((r) => r.results);
+    const by = (rows) => { const m = new Map(); for (const r of rows) m.set(r.person_id, [...(m.get(r.person_id) || []), r]); return m; };
+    const q = by(posts), e = by(emails), v = by(values);
+    return people.map((p) => ({ item: {
+      ...itemOf("person", p),
+      ...(q.has(p.id) ? { posts: q.get(p.id).map((x) => { const { person_id, ...rest } = itemOf("post", x); return rest; }) } : {}),
+      ...(e.has(p.id) ? { emails: e.get(p.id).map((x) => ({ email: x.email, source: x.source })) } : {}),
+      ...(v.has(p.id) ? { columns: v.get(p.id).map((x) => ({ name: x.name, value: x.value })) } : {})
+    } }));
+  }
+  const { results } = await env.THOUGHT_DB.prepare(`SELECT p.*, s.title AS sum_title, s.points, s.tags,
+      (SELECT x.text FROM page_transcripts x WHERE x.page_id = p.id ORDER BY x.id DESC LIMIT 1) AS words
+    FROM pages p JOIN topics t ON t.id = p.topic_id LEFT JOIN page_summaries s ON s.page_id = p.id
+    WHERE p.user_id = ?1 AND p.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY p.topic_id, p.id`).bind(user).all();
+  return results.map((r) => ({ item: {
+    ...itemOf("sheet", r),
+    ...(r.sum_title != null ? { summary: { title: r.sum_title, points: listJson(r.points), tags: listJson(r.tags) } } : {}),
+    ...(r.words ? { transcript: r.words } : {})
+  } }));
+}
+
+export async function getPage(env, user, { canvas_id, from, to, offset = 0, limit }) {
+  const page = PAGES.find((p) => p.id === canvas_id);
+  if ((from || to) && canvas_id !== "targets") throw new Refused("Invalid input: from: a date range is for the calendar and Targets only");
+  if (from && to && from > to) throw new Refused("Invalid input: to: is before from");
+  let all = await itemsOf(env, user, canvas_id);
+  if (from || to) all = all.filter(({ at }) => { const d = laDay(at); return (!from || d >= from) && (!to || d <= to); });
+  const items = [];
+  let size = 0;
+  for (const { item } of all.slice(offset, limit ? offset + limit : undefined)) {
+    size += JSON.stringify(item).length;
+    if (items.length && size > PAGE_CHARS) break;
+    items.push(item);
+  }
+  const f = FIXED[canvas_id], next = offset + items.length;
+  const sections = f ? Object.entries(f.names).map(([v, n]) => ({ id: f.pre + (v || "none"), name: n }))
+    : (await liveTopics(env, user)).map((t) => ({ id: "topic:" + t.id, name: t.title }));
+  return { ...page, sections, total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items };
+}
+
+/* ---- writing ---- */
+const logRow = (env, user, at, action, pageId, o) =>
+  env.DB.prepare(`INSERT INTO mcp_versions (user_id, at, action, canvas_id, canvas_name, item_id, title, position, record, section_id)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9) RETURNING id`)
+    .bind(user, at, action, pageId, pageName(pageId), o.item_id || 0, String(o.title || "Untitled").slice(0, 120), o.before ? JSON.stringify(o.before) : null, o.section_id || null);
+
+/** Keep the earlier version, then run(), which says whether it changed the
+    row it was about; if it did not, the version goes again. */
+async function logged(env, user, at, action, pageId, o, run) {
+  const { id } = await logRow(env, user, at, action, pageId, o).first();
+  let done = false;
+  try { done = await run(); } finally {
+    if (!done) await env.DB.prepare("DELETE FROM mcp_versions WHERE id = ?1").bind(id).run();
+  }
+  if (!done) throw new Refused("It changed in the meantime, so nothing was saved. Read the canvas again and retry.");
+  return done;
+}
+const answer = (action, pageId, rest) => ({ ok: true, action, canvas_id: pageId, ...rest });
+
+/** Ids in a caller's fields become row ids, each naming a live row. */
+async function resolveRefs(env, user, kind, f, self) {
+  const out = { ...f };
+  for (const [field, to] of Object.entries(KINDS[kind].refs)) {
+    if (out[field] == null) continue;
+    const at = locate(out[field]);
+    if (!at || at.kind !== to || !(await liveRow(env, user, to, at.rowId))) throw new Refused(`Invalid input: ${field}: must be the id of a person in Sweet Spot, from get_canvas`);
+    out[field] = at.rowId;
+  }
+  /* A manager may not sit below the person, as on the page. */
+  if (kind === "person" && out.reports_to != null && self != null) {
+    for (let cur = out.reports_to, hops = 0; cur != null && hops < 100; hops++) {
+      if (cur === self) throw new Refused("Invalid input: reports_to: that would make a loop");
+      const r = await env.PIPELINE_DB.prepare("SELECT reports_to FROM people WHERE id = ?1").bind(cur).first();
+      cur = r ? r.reports_to : null;
+    }
+  }
+  return out;
+}
+
+/** The record these fields would double, deleted or not. */
+function twin(env, kind, v) {
+  if (kind === "role") return env.TARGETS_DB.prepare("SELECT * FROM roles WHERE lower(trim(company)) = lower(trim(?1)) AND lower(trim(title)) = lower(trim(?2))").bind(v.company, v.title).first();
+  if (kind === "person") return env.PIPELINE_DB.prepare("SELECT * FROM people WHERE lower(trim(full_name)) = lower(trim(?1)) AND lower(trim(company)) = lower(trim(?2)) ORDER BY deleted_at IS NULL DESC, id LIMIT 1").bind(v.full_name, v.company || "").first();
+  if (kind === "post") return env.PIPELINE_DB.prepare("SELECT * FROM posts WHERE person_id = ?1 AND lower(trim(hiring_for)) = lower(trim(?2)) ORDER BY deleted_at IS NULL DESC, id LIMIT 1").bind(v.person_id, v.hiring_for).first();
+  return null;
+}
+
+/** Check every record first, then insert them in one batch. */
+async function insertAll(env, user, kind, list, where = () => "") {
+  const k = KINDS[kind], rows = [], seen = new Set();
+  for (const [i, raw] of list.entries()) {
+    const at = where(i);
+    let f;
+    try { f = check(k.input, raw); } catch (e) { throw e instanceof Refused && at ? new Refused(e.message.replace("Invalid input: ", "Invalid input: " + at)) : e; }
+    const missing = k.needs.filter((x) => f[x] === undefined);
+    if (missing.length) throw new Refused(`Invalid input: ${at}${missing.join(", ")}: required`);
+    if (kind === "sheet") {
+      const topic = f.s !== undefined ? await topicOf(env, user, f.s, "Invalid input: s") : (await liveTopics(env, user))[0];
+      if (!topic) throw new Refused("There is no topic to add it to; add_section makes one.");
+      rows.push({ user_id: user, topic_id: topic.id, title: f.title });
+      continue;
+    }
+    const v = await resolveRefs(env, user, kind, f);
+    const key = k.needs.concat(kind === "person" ? ["company"] : []).map((x) => String(v[x] ?? "").toLowerCase()).join("\n");
+    const same = await twin(env, kind, v);
+    if (same && same.deleted_at) throw new Refused(`${at}that one was deleted before, so it is not made again; restore_item brings it back if it was deleted here (item_id ${idOut(kind, same.id)})`);
+    if (same) throw new Refused(`${at}that one is already there (item_id ${idOut(kind, same.id)})`);
+    if (seen.has(key)) throw new Refused(`${at}the same one is in this list twice`);
+    seen.add(key);
+    rows.push({ ...v, field_sources: JSON.stringify(Object.fromEntries(Object.keys(v).map((x) => [x, "agent"]))) });
+  }
+  const now = Date.now(), db = env[k.db];
+  let made;
+  try {
+    made = (await db.batch(rows.map((r) => {
+      const all = { ...r, created_at: now, updated_at: now }, cols = Object.keys(all);
+      return db.prepare(`INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks(cols.length)}) RETURNING *`).bind(...Object.values(all));
+    }))).map((r) => r.results[0]);
+  } catch (e) {
+    if (/UNIQUE/i.test(String(e && e.message))) throw new Refused("One of these is already there, so nothing was added.");
+    throw e;
+  }
+  /* A sheet's drawing has its place in R2 named by its id, as the module does. */
+  if (kind === "sheet") await db.batch(made.map((r) => db.prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2").bind(`thought/${user}/${r.id}.json`, r.id)));
+  await env.DB.batch(made.map((r) => logRow(env, user, now, "add", k.page, { item_id: idOut(kind, r.id), title: k.label(r) })));
+  return made.map((r) => itemOf(kind, r));
+}
+
+export async function addPageItem(env, user, { canvas_id, ...fields }) {
+  const kind = canvas_id === "targets" ? "role" : canvas_id === "thought" ? "sheet" : "person_id" in fields ? "post" : "person";
+  const [item] = await insertAll(env, user, kind, [fields]);
+  return answer("add", canvas_id, { item });
+}
+
+export async function addPageItems(env, user, { section_id, items }) {
+  const pageId = pageOfSection(section_id), f = FIXED[pageId], kind = f ? f.kind : "sheet";
+  const given = f ? { [f.field]: fixedValue(f, section_id, "section_id") } : { s: section_id };
+  if (!f) await topicOf(env, user, section_id, "section_id");
+  if (!Array.isArray(items) || !items.length || items.length > 50) throw new Refused("Invalid input: items: send 1 to 50");
+  const own = Object.keys(given)[0];
+  if (items.some((x) => x && own in x)) throw new Refused(`Invalid input: items: the section comes from section_id, so an item has no ${own}`);
+  return answer("add", pageId, { items: await insertAll(env, user, kind, items.map((x) => ({ ...x, ...given })), (i) => `items.${i}.`) });
+}
+
+function fixedValue(f, sid, field) {
+  if (!fixedIds(f).includes(sid)) throw new Refused(`${field}: must be one of ${fixedIds(f).join(", ")}`);
+  return sid.slice(f.pre.length);
+}
+
+async function changeRow(env, user, { kind, k, rowId, row }, f) {
+  if (!Object.keys(f).length) throw new Refused("Invalid input: send at least one field to change");
+  const now = Math.max(Date.now(), row.updated_at + 1), db = env[k.db];
+  const log = { item_id: idOut(kind, rowId), title: k.label({ ...row, ...f }), before: row };
+  if (kind === "sheet") {
+    const v = { title: f.title ?? row.title, topic_id: f.s !== undefined ? (await topicOf(env, user, f.s, "Invalid input: s")).id : row.topic_id };
+    if (v.title === row.title && v.topic_id === row.topic_id) return itemOf(kind, row);
+    /* updated_at is the drawing's version, so a title or a topic leaves it alone. */
+    const out = await logged(env, user, now, "update", k.page, log, () => db
+      .prepare("UPDATE pages SET title = ?1, topic_id = ?2 WHERE id = ?3 AND title = ?4 AND topic_id = ?5 AND deleted_at IS NULL RETURNING *")
+      .bind(v.title, v.topic_id, rowId, row.title, row.topic_id).first());
+    return itemOf(kind, out);
+  }
+  const v = await resolveRefs(env, user, kind, f, rowId), by = sourcesOf(row);
+  for (const x of Object.keys(v)) if (v[x] === row[x]) delete v[x];
+  const keys = Object.keys(v);
+  if (!keys.length) return itemOf(kind, row);
+  const hand = keys.filter((x) => by[x] === "manual");
+  if (hand.length) throw new Refused(`${hand.join(", ")}: set by hand in the app, so it is only changed there; nothing was changed`);
+  const blank = kind === "role" ? keys.filter((x) => empty(v[x]) && !empty(row[x])) : [];
+  if (blank.length) throw new Refused(`${blank.join(", ")}: Targets keeps a value an agent would empty; nothing was changed`);
+  if (kind === "role" && (v.company !== undefined || v.title !== undefined)) {
+    const other = await twin(env, kind, { ...row, ...v });
+    if (other && other.id !== rowId) throw new Refused("Invalid input: title: another role has that company and title");
+  }
+  for (const x of keys) by[x] = "agent";
+  const n = keys.length;
+  const out = await logged(env, user, now, "update", k.page, log, () => db
+    .prepare(`UPDATE ${k.table} SET ${keys.map((x, i) => `${x} = ?${i + 1}`).join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} AND updated_at = ?${n + 4} AND deleted_at IS NULL RETURNING *`)
+    .bind(...keys.map((x) => v[x]), JSON.stringify(by), now, rowId, row.updated_at).first());
+  return itemOf(kind, out);
+}
+
+export async function updatePageItem(env, user, { item_id, ...fields }) {
+  const hit = await needRow(env, user, item_id);
+  return answer("update", hit.k.page, { item: await changeRow(env, user, hit, check(hit.k.input, fields)) });
+}
+
+export async function movePageItem(env, user, { item_id, to_section_id, after_item_id }) {
+  const hit = await needRow(env, user, item_id), f = FIXED[hit.k.page];
+  if (after_item_id !== undefined) throw new Refused("after_item_id: this page keeps its own order, so an item can only move to another section");
+  if (hit.kind === "post") throw new Refused("item_id: a post stands under its person; update_item with person_id moves it");
+  if (to_section_id === undefined) throw new Refused("to_section_id: required on this page");
+  const change = f ? { [f.field]: fixedValue(f, to_section_id, "to_section_id") } : { s: to_section_id };
+  return answer("update", hit.k.page, { item: await changeRow(env, user, hit, change) });
+}
+
+export async function deletePageItem(env, user, { item_id }) {
+  const { kind, k, rowId, row } = await needRow(env, user, item_id), db = env[k.db], now = Math.max(Date.now(), row.updated_at + 1);
+  /* The log's time and the row's deleted_at are one moment: restore_item
+     knows by it that this delete, and not a later one in the app, stands.
+     A person's posts go with them at that same moment. */
+  await logged(env, user, now, "delete", k.page, { item_id, title: k.label(row), before: row }, async () => {
+    const stmts = [db.prepare(`UPDATE ${k.table} SET deleted_at = ?1${kind === "sheet" ? "" : ", updated_at = ?1"} WHERE id = ?2 AND deleted_at IS NULL`).bind(now, rowId)];
+    if (kind === "person") stmts.push(db.prepare("UPDATE posts SET deleted_at = ?1, updated_at = ?1 WHERE person_id = ?2 AND deleted_at IS NULL").bind(now, rowId));
+    return (await db.batch(stmts))[0].meta.changes === 1;
+  });
+  return answer("delete", k.page, { item: itemOf(kind, row) });
+}
+
+const lastDelete = (env, user, col, value) => env.DB
+  .prepare(`SELECT at, record FROM mcp_versions WHERE user_id = ?1 AND ${col} = ?2 AND action = 'delete' ORDER BY id DESC LIMIT 1`).bind(user, value).first();
+
+export async function restorePageItem(env, user, { item_id }) {
+  const { kind, k, rowId } = locate(item_id), db = env[k.db];
+  if (await liveRow(env, user, kind, rowId)) throw new Refused("item_id: that item is not deleted");
+  const gone = await lastDelete(env, user, "item_id", item_id);
+  const row = gone && await db.prepare(`SELECT * FROM ${k.table} WHERE id = ?1 AND deleted_at = ?2`).bind(rowId, gone.at).first();
+  if (!row) throw new Refused("item_id: no item with that id was deleted here");
+  if (kind === "post" && !(await liveRow(env, user, "person", row.person_id))) throw new Refused("item_id: the person it stands under is deleted; restore them first");
+  if (kind === "sheet") await topicOf(env, user, "topic:" + row.topic_id, "item_id: its topic is deleted");
+  const now = Math.max(Date.now(), gone.at + 1), set = kind === "sheet" ? "deleted_at = NULL" : "deleted_at = NULL, updated_at = ?3";
+  const bind = (id) => (kind === "sheet" ? [id, gone.at] : [id, gone.at, now]);
+  await logged(env, user, now, "restore", k.page, { item_id, title: k.label(row) }, async () => {
+    const stmts = [db.prepare(`UPDATE ${k.table} SET ${set} WHERE id = ?1 AND deleted_at = ?2`).bind(...bind(rowId))];
+    if (kind === "person") stmts.push(db.prepare(`UPDATE posts SET ${set} WHERE person_id = ?1 AND deleted_at = ?2`).bind(...bind(rowId)));
+    return (await db.batch(stmts))[0].meta.changes === 1;
+  });
+  return answer("restore", k.page, { item: itemOf(kind, await liveRow(env, user, kind, rowId)) });
+}
+
+/* ---- sections: topics, and the two pages whose sections are fixed ---- */
+function onlyTopics(pageId) {
+  const f = FIXED[pageId];
+  if (f) throw new Refused(`${pageName(pageId)} has fixed sections, the values of ${f.field}: they cannot be added, renamed, moved or deleted. move_item puts an item in another one`);
+}
+const topicOut = (t) => ({ id: "topic:" + t.id, name: t.title });
+const noTwin = (topics, title, self) => {
+  if (topics.some((t) => t.id !== self && t.title.trim().toLowerCase() === title.toLowerCase())) throw new Refused("title: a section of this page already has that name");
+};
+
+export async function addPageSection(env, user, { canvas_id, title, after_section_id }) {
+  onlyTopics(canvas_id);
+  if (after_section_id !== undefined) throw new Refused("after_section_id: topics stand in the order they were made, so a new one goes last");
+  const { title: t } = check(z.strictObject({ title: secName }), { title }), now = Date.now();
+  noTwin(await liveTopics(env, user), t);
+  const row = await env.THOUGHT_DB.prepare("INSERT INTO topics (user_id, title, created_at, updated_at) VALUES (?1, ?2, ?3, ?3) RETURNING *").bind(user, t, now).first();
+  await logRow(env, user, now, "add", canvas_id, { section_id: "topic:" + row.id, title: "Section: " + t }).run();
+  return answer("add", canvas_id, { section: topicOut(row) });
+}
+
+export async function updatePageSection(env, user, { section_id, title }) {
+  const pageId = pageOfSection(section_id);
+  onlyTopics(pageId);
+  const row = await topicOf(env, user, section_id, "section_id"), { title: t } = check(z.strictObject({ title: secName }), { title });
+  noTwin(await liveTopics(env, user), t, row.id);
+  const now = Math.max(Date.now(), row.updated_at + 1);
+  const out = await logged(env, user, now, "update", pageId, { section_id, title: "Section: " + t, before: row }, () => env.THOUGHT_DB
+    .prepare("UPDATE topics SET title = ?1, updated_at = ?2 WHERE id = ?3 AND updated_at = ?4 AND deleted_at IS NULL RETURNING *").bind(t, now, row.id, row.updated_at).first());
+  return answer("update", pageId, { section: topicOut(out) });
+}
+
+export async function deletePageSection(env, user, { section_id }) {
+  const pageId = pageOfSection(section_id), db = env.THOUGHT_DB;
+  onlyTopics(pageId);
+  const row = await topicOf(env, user, section_id, "section_id");
+  if ((await liveTopics(env, user)).length < 2) throw new Refused("section_id: a page keeps at least one section");
+  if (await db.prepare("SELECT 1 FROM pages WHERE topic_id = ?1 AND deleted_at IS NULL LIMIT 1").bind(row.id).first())
+    throw new Refused("section_id: this section still holds items; move or delete them first");
+  const now = Date.now();
+  await logged(env, user, now, "delete", pageId, { section_id, title: "Section: " + row.title, before: row }, async () =>
+    (await db.prepare("UPDATE topics SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM pages WHERE topic_id = ?2 AND deleted_at IS NULL)").bind(now, row.id).run()).meta.changes === 1);
+  return answer("delete", pageId, { section: topicOut(row) });
+}
+
+export async function restorePageSection(env, user, { section_id }) {
+  const pageId = pageOfSection(section_id), m = TOPIC.exec(section_id), db = env.THOUGHT_DB;
+  onlyTopics(pageId);
+  const gone = m && await lastDelete(env, user, "section_id", section_id);
+  const row = gone && await db.prepare("SELECT * FROM topics WHERE id = ?1 AND user_id = ?2 AND deleted_at = ?3").bind(Number(m[1]), user, gone.at).first();
+  if (!row) throw new Refused("section_id: no section with that id was deleted here, or it is back already");
+  await logged(env, user, Date.now(), "restore", pageId, { section_id, title: "Section: " + row.title }, async () =>
+    (await db.prepare("UPDATE topics SET deleted_at = NULL WHERE id = ?1 AND deleted_at = ?2").bind(row.id, gone.at).run()).meta.changes === 1);
+  return answer("restore", pageId, { section: topicOut(row) });
+}
+
+export async function movePageSection(env, user, { section_id }) {
+  onlyTopics(pageOfSection(section_id));
+  throw new Refused("section_id: topics stand in the order they were made, in the app too, so they cannot be moved");
+}

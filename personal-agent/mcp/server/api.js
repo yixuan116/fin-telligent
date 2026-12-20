@@ -1,7 +1,9 @@
 /**
  * MCP, server side: thirteen tools over the same saved state the page uses
  * (personal-agent-db, states), so a change shows on every device at its
- * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here.
+ * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here. Targets,
+ * Sweet Spot and Train of Thought are not in that state but in databases of
+ * their own: the same tools reach them through pages.js.
  *
  * The secret is the last part of the path, because a connector takes only
  * a URL. Nothing here logs, and no error carries the path.
@@ -12,13 +14,16 @@
  * hold what was there before, are written in the same transaction: all of
  * them happen or none does.
  *
- * Reach: calendar events, tasks, page blocks, and a page's own sections.
+ * Reach: calendar events, tasks, page blocks, a page's own sections, and
+ * what pages.js names.
  * Covers, daily items, settings and the chat are never returned or changed.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { z } from "zod";
 import { isAdmin } from "../../pipeline/server/api.js";
+import { Refused, check, day, webLink, words, secName } from "./common.js";
+import * as pages from "./pages.js";
 
 const MAX_STATE_BYTES = 1024 * 1024;   // as in worker.js
 const TRIES = 5;
@@ -26,15 +31,9 @@ const HEAD = { "cache-control": "no-store" };
 const notFound = () => new Response("Not found", { status: 404, headers: HEAD });
 
 /* ---- shapes ---- */
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD")
-  .refine((v) => { const d = new Date(v + "T00:00:00Z"); return !isNaN(d) && d.toISOString().slice(0, 10) === v; }, "is not a real date");
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM, 24 hour");
-const webLink = z.string().max(2000).refine((v) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } }, "must be an http or https address");
 const id = z.number().int().positive();
-const words = (max) => z.string().trim().min(1).max(max);
 const groupName = z.string().trim().max(60);
-/* A section's name is one line, as the page keeps it after a rename. */
-const secName = z.string().transform((v) => v.replace(/\s+/g, " ").trim()).pipe(words(40));
 
 /* What a caller may send, by kind of canvas. Anything else is refused by name. */
 const INPUT = {
@@ -66,15 +65,6 @@ const RECORD = {
     done: z.boolean().optional(), photo: z.string().optional()
   })
 };
-
-/** A refusal the caller may read. */
-class Refused extends Error {}
-function check(schema, value) {
-  const r = schema.safeParse(value);
-  if (r.success) return r.data;
-  throw new Refused("Invalid input: " + r.error.issues.map((i) =>
-    i.code === "unrecognized_keys" ? `${i.keys.join(", ")}: not a field of this canvas` : `${i.path.join(".") || "item"}: ${i.message}`).join("; "));
-}
 
 /* ---- the state ---- */
 const listOf = (state, c) => {
@@ -224,12 +214,13 @@ async function write(env, change) {
 /* ---- the tools ---- */
 async function listCanvases(env) {
   const { state } = await read(env);
-  return { canvases: (state.canvases || []).filter(Boolean).map((c) => ({ id: c.id, name: c.name, type: c.type })) };
+  return { canvases: (state.canvases || []).filter(Boolean).map((c) => ({ id: c.id, name: c.name, type: c.type })).concat(pages.pageList()) };
 }
 
-async function getCanvas(env, { canvas_id, from, to }) {
+async function getCanvas(env, { canvas_id, from, to, offset, limit }) {
   const { state } = await read(env);
   const c = canvasOf(state, canvas_id);
+  if (offset !== undefined || limit !== undefined) throw new Refused("Invalid input: offset, limit: this canvas is always returned whole");
   if ((from || to) && c.type !== "calendar") throw new Refused("Invalid input: from: a date range is for the calendar only");
   if (from && to && from > to) throw new Refused("Invalid input: to: is before from");
   let items = listOf(state, c);
@@ -429,14 +420,22 @@ function moveSection(env, { section_id, after_section_id }) {
   });
 }
 
+/* ---- which store a call is about ---- */
+/* Ids and section ids of pages.js never look like the state's own. */
+const either = (key, isPage, onPage, onState) => async (env, args) =>
+  isPage(args[key]) ? onPage(env, await ownerOf(env), args) : onState(env, args);
+const byCanvas = (p, s) => either("canvas_id", pages.hasPage, p, s);
+const byItem = (p, s) => either("item_id", pages.hasItem, p, s);
+const bySection = (p, s) => either("section_id", pages.hasSection, p, s);
+
 /* ---- the protocol ---- */
 const ITEM_FIELDS = {
-  title: z.string().describe("Calendar: the event's title, up to 120 characters"),
+  title: z.string().describe("Calendar: the event's title, up to 120 characters. Targets: the role. Sweet Spot: the person's job title. Train of Thought: the page's title"),
   date: z.string().describe("Calendar: YYYY-MM-DD"),
   time: z.string().nullable().describe("Calendar: HH:MM, 24 hour; null removes it"),
   tmode: z.string().describe("Calendar, when there is no time: tbd (to be decided) or none"),
   big: z.boolean().describe("Calendar: true makes it a highlight of the month"),
-  link: z.string().describe("Calendar: an http or https address; empty removes it"),
+  link: z.string().describe("Calendar, and a post in Sweet Spot: an http or https address; empty removes it"),
   notes: z.string().describe("Calendar: up to 4000 characters; empty removes them"),
   text: z.string().describe("Tasks (up to 160 characters) and pages (up to 4000): the words"),
   group: z.string().describe("Tasks: the section heading it sits under"),
@@ -445,7 +444,29 @@ const ITEM_FIELDS = {
   agent: z.string().describe("Tasks: one of the canvas's agents, from get_canvas"),
   star: z.boolean().describe("Tasks: true highlights it"),
   t: z.string().describe("Pages: h (heading), p (text), todo or li (bullet)"),
-  s: z.string().describe("Pages with sections: a section id, from get_canvas")
+  s: z.string().describe("Pages with sections, and Train of Thought: a section id, from get_canvas"),
+  company: z.string().describe("Targets and Sweet Spot: the company"),
+  company_domain: z.string().describe("Targets: the company's domain, like example.com"),
+  verdict: z.string().describe("Targets: go, hold or pass"),
+  category: z.string().describe("Targets: R&D / Product, GTM, Ops / Supply Chain, Corporate, Accounting or Non-finance"),
+  received_at: z.string().describe("Targets: when the alert arrived, an ISO time"),
+  source: z.string().describe("Targets: where the alert came from, e.g. Gmail"),
+  platform: z.string().describe("Targets: the job site, e.g. LinkedIn"),
+  email_link: z.string().describe("Targets: the address of the alert email"),
+  posting_url: z.string().describe("Targets: the address of the posting"),
+  jd: z.string().describe("Targets: the job description"),
+  hm_person_id: z.number().describe("Targets: the hiring manager, a person's id in Sweet Spot"),
+  applied_at: z.string().describe("Targets: the day applied, YYYY-MM-DD"),
+  applied_match: z.string().describe("Targets: exact or maybe, how sure the application is this role's"),
+  full_name: z.string().describe("Sweet Spot: the person's name"),
+  role_type: z.string().describe("Sweet Spot: hm, poster or recruiter"),
+  reports_to: z.number().nullable().describe("Sweet Spot: the manager, another person's id; null removes it"),
+  reports_to_confidence: z.string().describe("Sweet Spot: confirmed or inferred"),
+  name_incomplete: z.boolean().describe("Sweet Spot: true while only part of the name is known"),
+  found_via: z.string().describe("Sweet Spot: where the person was found"),
+  person_id: z.number().describe("Sweet Spot, a post: the id of the person it stands under"),
+  hiring_for: z.string().describe("Sweet Spot, a post: the role it is hiring for"),
+  post_date: z.string().nullable().describe("Sweet Spot, a post: YYYY-MM-DD; null removes it")
 };
 const fields = Object.fromEntries(Object.entries(ITEM_FIELDS).map(([k, v]) => [k, v.optional()]));
 const itemId = z.strictObject({ item_id: id.describe("The item's id, from get_canvas") });
@@ -465,39 +486,41 @@ function serverFor(env) {
         return { isError: true, content: [{ type: "text", text: e instanceof Refused ? e.message : "Something went wrong. Read the canvas again before retrying." }] };
       }
     });
-  tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, or blank for a page).",
+  tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, blank for a page, targets for job roles, people for Sweet Spot, drawings for Train of Thought).",
     z.strictObject({}), { readOnlyHint: true }, listCanvases);
-  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar to a date range.",
-    z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional() }), { readOnlyHint: true }, getCanvas);
-  tool("add_item", "Add one new item to a canvas. Calendar needs title and date; tasks and pages need text. Send only fields that belong to that kind of canvas.",
-    z.strictObject({ canvas_id: z.string(), ...fields }), { destructiveHint: false }, addItem);
-  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept.",
-    z.strictObject({ item_id: id, ...fields }), { destructiveHint: true }, updateItem);
-  tool("delete_item", "Delete one item, by id. restore_item brings it back.", itemId, { destructiveHint: true }, deleteItem);
-  tool("restore_item", "Bring back an item that delete_item removed, by its id.", itemId, { destructiveHint: false }, restoreItem);
-  tool("add_items", "Add several blocks to one section of a page at once, in the order given, at the top of that section. Up to 50, each needing text.",
+  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next.",
+    z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional(),
+      offset: z.number().int().min(0).optional().describe("Targets, Sweet Spot, Train of Thought: how many items to skip"),
+      limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
+  tool("add_item", "Add one new item to a canvas. Calendar needs title and date; tasks and pages need text; Targets needs company and title; Sweet Spot needs full_name for a person, or person_id and hiring_for for a post under one; Train of Thought needs title and gets an empty drawing. Send only fields that belong to that kind of canvas.",
+    z.strictObject({ canvas_id: z.string(), ...fields }), { destructiveHint: false }, byCanvas(pages.addPageItem, addItem));
+  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept. In Targets and Sweet Spot a field in an item's by_hand list was set by a person and is refused; in Train of Thought only the title and the topic can change, not the drawing.",
+    z.strictObject({ item_id: id, ...fields }), { destructiveHint: true }, byItem(pages.updatePageItem, updateItem));
+  tool("delete_item", "Delete one item, by id. restore_item brings it back.", itemId, { destructiveHint: true }, byItem(pages.deletePageItem, deleteItem));
+  tool("restore_item", "Bring back an item that delete_item removed, by its id.", itemId, { destructiveHint: false }, byItem(pages.restorePageItem, restoreItem));
+  tool("add_items", "Add several items to one section at once, up to 50. On a page they go at the top of the section in the order given, each needing text; in Targets, Sweet Spot and Train of Thought each has the fields add_item takes there.",
     z.strictObject({ section_id: sectionId, items: z.array(BLOCK).describe("The blocks to add, in the order they should read") }),
-    { destructiveHint: false }, addItems);
-  tool("move_item", "Move one item within its canvas: to another place in its section, to another section, or both. Not for the calendar, which stands in date order.",
+    { destructiveHint: false }, bySection(pages.addPageItems, addItems));
+  tool("move_item", "Move one item within its canvas: to another place in its section, to another section, or both. Not for the calendar, which stands in date order. Targets (a section is a verdict), Sweet Spot (a role_type) and Train of Thought (a topic) keep their own order, so there it only changes the section.",
     z.strictObject({
       item_id: id,
       to_section_id: z.string().optional().describe("Where it should end up: on a page a section id, from get_canvas; on a task list the section heading, which may be a new one. Left out, it stays in the one it is in."),
       after_item_id: id.optional().describe("The item it should follow, in that same section; left out it goes to the top of the section")
-    }), { destructiveHint: true }, moveItem);
-  tool("add_section", "Add a section to a page that is kept in sections, and answer with its new id. Names are one line, up to 40 characters, and no two sections of a page share one.",
+    }), { destructiveHint: true }, byItem(pages.movePageItem, moveItem));
+  tool("add_section", "Add a section to a page that is kept in sections, or a topic to Train of Thought, and answer with its new id. Targets and Sweet Spot have fixed sections. Names are one line, up to 40 characters, and no two sections of a page share one.",
     z.strictObject({
       canvas_id: z.string(), title: z.string().describe("The section's name"),
       after_section_id: z.string().optional().describe("The section it should follow; left out it goes last")
-    }), { destructiveHint: false }, addSection);
+    }), { destructiveHint: false }, byCanvas(pages.addPageSection, addSection));
   tool("update_section", "Rename one section, by id.",
-    z.strictObject({ section_id: sectionId, title: z.string().describe("The new name") }), { destructiveHint: true }, updateSection);
+    z.strictObject({ section_id: sectionId, title: z.string().describe("The new name") }), { destructiveHint: true }, bySection(pages.updatePageSection, updateSection));
   tool("delete_section", "Delete one section, by id; restore_section brings it back. Only a section with nothing written in it can go, and never a page's last one, so move or delete its items first.",
-    z.strictObject({ section_id: sectionId }), { destructiveHint: true }, deleteSection);
+    z.strictObject({ section_id: sectionId }), { destructiveHint: true }, bySection(pages.deletePageSection, deleteSection));
   tool("restore_section", "Bring back a section that delete_section removed, by its id.",
-    z.strictObject({ section_id: sectionId }), { destructiveHint: false }, restoreSection);
+    z.strictObject({ section_id: sectionId }), { destructiveHint: false }, bySection(pages.restorePageSection, restoreSection));
   tool("move_section", "Move one section of a page behind another.",
     z.strictObject({ section_id: sectionId, after_section_id: z.string().nullable().describe("The section it should follow; null puts it first") }),
-    { destructiveHint: true }, moveSection);
+    { destructiveHint: true }, bySection(pages.movePageSection, moveSection));
   return server;
 }
 
