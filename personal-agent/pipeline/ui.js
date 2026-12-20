@@ -8,6 +8,10 @@
  * view, and which companies are hidden are this device's own, in
  * localStorage. The server answers /api/pipeline/access only for admin
  * links; anyone else never sees the tab.
+ *
+ * The chart has two layers over the same people: Org chart, who reports to
+ * whom, and Signal network, who put whose post in my feed. Signals are
+ * written by Claude through MCP; this page only draws them.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -15,10 +19,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const THIS_YEAR = new Date().getFullYear();
-const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", cos: "shsf-pipe-cos", src: "shsf-pipe-src", colw: "shsf-pipe-colw", order: "shsf-pipe-order" };
+const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", cos: "shsf-pipe-cos", src: "shsf-pipe-src", colw: "shsf-pipe-colw", order: "shsf-pipe-order", layer: "shsf-pipe-layer" };
 
-let admin = false, on = false, view = "table", filter = "all", pick = [], order = "newest", query = "";
-let P = { people: [], posts: [], columns: [], values: [], emails: [] }, panel = null;
+let admin = false, on = false, view = "table", layer = "org", filter = "all", pick = [], order = "newest", query = "";
+let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [] }, panel = null;
 /* The one table row shown in full (all emails, all posts), or null. */
 let openRow = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
@@ -28,12 +32,13 @@ const saveW = () => { try { localStorage.setItem(KEYS.colw, JSON.stringify(colw)
 try {
   on = localStorage.getItem(KEYS.on) === "1";
   view = localStorage.getItem(KEYS.view) === "org" ? "org" : "table";
+  layer = localStorage.getItem(KEYS.layer) === "signal" ? "signal" : "org";
   order = localStorage.getItem(KEYS.order) === "oldest" ? "oldest" : "newest";
   /* The companies picked in the dropdown; none picked means all. */
   const h = JSON.parse(localStorage.getItem(KEYS.cos) || "[]");
   if (Array.isArray(h)) pick = h.filter((x) => typeof x === "string");
 } catch (e) {}
-const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.cos, JSON.stringify(pick)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
+const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.layer, layer); localStorage.setItem(KEYS.cos, JSON.stringify(pick)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
 const shown = () => admin && on;
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -75,7 +80,7 @@ function setOn(v) {
   on = v; remember();
   document.body.classList.toggle("pipe-open", shown());
   syncTab();
-  if (shown()) { draw(); load(true); } else closePanel();
+  if (shown()) { draw(); load(true); } else { closePanel(); closePick(); }
 }
 
 /* ---- server ---- */
@@ -111,7 +116,7 @@ async function set(table, id, fields) {
 }
 async function addPerson() {
   try {
-    const b = await api("POST", "/people", { by: "manual", role_type: filter === "recruiter" ? "recruiter" : "hm" });
+    const b = await api("POST", "/people", { by: "manual", role_type: filter === "recruiter" || filter === "signal" ? filter : "hm" });
     P.people.push(b.row); draw();
     if (view === "org") openPanel(b.row.id, "full_name"); else editCell(`people:${b.row.id}:full_name`);
   } catch (e) { note(e.message); }
@@ -190,7 +195,10 @@ const photoSrc = (k) => !k ? "" : /^(https:\/\/|data:image\/)/.test(k) ? k : "/a
 const avatar = (p, cls) => { const s = photoSrc(p.photo); return `<span class="pav ${cls || ""}">${s ? `<img src="${esc(s)}" alt="" loading="lazy">` : esc(initials(p.full_name))}</span>`; };
 const fmtDate = (d) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || "")) return ""; const [y, m, dd] = d.split("-").map(Number); return `${MONTHS[m - 1]} ${dd}${y !== THIS_YEAR ? ", " + y : ""}`; };
 const safeUrl = (u) => { u = String(u || "").trim(); if (!u) return ""; if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u; return /^https?:\/\//i.test(u) ? u : ""; };
-const ROLE = { hm: "HM", poster: "Poster", recruiter: "Recruiter" };
+const ROLE = { hm: "HM", poster: "Poster", recruiter: "Recruiter", signal: "Signal" };
+const CONN = { "1st": "1st", follow: "Follow", none: "None" };
+/* The Targets category tag, as a button; tapping it opens the three choices. */
+const connTag = (p) => `<button type="button" class="tg-cat ctag${p.connection ? " c-" + p.connection : " unset"}" data-pp="conn" data-id="${p.id}" aria-haspopup="true" aria-label="Connection: ${CONN[p.connection] || "not set"}">${CONN[p.connection] || "+ Tag"}</button>`;
 const titleOf = (p) => (p.role_type === "recruiter" ? "Recruiter · " : "") + (p.title || "");
 const bySort = (a, b) => norm(a.company).localeCompare(norm(b.company)) || norm(a.full_name).localeCompare(norm(b.full_name)) || a.id - b.id;
 
@@ -227,10 +235,10 @@ function draw() {
 }
 function drawView() {
   const v = body.querySelector(".pview"); if (!v) return;
-  const [tools, html] = view === "org" ? org() : table();
+  const [tools, html] = view !== "org" ? table() : layer === "signal" ? network() : org();
   body.querySelector(".pslot").innerHTML = tools;
   v.innerHTML = html;
-  if (view === "org") requestAnimationFrame(edges); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
+  if (view === "org") requestAnimationFrame(chartLines); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
 }
 /* ---- the company dropdown: tick any number; none ticked means all ---- */
 function allCompanies() {
@@ -275,7 +283,7 @@ function matches(p) {
 /* ---- table: one row per post, the person's cells spanning them ---- */
 const valOf = (cid, pid) => { const v = (P.values || []).find((x) => x.column_id === cid && x.person_id === pid); return v ? v.value : ""; };
 function table() {
-  const pills = [["all", "All"], ["hm", "HM"], ["recruiter", "Recruiter"]].map(([v, n]) => `<button data-pp="filter" data-v="${v}" aria-pressed="${filter === v}">${n}</button>`).join("");
+  const pills = [["all", "All"], ["hm", "HM"], ["recruiter", "Recruiter"], ["signal", "Signal"]].map(([v, n]) => `<button data-pp="filter" data-v="${v}" aria-pressed="${filter === v}">${n}</button>`).join("");
   const cols = P.columns || [];
   const order2 = `<div class="pills" role="group" aria-label="Order"><button data-pp="order" data-v="newest" aria-pressed="${order === "newest"}">Newest</button><button data-pp="order" data-v="oldest" aria-pressed="${order === "oldest"}">Oldest</button></div>`;
   /* Each person by their latest post date; no date goes last either way. */
@@ -311,13 +319,13 @@ function table() {
     /* Columns added by hand hold one value per person. */
     const mine = cols.map((c) => `<td data-pe="cv:${p.id}:${c.id}">${val(esc(valOf(c.id, p.id)))}</td>`).join("");
     const act = `<td class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></td>`;
-    return `<tr data-row="${p.id}"${openRow === p.id ? ' class="open"' : ""}>${who}${email}${hiring}${date}${link}${mine}${act}</tr>`;
+    return `<tr data-row="${p.id}"${openRow === p.id ? ' class="open"' : ""}>${who}${email}${hiring}${date}${link}${mine}<td class="pcx">${connTag(p)}</td>${act}</tr>`;
   }).join("");
   const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
   const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
-  const keys = ["name", "found", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "act"];
+  const keys = ["name", "found", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "conn", "act"];
   const head = th("name", "Full name") + th("found", "Found via") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
-    + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("")
+    + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("") + th("conn", "Connection")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
   return [`<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
 }
@@ -327,7 +335,7 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 210, found: 130, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, act: 112 };
+const DEFAULT_W = { name: 210, found: 130, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
@@ -554,10 +562,14 @@ function editCell(spec, el) {
   inp.addEventListener("blur", () => finish(true));
 }
 
-/* ---- org chart: one tree per chosen company, recruiters in a lane ---- */
+/* ---- org chart: one tree per chosen company, recruiters in a lane ----
+   Signal people are not in it: they are the other layer's. */
+const inTree = (p) => p.role_type !== "recruiter" && p.role_type !== "signal";
+/* The layer's toggle, over either chart. */
+const layers = () => `<div class="seg" role="group" aria-label="Layer"><button data-pp="layer" data-v="org" aria-pressed="${layer === "org"}">Org chart</button><button data-pp="layer" data-v="signal" aria-pressed="${layer === "signal"}">Signal network</button></div>`;
 function companies() {
   const m = new Map();
-  P.people.filter((p) => p.role_type !== "recruiter").forEach((p) => { const k = norm(p.company); if (!m.has(k)) m.set(k, p.company.trim()); });
+  P.people.filter(inTree).forEach((p) => { const k = norm(p.company); if (!m.has(k)) m.set(k, p.company.trim()); });
   return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
 /* A manager outside the company, gone, or part of a loop leaves the person at the top. */
@@ -574,7 +586,7 @@ function org() {
   /* A card in a tree can grow it: a boss above, or a peer beside. */
   const card = (p, par) => `<div class="ocw" data-node="${p.id}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${face(p)}<div class="ogrow"><button data-pp="boss" data-id="${p.id}">+ Boss</button><button data-pp="peer" data-id="${p.id}">+ Peer</button></div></div>`;
   const trees = cos.filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
-    const members = P.people.filter((p) => p.role_type !== "recruiter" && norm(p.company) === k);
+    const members = P.people.filter((p) => inTree(p) && norm(p.company) === k);
     if (searching && !members.some(matches)) return "";
     const par = parents(members);
     const kids = (id) => members.filter((p) => par.get(p.id) === id).sort(bySort);
@@ -587,7 +599,76 @@ function org() {
   }).join("");
   const recs = P.people.filter((p) => p.role_type === "recruiter" && picked(p) && matches(p)).sort(bySort);
   const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(face).join("")}</div></section>` : "";
-  return ["", `<div class="otrees">${trees}</div>${lane}`];
+  return [layers(), `<div class="otrees">${trees}</div>${lane}`];
+}
+/* ---- signal network: the same people by company, a line per pair ---- */
+const pencil = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
+function network() {
+  const searching = !!query.trim(), count = new Map(), rank = Object.keys(ROLE);
+  const bump = (id) => count.set(id, (count.get(id) || 0) + 1);
+  (P.signals || []).forEach((s) => { bump(s.from_person_id); bump(s.to_person_id); });
+  const card = (p) => { const n = count.get(p.id) || 0; return `<div class="nc${searching && matches(p) ? " hit" : ""}" data-net="${p.id}">
+    <span class="nca">${avatar(p, "md")}<button type="button" data-pp="ava" data-id="${p.id}" aria-haspopup="true" aria-label="${p.photo ? "Change" : "Add"} photo of ${esc(p.full_name || "this person")}">${pencil}</button></span>
+    <button type="button" class="ncb" data-pp="open" data-id="${p.id}"><span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}</button>
+    <span class="ncf"><span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span>${connTag(p)}<span class="ncn">${n} signal${n === 1 ? "" : "s"}</span></span></div>`; };
+  const byRole = (a, b) => rank.indexOf(a.role_type) - rank.indexOf(b.role_type) || bySort(a, b);
+  const groups = allCompanies().filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
+    const members = P.people.filter((p) => p.role_type !== "recruiter" && norm(p.company) === k).sort(byRole);
+    if (!members.length || (searching && !members.some(matches))) return "";
+    return `<section class="ngrp"><h3>${esc(n || "Company TBD")}</h3><div class="ncs">${members.map(card).join("")}</div></section>`;
+  }).join("");
+  const recs = P.people.filter((p) => p.role_type === "recruiter" && picked(p) && matches(p)).sort(bySort);
+  const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(card).join("")}</div></section>` : "";
+  return [layers(), `<div class="nscroll"><div class="nnet"><div class="ngrps">${groups}</div>${lane}</div></div>`];
+}
+/* One line from each from-person to each to-person, as thick as their
+   signals' weights together. It bends to one side, so the line back, if
+   there is one, does not lie on it. It runs from card edge to card edge,
+   see-through over any card between, with a dot at each end, so whom it
+   joins is plain. */
+function signalLines() {
+  const box = main.querySelector(".nnet"); if (!box) return;
+  box.querySelector(":scope>.nlines")?.remove();
+  const o = box.getBoundingClientRect(), pairs = new Map();
+  (P.signals || []).forEach((s) => { const k = s.from_person_id + ">" + s.to_person_id; pairs.set(k, (pairs.get(k) || 0) + s.weight); });
+  const at = (id) => { const el = box.querySelector(`[data-net="${id}"]`); if (!el) return null; const r = el.getBoundingClientRect(); return { x: r.left - o.left + r.width / 2, y: r.top - o.top + r.height / 2, w: r.width / 2, h: r.height / 2 }; };
+  /* Where the way from a card's middle towards a point leaves the card. */
+  const edge = (c, x, y) => { const dx = x - c.x, dy = y - c.y, t = Math.min(c.w / (Math.abs(dx) || 1e-6), c.h / (Math.abs(dy) || 1e-6), 1); return { x: c.x + dx * t, y: c.y + dy * t }; };
+  const paths = [...pairs].map(([k, w]) => {
+    const a = at(k.split(">")[0]), b = at(k.split(">")[1]); if (!a || !b) return "";
+    const dx = b.x - a.x, dy = b.y - a.y, mx = a.x + dx / 2 - dy * 0.12, my = a.y + dy / 2 + dx * 0.12, s = edge(a, mx, my), e = edge(b, mx, my);
+    return `<path data-sig="${k}" d="M${s.x} ${s.y}Q${mx} ${my} ${e.x} ${e.y}" stroke-width="${Math.min(10, 0.5 + w)}"/><circle cx="${s.x}" cy="${s.y}" r="4"/><circle cx="${e.x}" cy="${e.y}" r="4"/>`;
+  }).join("");
+  box.insertAdjacentHTML("afterbegin", `<svg class="nlines" aria-hidden="true">${paths}</svg>`);
+}
+const chartLines = () => (layer === "signal" ? signalLines() : edges());
+
+/* ---- a small list of choices under what was tapped ---- */
+let pickEl = null;
+function closePick() { if (pickEl) { pickEl.remove(); pickEl = null; } }
+function openPick(anchor, label, html) {
+  closePick();
+  const el = pickEl = document.createElement("div");
+  el.className = "psrcl ppick"; el.setAttribute("role", "group"); el.setAttribute("aria-label", label); el.innerHTML = html;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), b = el.getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + "px";
+  el.style.top = (r.bottom + 4 + b.height > innerHeight ? Math.max(8, r.top - b.height - 4) : r.bottom + 4) + "px";
+  return el;
+}
+document.addEventListener("pointerdown", (e) => { if (pickEl && !pickEl.contains(e.target)) closePick(); }, true);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePick(); });
+document.addEventListener("scroll", closePick, { passive: true, capture: true });
+function pickConnection(anchor, id) {
+  const p = P.people.find((x) => x.id === id); if (!p) return;
+  openPick(anchor, "Connection", Object.entries(CONN).map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${p.connection === v}">${n}</button>`).join(""))
+    .addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { closePick(); set("people", id, { connection: b.dataset.v }); } });
+}
+function pickPhoto(anchor, id) {
+  const p = P.people.find((x) => x.id === id); if (!p) return;
+  const el = openPick(anchor, "Photo", `<label>${p.photo ? "Replace photo" : "Add photo"}<input type="file" accept="image/*" data-ppph="${id}"></label>${p.photo ? '<button type="button" data-rm>Remove photo</button>' : ""}`);
+  el.addEventListener("change", (e) => { photoChange(e); closePick(); });
+  el.addEventListener("click", (e) => { if (e.target.closest("[data-rm]")) { closePick(); set("people", id, { photo: null }); } });
 }
 /* Lines are drawn after layout, from where the cards actually landed. */
 function edges() {
@@ -601,8 +682,8 @@ function edges() {
     box.insertAdjacentHTML("afterbegin", `<svg class="oedges" width="${box.scrollWidth}" height="${box.scrollHeight}" aria-hidden="true">${paths.join("")}</svg>`);
   });
 }
-window.addEventListener("resize", () => { if (!shown()) return; syncTab(); if (view === "org") edges(); });
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shown() && view === "org") edges(); });
+window.addEventListener("resize", () => { if (!shown()) return; syncTab(); if (view === "org") chartLines(); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shown() && view === "org") chartLines(); });
 
 /* ---- the edit panel, for a node in the chart ---- */
 let panelCombo = null;
@@ -618,13 +699,13 @@ function renderPanel(force) {
   if (!force && a && el.contains(a) && /^(INPUT|SELECT)$/.test(a.tagName) && a.type !== "file") return;
   const under = new Set([p.id]); let grew = true;
   while (grew) { grew = false; P.people.forEach((x) => { if (x.reports_to != null && under.has(x.reports_to) && !under.has(x.id)) { under.add(x.id); grew = true; } }); }
-  const bosses = P.people.filter((x) => !under.has(x.id) && x.role_type !== "recruiter" && norm(x.company) === norm(p.company)).sort(bySort);
+  const bosses = P.people.filter((x) => !under.has(x.id) && inTree(x) && norm(x.company) === norm(p.company)).sort(bySort);
   const seg = (k, opts) => `<div class="seg" data-pseg="${k}">${opts.map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${p[k] === v}">${n}</button>`).join("")}</div>`;
   const txt = (k, n) => `<label class="pf"><span>${n}</span><input type="text" data-pf="${k}" value="${esc(p[k] || "")}"></label>`;
   el.innerHTML = `<h3>${esc(p.full_name || "Person")} <button data-pq="close">Close</button></h3>
     <div class="pf"><span>Photo</span><label class="pav-wrap" style="cursor:pointer;width:max-content">${avatar(p, "lg")}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label></div>
     ${txt("full_name", "Full name")}${txt("found_via", "Found via")}${txt("title", "Title")}${txt("company", "Company")}
-    <div class="pf"><span>Role</span>${seg("role_type", [["hm", "HM"], ["poster", "Poster"], ["recruiter", "Recruiter"]])}</div>
+    <div class="pf"><span>Role</span>${seg("role_type", [["hm", "HM"], ["poster", "Poster"], ["recruiter", "Recruiter"], ["signal", "Signal"]])}</div>
     <label class="pf"><span>Reports to</span><select data-pf="reports_to"><option value="">None</option>${bosses.map((b) => `<option value="${b.id}"${b.id === p.reports_to ? " selected" : ""}>${esc(b.full_name || "(no name)")}${b.title ? " · " + esc(b.title) : ""}</option>`).join("")}</select></label>
     <div class="pf"><span>Reporting line</span>${seg("reports_to_confidence", [["confirmed", "Confirmed"], ["inferred", "Inferred"]])}</div>
     ${txt("email", "Email")}
@@ -665,6 +746,9 @@ main.addEventListener("click", (ev) => {
   if (b) {
     const a = b.dataset.pp, id = +b.dataset.id;
     if (a === "view") { view = b.dataset.v; remember(); if (view === "table") closePanel(); draw(); }
+    else if (a === "layer") { layer = b.dataset.v; remember(); drawView(); }
+    else if (a === "conn") pickConnection(b, id);
+    else if (a === "ava") pickPhoto(b, id);
     else if (a === "filter") { filter = b.dataset.v; draw(); }
     else if (a === "cos") coOpen();
     else if (a === "cosclear") { pick = []; remember(); coLabel(); coList(); drawView(); }

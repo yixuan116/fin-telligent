@@ -15,11 +15,15 @@
  * Writes keep the modules' own rules for an agent: a field set by hand is
  * never overwritten, deletes are soft, and a deleted record is not made
  * again. Only what delete_item or delete_section removed can be restored.
+ * Sweet Spot's signals are not items: add_signal and delete_signal write
+ * them. A person's avatar is the photo the page shows: the same field and
+ * the same place in R2 as one put in by hand.
  * The version kept in mcp_versions is in another database than the row, so
  * it is written first, and taken back if the write does not happen.
  */
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
+import { roleIn, roleOut, liveSignals, SIGNAL_WEIGHT } from "../../pipeline/server/api.js";
 
 const PAGES = [
   { id: "targets", name: "🎯 Targets", type: "targets" },
@@ -53,7 +57,8 @@ const KINDS = {
     page: "sweet-spot", db: "PIPELINE_DB", table: "people", base: 6e15, needs: ["full_name"], label: (r) => r.full_name,
     refs: { reports_to: "person" },
     input: z.strictObject({
-      full_name: name, title: line(200), company: line(200), role_type: z.enum(["hm", "poster", "recruiter"]),
+      full_name: name, title: line(200), company: line(200), role_type: z.enum(["hm", "poster", "recruiter", "signal"]),
+      connection: z.enum(["1st", "follow", "none"]).nullable(), avatar: z.string().min(1).nullable(),
       reports_to: ref, reports_to_confidence: z.enum(["confirmed", "inferred"]),
       name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000)
     }).partial()
@@ -68,7 +73,7 @@ const KINDS = {
     input: z.strictObject({ title: name, s: z.string() }).partial()
   }
 };
-const SPAN = 1e15;
+const SPAN = 1e15, SIGNAL = 4e15;
 const idOut = (kind, rowId) => KINDS[kind].base + rowId;
 const locate = (itemId) => {
   const hit = Object.entries(KINDS).find(([, k]) => itemId > k.base && itemId < k.base + SPAN);
@@ -78,7 +83,7 @@ const locate = (itemId) => {
 /* The fixed sections: the field, and its values with the page's own words. */
 const FIXED = {
   targets: { kind: "role", field: "verdict", pre: "verdict:", names: { go: "冲 (go)", hold: "待定 (hold)", pass: "不冲 (pass)", "": "No verdict" } },
-  "sweet-spot": { kind: "person", field: "role_type", pre: "role:", names: { hm: "HM", poster: "Poster", recruiter: "Recruiter" } }
+  "sweet-spot": { kind: "person", field: "role_type", pre: "role:", names: { hm: "HM", poster: "Poster", recruiter: "Recruiter", signal: "Signal" } }
 };
 const TOPIC = /^topic:([1-9]\d{0,14})$/;
 const fixedIds = (f) => Object.keys(f.names).filter(Boolean).map((v) => f.pre + v);
@@ -98,11 +103,11 @@ const marks = (n, from = 1) => Array.from({ length: n }, (_, i) => "?" + (i + fr
 
 /** One live row, or null. A post of a deleted person, or a sheet of a
     deleted topic, is not live either, as on the pages. */
-function liveRow(env, user, kind, rowId) {
+async function liveRow(env, user, kind, rowId) {
   const db = env[KINDS[kind].db];
   if (kind === "post") return db.prepare("SELECT q.* FROM posts q JOIN people p ON p.id = q.person_id WHERE q.id = ?1 AND q.deleted_at IS NULL AND p.deleted_at IS NULL").bind(rowId).first();
   if (kind === "sheet") return db.prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND t.deleted_at IS NULL").bind(rowId, user).first();
-  return db.prepare(`SELECT * FROM ${KINDS[kind].table} WHERE id = ?1 AND deleted_at IS NULL`).bind(rowId).first();
+  return roleOut(await db.prepare(`SELECT * FROM ${KINDS[kind].table} WHERE id = ?1 AND deleted_at IS NULL`).bind(rowId).first());
 }
 async function needRow(env, user, itemId) {
   const at = locate(itemId), row = await liveRow(env, user, at.kind, at.rowId);
@@ -117,6 +122,34 @@ async function topicOf(env, user, sid, field) {
   return t;
 }
 
+/* The page's photo is the tools' avatar. */
+const asSent = (f) => (f === "photo" ? "avatar" : f);
+
+/* ---- avatars ---- */
+const AVATAR_BYTES = 100 * 1024;
+/** The image in a caller's base64, or why it cannot be used. */
+function avatarOf(v) {
+  const no = (why) => { throw new Refused("Invalid input: avatar: " + why); };
+  const b64 = v.replace(/^data:image\/(?:png|jpe?g);base64,/i, "").replace(/\s+/g, "");
+  if (b64.length > Math.ceil(AVATAR_BYTES / 3) * 4) no("must be 100 KB at most");
+  let bytes;
+  try { bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)); } catch { no("must be a base64 image"); }
+  if (bytes.length > AVATAR_BYTES) no("must be 100 KB at most");
+  const starts = (...sig) => sig.every((x, i) => bytes[i] === x);
+  if (starts(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return { bytes, ext: "png", type: "image/png" };
+  if (starts(0xff, 0xd8, 0xff)) return { bytes, ext: "jpg", type: "image/jpeg" };
+  return no("must be a PNG or JPG");
+}
+/* Beside the photos the page uploads, under the owner's own prefix. */
+async function storeAvatar(env, user, img) {
+  const key = `${user}/pipeline/${crypto.randomUUID()}.${img.ext}`;
+  await env.PHOTOS.put(key, img.bytes, { httpMetadata: { contentType: img.type } });
+  return key;
+}
+/* The address needs the app's own sign-in, as every photo there does. */
+const withAvatar = (item, row, origin) =>
+  !row.photo ? item : { ...item, avatar: /^https:\/\//.test(row.photo) ? row.photo : `${origin}/api/photo/${encodeURIComponent(row.photo)}` };
+
 /** A row as an item: its words only, with nothing that is empty. by_hand
     names the fields a person set, which no tool here changes. */
 function itemOf(kind, row) {
@@ -126,14 +159,14 @@ function itemOf(kind, row) {
   if (o.received_at) o.received_at = new Date(o.received_at).toISOString();
   if (kind === "person") { if (row.name_incomplete) o.name_incomplete = true; else delete o.name_incomplete; }
   const hand = Object.entries(sourcesOf(row)).filter(([, by]) => by === "manual").map(([f]) => f);
-  if (hand.length) o.by_hand = hand;
+  if (hand.length) o.by_hand = hand.map(asSent);
   return o;
 }
 
 /* ---- reading ---- */
 const laDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(ms));
 
-async function itemsOf(env, user, pageId) {
+async function itemsOf(env, user, pageId, origin) {
   if (pageId === "targets") {
     const { results } = await env.TARGETS_DB.prepare("SELECT * FROM roles WHERE deleted_at IS NULL ORDER BY COALESCE(received_at, created_at) DESC, id DESC").all();
     return results.map((r) => ({ at: r.received_at || r.created_at, item: itemOf("role", r) }));
@@ -149,7 +182,7 @@ async function itemsOf(env, user, pageId) {
     const by = (rows) => { const m = new Map(); for (const r of rows) m.set(r.person_id, [...(m.get(r.person_id) || []), r]); return m; };
     const q = by(posts), e = by(emails), v = by(values);
     return people.map((p) => ({ item: {
-      ...itemOf("person", p),
+      ...withAvatar(itemOf("person", roleOut(p)), p, origin),
       ...(q.has(p.id) ? { posts: q.get(p.id).map((x) => { const { person_id, ...rest } = itemOf("post", x); return rest; }) } : {}),
       ...(e.has(p.id) ? { emails: e.get(p.id).map((x) => ({ email: x.email, source: x.source })) } : {}),
       ...(v.has(p.id) ? { columns: v.get(p.id).map((x) => ({ name: x.name, value: x.value })) } : {})
@@ -166,11 +199,11 @@ async function itemsOf(env, user, pageId) {
   } }));
 }
 
-export async function getPage(env, user, { canvas_id, from, to, offset = 0, limit }) {
+export async function getPage(env, user, { canvas_id, from, to, offset = 0, limit }, origin) {
   const page = PAGES.find((p) => p.id === canvas_id);
   if ((from || to) && canvas_id !== "targets") throw new Refused("Invalid input: from: a date range is for the calendar and Targets only");
   if (from && to && from > to) throw new Refused("Invalid input: to: is before from");
-  let all = await itemsOf(env, user, canvas_id);
+  let all = await itemsOf(env, user, canvas_id, origin);
   if (from || to) all = all.filter(({ at }) => { const d = laDay(at); return (!from || d >= from) && (!to || d <= to); });
   const items = [];
   let size = 0;
@@ -182,7 +215,8 @@ export async function getPage(env, user, { canvas_id, from, to, offset = 0, limi
   const f = FIXED[canvas_id], next = offset + items.length;
   const sections = f ? Object.entries(f.names).map(([v, n]) => ({ id: f.pre + (v || "none"), name: n }))
     : (await liveTopics(env, user)).map((t) => ({ id: "topic:" + t.id, name: t.title }));
-  return { ...page, sections, total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items };
+  return { ...page, sections, total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items,
+    ...(canvas_id === "sweet-spot" ? { signals: (await liveSignals(env)).map(signalOut) } : {}) };
 }
 
 /* ---- writing ---- */
@@ -233,8 +267,8 @@ function twin(env, kind, v) {
 }
 
 /** Check every record first, then insert them in one batch. */
-async function insertAll(env, user, kind, list, where = () => "") {
-  const k = KINDS[kind], rows = [], seen = new Set();
+async function insertAll(env, user, kind, list, origin, where = () => "") {
+  const k = KINDS[kind], rows = [], seen = new Set(), images = new Map();
   for (const [i, raw] of list.entries()) {
     const at = where(i);
     let f;
@@ -247,22 +281,25 @@ async function insertAll(env, user, kind, list, where = () => "") {
       rows.push({ user_id: user, topic_id: topic.id, title: f.title });
       continue;
     }
-    const v = await resolveRefs(env, user, kind, f);
+    const { avatar, ...plain } = f, v = await resolveRefs(env, user, kind, plain);
+    if (avatar != null) images.set(rows.length, avatarOf(avatar));
     const key = k.needs.concat(kind === "person" ? ["company"] : []).map((x) => String(v[x] ?? "").toLowerCase()).join("\n");
     const same = await twin(env, kind, v);
     if (same && same.deleted_at) throw new Refused(`${at}that one was deleted before, so it is not made again; restore_item brings it back if it was deleted here (item_id ${idOut(kind, same.id)})`);
     if (same) throw new Refused(`${at}that one is already there (item_id ${idOut(kind, same.id)})`);
     if (seen.has(key)) throw new Refused(`${at}the same one is in this list twice`);
     seen.add(key);
-    rows.push({ ...v, field_sources: JSON.stringify(Object.fromEntries(Object.keys(v).map((x) => [x, "agent"]))) });
+    rows.push(v);
   }
+  for (const [i, img] of images) rows[i].photo = await storeAvatar(env, user, img);
+  if (kind !== "sheet") rows.forEach((v, i) => { rows[i] = { ...roleIn(v, true), field_sources: JSON.stringify(Object.fromEntries(Object.keys(v).map((x) => [x, "agent"]))) }; });
   const now = Date.now(), db = env[k.db];
   let made;
   try {
     made = (await db.batch(rows.map((r) => {
       const all = { ...r, created_at: now, updated_at: now }, cols = Object.keys(all);
       return db.prepare(`INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks(cols.length)}) RETURNING *`).bind(...Object.values(all));
-    }))).map((r) => r.results[0]);
+    }))).map((r) => roleOut(r.results[0]));
   } catch (e) {
     if (/UNIQUE/i.test(String(e && e.message))) throw new Refused("One of these is already there, so nothing was added.");
     throw e;
@@ -270,23 +307,23 @@ async function insertAll(env, user, kind, list, where = () => "") {
   /* A sheet's drawing has its place in R2 named by its id, as the module does. */
   if (kind === "sheet") await db.batch(made.map((r) => db.prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2").bind(`thought/${user}/${r.id}.json`, r.id)));
   await env.DB.batch(made.map((r) => logRow(env, user, now, "add", k.page, { item_id: idOut(kind, r.id), title: k.label(r) })));
-  return made.map((r) => itemOf(kind, r));
+  return made.map((r) => withAvatar(itemOf(kind, r), r, origin));
 }
 
-export async function addPageItem(env, user, { canvas_id, ...fields }) {
+export async function addPageItem(env, user, { canvas_id, ...fields }, origin) {
   const kind = canvas_id === "targets" ? "role" : canvas_id === "thought" ? "sheet" : "person_id" in fields ? "post" : "person";
-  const [item] = await insertAll(env, user, kind, [fields]);
+  const [item] = await insertAll(env, user, kind, [fields], origin);
   return answer("add", canvas_id, { item });
 }
 
-export async function addPageItems(env, user, { section_id, items }) {
+export async function addPageItems(env, user, { section_id, items }, origin) {
   const pageId = pageOfSection(section_id), f = FIXED[pageId], kind = f ? f.kind : "sheet";
   const given = f ? { [f.field]: fixedValue(f, section_id, "section_id") } : { s: section_id };
   if (!f) await topicOf(env, user, section_id, "section_id");
   if (!Array.isArray(items) || !items.length || items.length > 50) throw new Refused("Invalid input: items: send 1 to 50");
   const own = Object.keys(given)[0];
   if (items.some((x) => x && own in x)) throw new Refused(`Invalid input: items: the section comes from section_id, so an item has no ${own}`);
-  return answer("add", pageId, { items: await insertAll(env, user, kind, items.map((x) => ({ ...x, ...given })), (i) => `items.${i}.`) });
+  return answer("add", pageId, { items: await insertAll(env, user, kind, items.map((x) => ({ ...x, ...given })), origin, (i) => `items.${i}.`) });
 }
 
 function fixedValue(f, sid, field) {
@@ -294,7 +331,7 @@ function fixedValue(f, sid, field) {
   return sid.slice(f.pre.length);
 }
 
-async function changeRow(env, user, { kind, k, rowId, row }, f) {
+async function changeRow(env, user, { kind, k, rowId, row }, f, origin) {
   if (!Object.keys(f).length) throw new Refused("Invalid input: send at least one field to change");
   const now = Math.max(Date.now(), row.updated_at + 1), db = env[k.db];
   const log = { item_id: idOut(kind, rowId), title: k.label({ ...row, ...f }), before: row };
@@ -307,12 +344,15 @@ async function changeRow(env, user, { kind, k, rowId, row }, f) {
       .bind(v.title, v.topic_id, rowId, row.title, row.topic_id).first());
     return itemOf(kind, out);
   }
-  const v = await resolveRefs(env, user, kind, f, rowId), by = sourcesOf(row);
+  const { avatar, ...plain } = f, by = sourcesOf(row);
+  const v = await resolveRefs(env, user, kind, plain, rowId), img = avatar == null ? null : avatarOf(avatar);
+  /* Stands in for the new picture's key until nothing can refuse it. */
+  if (avatar !== undefined) v.photo = img ? "new" : null;
   for (const x of Object.keys(v)) if (v[x] === row[x]) delete v[x];
   const keys = Object.keys(v);
-  if (!keys.length) return itemOf(kind, row);
+  if (!keys.length) return withAvatar(itemOf(kind, row), row, origin);
   const hand = keys.filter((x) => by[x] === "manual");
-  if (hand.length) throw new Refused(`${hand.join(", ")}: set by hand in the app, so it is only changed there; nothing was changed`);
+  if (hand.length) throw new Refused(`${hand.map(asSent).join(", ")}: set by hand in the app, so it is only changed there; nothing was changed`);
   const blank = kind === "role" ? keys.filter((x) => empty(v[x]) && !empty(row[x])) : [];
   if (blank.length) throw new Refused(`${blank.join(", ")}: Targets keeps a value an agent would empty; nothing was changed`);
   if (kind === "role" && (v.company !== undefined || v.title !== undefined)) {
@@ -320,16 +360,17 @@ async function changeRow(env, user, { kind, k, rowId, row }, f) {
     if (other && other.id !== rowId) throw new Refused("Invalid input: title: another role has that company and title");
   }
   for (const x of keys) by[x] = "agent";
-  const n = keys.length;
+  if (img) v.photo = await storeAvatar(env, user, img);
+  const stored = roleIn(v), cols = Object.keys(stored), n = cols.length;
   const out = await logged(env, user, now, "update", k.page, log, () => db
-    .prepare(`UPDATE ${k.table} SET ${keys.map((x, i) => `${x} = ?${i + 1}`).join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} AND updated_at = ?${n + 4} AND deleted_at IS NULL RETURNING *`)
-    .bind(...keys.map((x) => v[x]), JSON.stringify(by), now, rowId, row.updated_at).first());
-  return itemOf(kind, out);
+    .prepare(`UPDATE ${k.table} SET ${cols.map((x, i) => `${x} = ?${i + 1}`).join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} AND updated_at = ?${n + 4} AND deleted_at IS NULL RETURNING *`)
+    .bind(...Object.values(stored), JSON.stringify(by), now, rowId, row.updated_at).first());
+  return withAvatar(itemOf(kind, roleOut(out)), out, origin);
 }
 
-export async function updatePageItem(env, user, { item_id, ...fields }) {
+export async function updatePageItem(env, user, { item_id, ...fields }, origin) {
   const hit = await needRow(env, user, item_id);
-  return answer("update", hit.k.page, { item: await changeRow(env, user, hit, check(hit.k.input, fields)) });
+  return answer("update", hit.k.page, { item: await changeRow(env, user, hit, check(hit.k.input, fields), origin) });
 }
 
 export async function movePageItem(env, user, { item_id, to_section_id, after_item_id }) {
@@ -373,6 +414,41 @@ export async function restorePageItem(env, user, { item_id }) {
     return (await db.batch(stmts))[0].meta.changes === 1;
   });
   return answer("restore", k.page, { item: itemOf(kind, await liveRow(env, user, kind, rowId)) });
+}
+
+/* ---- signals: who put whose post in the feed ---- */
+const signalOut = (s) => ({ id: SIGNAL + s.id, from_person_id: idOut("person", s.from_person_id), to_person_id: idOut("person", s.to_person_id),
+  kind: s.kind, date: s.date, ...(s.post_id != null ? { post_id: idOut("post", s.post_id) } : {}), weight: SIGNAL_WEIGHT[s.kind] });
+
+export async function addSignal(env, user, args) {
+  const f = check(z.strictObject({ from_person_id: ref.unwrap(), to_person_id: ref.unwrap(), kind: z.enum(Object.keys(SIGNAL_WEIGHT)), date: day.optional(), post_id: ref.unwrap().optional() }), args);
+  const rowOf = async (field, kind) => {
+    const at = locate(f[field]), row = at && at.kind === kind && await liveRow(env, user, kind, at.rowId);
+    if (!row) throw new Refused(`${field}: must be the id of a ${kind} in Sweet Spot, from get_canvas`);
+    return row;
+  };
+  const from = await rowOf("from_person_id", "person"), to = await rowOf("to_person_id", "person");
+  if (from.id === to.id) throw new Refused("to_person_id: a signal goes from one person to another");
+  const post = f.post_id === undefined ? null : await rowOf("post_id", "post"), db = env.PIPELINE_DB;
+  if (post && post.person_id !== to.id) throw new Refused("post_id: that post is not to_person_id's");
+  /* One person likes one post once; without a post there is no telling. */
+  const same = post && await db.prepare("SELECT id FROM signals WHERE from_person_id = ?1 AND post_id = ?2 AND kind = ?3 AND deleted_at IS NULL").bind(from.id, post.id, f.kind).first();
+  if (same) throw new Refused(`That signal is already there (signal_id ${SIGNAL + same.id})`);
+  const now = Date.now();
+  const row = await db.prepare("INSERT INTO signals (from_person_id, to_person_id, kind, date, post_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6) RETURNING *")
+    .bind(from.id, to.id, f.kind, f.date || laDay(now), post ? post.id : null, now).first();
+  await logRow(env, user, now, "add", "sweet-spot", { item_id: SIGNAL + row.id, title: `Signal: ${from.full_name} · ${f.kind} · ${to.full_name}` }).run();
+  return answer("add", "sweet-spot", { signal: signalOut(row) });
+}
+
+export async function deleteSignal(env, user, { signal_id }) {
+  const db = env.PIPELINE_DB, row = signal_id > SIGNAL && signal_id < SIGNAL + SPAN
+    && await db.prepare("SELECT * FROM signals WHERE id = ?1 AND deleted_at IS NULL").bind(signal_id - SIGNAL).first();
+  if (!row) throw new Refused("signal_id: no signal with that id");
+  const now = Date.now();
+  await logged(env, user, now, "delete", "sweet-spot", { item_id: signal_id, title: "Signal: " + row.kind, before: row }, async () =>
+    (await db.prepare("UPDATE signals SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL").bind(now, row.id).run()).meta.changes === 1);
+  return answer("delete", "sweet-spot", { signal: signalOut(row) });
 }
 
 /* ---- sections: topics, and the two pages whose sections are fixed ---- */

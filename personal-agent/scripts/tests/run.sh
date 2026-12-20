@@ -129,13 +129,15 @@ for t in thought-api-test thought-ui-test thought-list-test thought-pull-test th
 if wanted table-test || wanted targets-test; then (cd $T && node seed2.mjs >/dev/null 2>&1); d1 a-y-pipeline --file $RUN/recruiter-fix.sql; fi
 run table-test
 run found-test
+# Sweet Spot's second layer: its own people, taken out again at the end.
+run signal-test
 # Launch: the fixture state again.
 load_state; run launch-test
 # Links in page blocks: the fixture's Key Materials page.
 load_state; run link-test
 # Key Materials as a library: the fixture state, its page replaced by the suite.
 load_state; run materials-test
-# MCP: its thirteen tools, its log and its backup, from the fixture state.
+# MCP: its fifteen tools, its log and its backup, from the fixture state.
 load_state; run mcp-test
 # MCP on Targets, Sweet Spot and Train of Thought: its own rows in their
 # databases, taken out again at the end, because targets-test starts empty.

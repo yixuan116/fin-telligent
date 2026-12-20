@@ -185,3 +185,42 @@ body.pcr-drag{cursor:col-resize;user-select:none}
 .psrco{padding:6px 14px;color:var(--ink);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .psrco:hover,.psrco.on{background:color-mix(in srgb,var(--ink) 5%,transparent)}
 @media(max-width:760px){.pcop{width:min(260px,calc(100vw - 40px))}}
+
+
+/* ---- the connection tag, and the small list it opens ---- */
+.ctag{position:relative;background:var(--paper);flex:none}
+.ctag::after{content:"";position:absolute;inset:-8px -6px}   /* room for a finger */
+.ctag.c-1st{color:var(--blue);border-color:color-mix(in srgb,var(--blue) 35%,transparent)}
+.ctag.c-follow{color:var(--ink);border-color:var(--edge)}
+.ctag.unset{border-style:dashed}
+.pt td.pcx{cursor:default}
+.ppick{display:grid;min-width:120px}
+.ppick button,.ppick label{display:block;text-align:left;padding:9px 14px;min-height:38px;line-height:20px;color:var(--ink);cursor:pointer;white-space:nowrap}
+.ppick :is(button,label):hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}
+.ppick button[aria-pressed=true]{color:var(--blue)}
+.ppick input{position:absolute;width:1px;height:1px;opacity:0}
+
+/* ---- signal network: lines lie over the cards, see-through ---- */
+.nscroll{overflow-x:auto}
+.nnet{position:relative}
+.nlines{position:absolute;inset:0;width:100%;height:100%;z-index:3;pointer-events:none;overflow:hidden}
+.nlines path{fill:none;stroke:var(--blue);opacity:.35}
+.nlines circle{fill:var(--blue);opacity:.8}
+.ngrps{display:flex;flex-wrap:wrap;gap:22px;align-items:flex-start}
+.ngrp{border:1px solid var(--rule);border-radius:14px;background:var(--paper);padding:14px 18px 20px;max-width:min(100%,760px)}
+.ngrp h3{font:500 21px/1.2 var(--fd,"Cormorant Garamond"),serif;margin:0 0 14px}
+.ncs{display:flex;flex-wrap:wrap;gap:16px}
+.nc{position:relative;z-index:2;width:226px;display:grid;grid-template-columns:44px minmax(0,1fr);gap:6px 10px;align-items:start;padding:12px;border:1px solid var(--edge);border-radius:12px;background:var(--paper)}
+.nc.hit{border-color:var(--blue);box-shadow:0 0 0 2px color-mix(in srgb,var(--blue) 22%,transparent)}
+.nca{position:relative}
+.nca button{position:absolute;right:-5px;bottom:-5px;width:22px;height:22px;display:grid;place-items:center;border:1px solid var(--rule);border-radius:50%;background:var(--paper);color:var(--soft)}
+.nca button::after{content:"";position:absolute;inset:-7px}
+.nca button:hover{color:var(--blue);border-color:var(--blue)}
+.ncb{display:grid;gap:3px;text-align:left;min-height:44px;align-content:start}
+.ncb:hover .ocn{color:var(--blue)}
+.ncb .ocn{margin-top:0}
+.ncf{grid-column:1/-1;display:flex;align-items:center;gap:8px}
+.ncf .obadge{margin-top:0}
+.ncn{margin-left:auto;font-size:11px;color:var(--soft);white-space:nowrap}
+/* A phone keeps room for the lines: the network scrolls in its own area. */
+@media(max-width:760px){.nnet{width:640px}.ngrp{padding:12px 12px 16px}}

@@ -15,11 +15,14 @@
  *      match on full_name + company, posts on source_screenshot (or, with
  *      none, on person + hiring_for).
  * Deletes are soft: deleted_at is set and the row stays.
+ *
+ * Signals (who put whose post in my feed) are only read here; they are
+ * written through MCP (mcp/server/pages.js).
  */
 
 const PEOPLE = {
   full_name: "text", title: "text", company: "text",
-  role_type: ["hm", "poster", "recruiter"],
+  role_type: ["hm", "poster", "recruiter", "signal"], connection: "connection",
   photo: "textnull", reports_to: "ref",
   reports_to_confidence: ["confirmed", "inferred"],
   name_incomplete: "bool", email: "textnull", email_source: "textnull",
@@ -30,6 +33,20 @@ const POSTS = {
   link: "textnull", source_screenshot: "textnull"
 };
 const TABLES = { people: PEOPLE, posts: POSTS };
+const CONNECTIONS = ["1st", "follow", "none"];
+/* How much one signal counts, by kind; signals of the same pair add up. */
+export const SIGNAL_WEIGHT = { post: 3, repost: 2, comment: 1, like: 1 };
+
+/* role_type "signal" is stored as a flag beside the three the column's
+   CHECK allows (see migrations/0001-signals.sql). These two are the only
+   way between the stored row and the value everyone else sees. */
+export const roleOut = (row) => (row && row.is_signal ? { ...row, role_type: "signal" } : row);
+export function roleIn(v, isNew) {
+  if (!("role_type" in v)) return v;
+  const { role_type, ...rest } = v;
+  if (role_type !== "signal") return { ...v, is_signal: 0 };
+  return { ...rest, ...(isNew ? { role_type: "poster" } : {}), is_signal: 1 };
+}
 
 const db = (env) => env.PIPELINE_DB;
 
@@ -58,6 +75,9 @@ function clean(table, input) {
     } else if (kind === "date") {
       v = v == null || v === "" ? null : String(v).trim();
       if (v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Bad(`${k} must be YYYY-MM-DD`);
+    } else if (kind === "connection") {
+      v = v == null || v === "" ? null : v;
+      if (v !== null && !CONNECTIONS.includes(v)) throw new Bad(`${k} must be one of ${CONNECTIONS.join(", ")}`);
     } else if (kind === "ref") {
       v = v == null || v === "" ? null : Number(v);
       if (v !== null && !Number.isInteger(v)) throw new Bad(`${k} must be an id`);
@@ -68,13 +88,14 @@ function clean(table, input) {
 }
 
 const shape = (row) => row && {
-  ...row,
+  ...roleOut(row),
+  is_signal: undefined,
   name_incomplete: row.name_incomplete === undefined ? undefined : !!row.name_incomplete,
   field_sources: (() => { try { return JSON.parse(row.field_sources || "{}"); } catch { return {}; } })()
 };
 
-const getRow = (env, table, id) =>
-  db(env).prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(id).first();
+const getRow = async (env, table, id) =>
+  roleOut(await db(env).prepare(`SELECT * FROM ${table} WHERE id = ?1`).bind(id).first());
 
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -101,8 +122,9 @@ async function insert(env, table, v, by) {
   await checkRefs(env, table, null, v);
   const now = Date.now();
   const fs = Object.fromEntries(Object.keys(v).map((k) => [k, by]));
-  const cols = [...Object.keys(v), "field_sources", "created_at", "updated_at"];
-  const vals = [...Object.values(v), JSON.stringify(fs), now, now];
+  const stored = roleIn(v, true);
+  const cols = [...Object.keys(stored), "field_sources", "created_at", "updated_at"];
+  const vals = [...Object.values(stored), JSON.stringify(fs), now, now];
   const row = await db(env)
     .prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${cols.map((_, i) => "?" + (i + 1)).join(", ")}) RETURNING *`)
     .bind(...vals).first();
@@ -123,7 +145,9 @@ async function update(env, table, id, input, by) {
   const kept = [];
   for (const k of Object.keys(v)) {
     if (by !== "manual" && fs[k] === "manual") { delete v[k]; kept.push(k); continue; }
-    if (v[k] === row[k]) { delete v[k]; continue; }
+    /* A tag or a photo confirmed by hand is the user's, even unchanged. */
+    const claims = by === "manual" && fs[k] !== "manual" && (k === "connection" || k === "photo");
+    if (v[k] === row[k] && !claims) { delete v[k]; continue; }
     fs[k] = by;
   }
   /* A name typed by hand is a whole name. */
@@ -132,11 +156,12 @@ async function update(env, table, id, input, by) {
   }
   if (!Object.keys(v).length) return { status: 200, body: { row: shape(row), kept } };
   await checkRefs(env, table, id, v);
-  const sets = Object.keys(v).map((k, i) => `${k} = ?${i + 1}`);
-  const n = Object.keys(v).length;
+  const stored = roleIn(v);
+  const sets = Object.keys(stored).map((k, i) => `${k} = ?${i + 1}`);
+  const n = Object.keys(stored).length;
   const out = await db(env)
     .prepare(`UPDATE ${table} SET ${sets.join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} RETURNING *`)
-    .bind(...Object.values(v), JSON.stringify(fs), Date.now(), id).first();
+    .bind(...Object.values(stored), JSON.stringify(fs), Date.now(), id).first();
   return { status: 200, body: { row: shape(out), kept } };
 }
 
@@ -200,7 +225,14 @@ async function list(env) {
     db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
   ]);
   const emails = await db(env).prepare("SELECT e.id, e.person_id, e.email, e.source, e.created_by, e.created_at FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id").all();
-  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results };
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env) };
+}
+/** Live signals between two live people, each with its weight. */
+export async function liveSignals(env) {
+  const { results } = await db(env).prepare(`SELECT s.id, s.from_person_id, s.to_person_id, s.kind, s.date, s.post_id FROM signals s
+    JOIN people f ON f.id = s.from_person_id JOIN people t ON t.id = s.to_person_id
+    WHERE s.deleted_at IS NULL AND f.deleted_at IS NULL AND t.deleted_at IS NULL ORDER BY s.id`).all();
+  return results.map((s) => ({ ...s, weight: SIGNAL_WEIGHT[s.kind] }));
 }
 
 /* ---- work emails: any number per person, email + source, free text ----
@@ -369,16 +401,17 @@ export async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts, columns, values, emails] = await db(env).batch([
+  const [people, posts, columns, values, emails, signals] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
     db(env).prepare("SELECT * FROM posts ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id"),
-    db(env).prepare("SELECT * FROM person_emails ORDER BY id")
+    db(env).prepare("SELECT * FROM person_emails ORDER BY id"),
+    db(env).prepare("SELECT * FROM signals ORDER BY id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);

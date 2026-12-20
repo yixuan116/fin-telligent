@@ -1,5 +1,5 @@
 /**
- * MCP, server side: thirteen tools over the same saved state the page uses
+ * MCP, server side: fifteen tools over the same saved state the page uses
  * (personal-agent-db, states), so a change shows on every device at its
  * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here. Targets,
  * Sweet Spot and Train of Thought are not in that state but in databases of
@@ -422,8 +422,8 @@ function moveSection(env, { section_id, after_section_id }) {
 
 /* ---- which store a call is about ---- */
 /* Ids and section ids of pages.js never look like the state's own. */
-const either = (key, isPage, onPage, onState) => async (env, args) =>
-  isPage(args[key]) ? onPage(env, await ownerOf(env), args) : onState(env, args);
+const either = (key, isPage, onPage, onState) => async (env, args, origin) =>
+  isPage(args[key]) ? onPage(env, await ownerOf(env), args, origin) : onState(env, args);
 const byCanvas = (p, s) => either("canvas_id", pages.hasPage, p, s);
 const byItem = (p, s) => either("item_id", pages.hasItem, p, s);
 const bySection = (p, s) => either("section_id", pages.hasSection, p, s);
@@ -459,7 +459,9 @@ const ITEM_FIELDS = {
   applied_at: z.string().describe("Targets: the day applied, YYYY-MM-DD"),
   applied_match: z.string().describe("Targets: exact or maybe, how sure the application is this role's"),
   full_name: z.string().describe("Sweet Spot: the person's name"),
-  role_type: z.string().describe("Sweet Spot: hm, poster or recruiter"),
+  role_type: z.string().describe("Sweet Spot: hm, poster, recruiter or signal (someone whose like, comment or repost surfaces a post)"),
+  connection: z.string().nullable().describe("Sweet Spot: how I am connected to the person: 1st, follow or none; null is not set"),
+  avatar: z.string().max(140000).nullable().describe("Sweet Spot: the person's picture, a PNG or JPG as base64, 100 KB at most; null removes it. get_canvas gives its address"),
   reports_to: z.number().nullable().describe("Sweet Spot: the manager, another person's id; null removes it"),
   reports_to_confidence: z.string().describe("Sweet Spot: confirmed or inferred"),
   name_incomplete: z.boolean().describe("Sweet Spot: true while only part of the name is known"),
@@ -475,12 +477,12 @@ const sectionId = z.string().describe("The section's id, from get_canvas");
    there by name rather than being dropped on the way in. */
 const BLOCK = z.looseObject({ t: ITEM_FIELDS.t.optional(), text: ITEM_FIELDS.text.optional(), done: ITEM_FIELDS.done.optional() });
 
-function serverFor(env) {
+function serverFor(env, origin) {
   const server = new McpServer({ name: "ay-agent", version: "1.0.0" });
   const tool = (name, description, inputSchema, annotations, run) =>
     server.registerTool(name, { description, inputSchema, annotations: { openWorldHint: false, ...annotations } }, async (args) => {
       try {
-        return { content: [{ type: "text", text: JSON.stringify(await run(env, args)) }] };
+        return { content: [{ type: "text", text: JSON.stringify(await run(env, args, origin)) }] };
       } catch (e) {
         /* Only a refusal says why; anything else stays general. */
         return { isError: true, content: [{ type: "text", text: e instanceof Refused ? e.message : "Something went wrong. Read the canvas again before retrying." }] };
@@ -488,7 +490,7 @@ function serverFor(env) {
     });
   tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, blank for a page, targets for job roles, people for Sweet Spot, drawings for Train of Thought).",
     z.strictObject({}), { readOnlyHint: true }, listCanvases);
-  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next.",
+  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
     z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional(),
       offset: z.number().int().min(0).optional().describe("Targets, Sweet Spot, Train of Thought: how many items to skip"),
       limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
@@ -521,6 +523,14 @@ function serverFor(env) {
   tool("move_section", "Move one section of a page behind another.",
     z.strictObject({ section_id: sectionId, after_section_id: z.string().nullable().describe("The section it should follow; null puts it first") }),
     { destructiveHint: true }, bySection(pages.movePageSection, moveSection));
+  tool("add_signal", "Sweet Spot: record that one person put another's post in my feed. from is who liked, commented on, reposted or posted it; to is the post's author. Both must be people in Sweet Spot already; add_item adds one, with role_type signal if that is all they are.",
+    z.strictObject({
+      from_person_id: id.describe("Who surfaced the post, a person's id from get_canvas"), to_person_id: id.describe("The post's author, a person's id from get_canvas"),
+      kind: z.string().describe("post, repost, comment or like"), date: z.string().optional().describe("YYYY-MM-DD; today if left out"),
+      post_id: id.optional().describe("The post, if it is one under to_person_id in get_canvas")
+    }), { destructiveHint: false }, async (e, args) => pages.addSignal(e, await ownerOf(e), args));
+  tool("delete_signal", "Sweet Spot: delete one signal, by its id from get_canvas. add_signal records it again.",
+    z.strictObject({ signal_id: id.describe("The signal's id, from get_canvas") }), { destructiveHint: true }, async (e, args) => pages.deleteSignal(e, await ownerOf(e), args));
   return server;
 }
 
@@ -539,7 +549,7 @@ export async function mcp(request, env, url) {
   if (request.method !== "POST") return new Response(null, { status: 405, headers: { ...HEAD, allow: "POST" } });
   try {
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    await serverFor(env).connect(transport);
+    await serverFor(env, url.origin).connect(transport);
     const res = await transport.handleRequest(request);
     const out = new Response(res.body, res);
     out.headers.set("cache-control", "no-store");

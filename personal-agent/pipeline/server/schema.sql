@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS people (
   email                 TEXT,
   email_source          TEXT,
   found_via             TEXT,             -- where the person was found, free text
+  connection            TEXT CHECK (connection IN ('1st', 'follow', 'none')),   -- null: not set
+  is_signal             INTEGER NOT NULL DEFAULT 0,   -- 1: role_type reads as signal (see migrations/0001-signals.sql)
   field_sources         TEXT NOT NULL DEFAULT '{}',
   created_at            INTEGER NOT NULL,
   updated_at            INTEGER NOT NULL,
@@ -24,6 +26,7 @@ CREATE TABLE IF NOT EXISTS people (
 );
 -- Added later; on a database made before it:
 --   ALTER TABLE people ADD COLUMN found_via TEXT;
+-- connection, is_signal and the signals table: migrations/0001-signals.sql.
 CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -40,6 +43,19 @@ CREATE TABLE IF NOT EXISTS posts (
 );
 CREATE INDEX IF NOT EXISTS posts_person ON posts (person_id);
 CREATE INDEX IF NOT EXISTS posts_screenshot ON posts (source_screenshot);
+
+-- Who put whose post in my feed: from liked, commented on, reposted or
+-- posted it, to is the post's author. Weights are in api.js. Soft deletes.
+CREATE TABLE IF NOT EXISTS signals (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_person_id INTEGER NOT NULL REFERENCES people(id),
+  to_person_id   INTEGER NOT NULL REFERENCES people(id),
+  kind           TEXT NOT NULL CHECK (kind IN ('post', 'repost', 'comment', 'like')),
+  date           TEXT NOT NULL,           -- YYYY-MM-DD
+  post_id        INTEGER REFERENCES posts(id),
+  created_at     INTEGER NOT NULL,
+  deleted_at     INTEGER
+);
 
 -- Columns added by hand in the table: a name each, one value per person.
 -- Values count as manual (source); an agent write never replaces one.
