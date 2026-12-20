@@ -135,7 +135,7 @@ load_state; run launch-test
 load_state; run link-test
 # Key Materials as a library: the fixture state, its page replaced by the suite.
 load_state; run materials-test
-# MCP: its six tools, its log and its backup, from the fixture state.
+# MCP: its thirteen tools, its log and its backup, from the fixture state.
 load_state; run mcp-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test

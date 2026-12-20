@@ -1,4 +1,4 @@
-/* MCP: the secret, the six tools, writes that race a device, the log's
+/* MCP: the secret, its thirteen tools, writes that race a device, the log's
    gate, and the daily backup. Local server and fixture state only; the
    secret is the local one run.sh writes to .dev.vars. */
 import { launch } from "../cdp.mjs";
@@ -25,7 +25,7 @@ const ini=await rpc("initialize",{protocolVersion:"2025-06-18",capabilities:{},c
 check("initialize",ini.result?.serverInfo?.name==="ay-agent",ini);
 check("initialized notification accepted",(await post(URL_,{jsonrpc:"2.0",method:"notifications/initialized"})).status===202);
 const tl=await rpc("tools/list",{});
-check("exactly six tools",JSON.stringify(tl.result?.tools.map(t=>t.name))===JSON.stringify(["list_canvases","get_canvas","add_item","update_item","delete_item","restore_item"]),tl);
+check("exactly the thirteen tools",JSON.stringify(tl.result?.tools.map(t=>t.name))===JSON.stringify(["list_canvases","get_canvas","add_item","update_item","delete_item","restore_item","add_items","move_item","add_section","update_section","delete_section","restore_section","move_section"]),tl);
 check("list_canvases: id, name, type only",JSON.stringify((await tool("list_canvases")).v.canvases.map(c=>Object.keys(c).join()))===JSON.stringify(Array(3).fill("id,name,type")));
 const cal=(await tool("get_canvas",{canvas_id:"cal"})).v;
 check("get_canvas calendar, no settings or covers",cal.items.length===4&&Object.keys(cal).join()==="id,name,type,items",cal);
@@ -61,6 +61,89 @@ check("restore: same item, same place",!(await tool("restore_item",{item_id:tk.i
 check("restore twice refused",(await tool("restore_item",{item_id:tk.id})).err);
 const bl=(await tool("add_item",{canvas_id:KM,text:"MCP block",t:"todo"})).v.item;check("page block",bl.t==="todo"&&bl.done===false,bl);
 
+/* ---- a page's sections ---- */
+/* The app gives a page its first sections itself, so a tool is turned away
+   from a page kept as one list; the suite seeds them the way the app does. */
+check("no sections yet: add_section refused",(await tool("add_section",{canvas_id:KM,title:"Later"})).err);
+check("no sections yet: move_item to a section refused",(await tool("move_item",{item_id:bl.id,to_section_id:"k1"})).err);
+const s0=await state(),seeded=structuredClone(s0.state);
+seeded.secs={[KM]:[{id:"k1",name:"Basics"},{id:"k2",name:"Papers"}]};
+seeded.pages[KM]=seeded.pages[KM].map(b=>({...b,s:"k1"}));
+check("sections seeded",(await put(seeded,s0.updatedAt,s0.userId)).status===200);
+const secsOf=async()=>(await tool("get_canvas",{canvas_id:KM})).v.sections;
+const ids=async()=>(await secsOf()).map(x=>x.id).join();
+const page=async()=>(await state()).state.pages[KM];
+const textsIn=async sid=>(await page()).filter(b=>b.s===sid).map(b=>b.text).join("|");
+check("get_canvas names the sections",JSON.stringify(await secsOf())===JSON.stringify([{id:"k1",name:"Basics"},{id:"k2",name:"Papers"}]));
+
+const ns=(await tool("add_section",{canvas_id:KM,title:"  Trips \n  north ",after_section_id:"k1"})).v;
+const SID=ns.section&&ns.section.id;
+check("add_section: a new id, a name on one line, after the one named",/^s\d+$/.test(SID)&&ns.section.name==="Trips north"&&await ids()==="k1,"+SID+",k2",ns);
+check("add_section: last when none is named",(await tool("add_section",{canvas_id:KM,title:"Spare"})).v.section&&(await secsOf()).at(-1).name==="Spare");
+const SPARE=(await secsOf()).at(-1).id;
+for(const [n,a,f] of [["a name already there",{canvas_id:KM,title:"basics"},"name"],["an empty name",{canvas_id:KM,title:"   "},"title"],
+ ["41 characters",{canvas_id:KM,title:"x".repeat(41)},"title"],["an unknown after_section_id",{canvas_id:KM,title:"Nope",after_section_id:"zz"},"after_section_id"],
+ ["a page kept as one list",{canvas_id:"launch",title:"Nope"},"canvas_id"]])
+ {const r=await tool("add_section",a);check("add_section refused: "+n,r.err&&String(r.v).includes(f),r)}
+check("update_section renames",(await tool("update_section",{section_id:SID,title:"Trips"})).v.section.name==="Trips");
+check("update_section: a name already there is refused",(await tool("update_section",{section_id:SID,title:"papers"})).err);
+check("update_section: no such section",(await tool("update_section",{section_id:"zz",title:"x"})).err);
+
+/* add_items: several at once, in order, where add_item puts one */
+const many=(await tool("add_items",{section_id:SID,items:[{text:"Trip one"},{text:"Trip two",t:"todo"},{text:"Trip three"}]})).v;
+check("add_items: three blocks, in the order given",many.items?.length===3&&many.items.map(b=>b.text).join("|")==="Trip one|Trip two|Trip three"&&many.items[1].t==="todo"&&many.items[1].done===false,many);
+check("add_items: they sit in their section, in that order",await textsIn(SID)==="Trip one|Trip two|Trip three");
+check("add_items: one log row each",sql("SELECT count(*) n FROM mcp_versions WHERE title LIKE 'Trip %'")[0].n===3);
+for(const [n,a,f] of [["an item naming its own section",{section_id:SID,items:[{text:"x",s:"k1"}]},"section_id"],["one of them without text",{section_id:SID,items:[{text:"ok"},{t:"p"}]},"items.1"],
+ ["nothing to add",{section_id:SID,items:[]},"items"],["an unknown section",{section_id:"zz",items:[{text:"x"}]},"section_id"],["more than 50",{section_id:SID,items:Array(51).fill({text:"x"})},"items"]])
+ {const r=await tool("add_items",a);check("add_items refused: "+n,r.err&&String(r.v).includes(f),r)}
+check("add_items: those refusals wrote nothing",await textsIn(SID)==="Trip one|Trip two|Trip three");
+
+/* move_item: within a section, to another section, and on a task list */
+const [t1,t2,t3]=(await page()).filter(b=>b.s===SID);
+check("move_item: behind another block of the section",!(await tool("move_item",{item_id:t1.id,after_item_id:t3.id})).err&&await textsIn(SID)==="Trip two|Trip three|Trip one");
+check("move_item: to another section, at its top",(await tool("move_item",{item_id:t1.id,to_section_id:"k2"})).v.item.s==="k2"&&(await textsIn("k2")).startsWith("Trip one"));
+for(const [n,a,f] of [["behind an item of another section",{item_id:t2.id,to_section_id:SID,after_item_id:t1.id},"another section"],
+ ["behind itself",{item_id:t2.id,after_item_id:t2.id},"itself"],["an unknown section",{item_id:t2.id,to_section_id:"zz"},"to_section_id"],
+ ["an event",{item_id:2,after_item_id:3},"date order"],["an item that is not there",{item_id:t2.id,after_item_id:424242},"after_item_id"]])
+ {const r=await tool("move_item",a);check("move_item refused: "+n,r.err&&String(r.v).includes(f),r)}
+const tasks=async()=>(await state()).state.tasks.launch;
+const pick=(await tasks())[20];
+const moved=(await tool("move_item",{item_id:pick.id,to_section_id:"Ship"})).v.item;
+const nowT=await tasks();
+check("move_item: a task to another section, at its top",moved.group==="Ship"&&nowT.findIndex(t=>t.id===pick.id)===nowT.findIndex(t=>t.group==="Ship"),moved);
+check("move_item: a section a task list does not have yet is made at its end",
+ !(await tool("move_item",{item_id:pick.id,to_section_id:"Later"})).err&&(await tasks()).at(-1).id===pick.id);
+
+/* delete_section and restore_section */
+check("delete_section: one still holding something is refused",(await tool("delete_section",{section_id:SID})).err);
+for(const b of (await page()).filter(b=>b.s===SID)) await tool("move_item",{item_id:b.id,to_section_id:"k2"});
+check("delete_section",!(await tool("delete_section",{section_id:SID})).err&&await ids()==="k1,k2,"+SPARE);
+check("restore_section: in its place again",!(await tool("restore_section",{section_id:SID})).err&&await ids()==="k1,"+SID+",k2,"+SPARE);
+check("restore_section twice refused",(await tool("restore_section",{section_id:SID})).err);
+check("restore_section: one that was never deleted",(await tool("restore_section",{section_id:"zz"})).err);
+/* A line with nothing written on it goes with the section and comes back. */
+const sb=await state(),withBlank=structuredClone(sb.state);
+withBlank.pages[KM]=[...withBlank.pages[KM],{id:424243,t:"p",text:"",s:SID}];
+await put(withBlank,sb.updatedAt,sb.userId);
+check("delete_section takes a blank line with it",!(await tool("delete_section",{section_id:SID})).err&&!(await page()).some(b=>b.id===424243));
+check("restore_section brings it back",!(await tool("restore_section",{section_id:SID})).err&&(await page()).some(b=>b.id===424243&&b.s===SID));
+
+/* move_section */
+check("move_section: to the front",!(await tool("move_section",{section_id:SID,after_section_id:null})).err&&await ids()===SID+",k1,k2,"+SPARE);
+check("move_section: behind another",!(await tool("move_section",{section_id:SID,after_section_id:"k2"})).err&&await ids()==="k1,k2,"+SID+","+SPARE);
+check("move_section: behind itself refused",(await tool("move_section",{section_id:SID,after_section_id:SID})).err);
+check("move_section: an unknown section refused",(await tool("move_section",{section_id:SID,after_section_id:"zz"})).err);
+
+/* the last one stays, as on the page */
+for(const x of [SID,SPARE]) await tool("delete_section",{section_id:x});
+check("delete_section: the empty ones went, the others stayed",await ids()==="k1,k2"&&!(await page()).some(b=>b.id===424243));
+const sl=await state(),one=structuredClone(sl.state);
+one.secs={[KM]:[{id:"k1",name:"Basics"}]};
+await put(one,sl.updatedAt,sl.userId);
+const last=await tool("delete_section",{section_id:"k1"});
+check("delete_section: a page keeps its last section",await ids()==="k1"&&last.err&&String(last.v).includes("at least one"),last);
+
 /* several writers at once */
 const race=await Promise.all([1,2,3,4].map(i=>tool("add_item",{canvas_id:"launch",text:"race "+i})));
 const rs=(await state()).state.tasks.launch.filter(t=>/^race/.test(t.text)).length,rw=race.filter(r=>!r.err).length;
@@ -70,7 +153,8 @@ check("log rows match saved writes",sql("SELECT count(*) n FROM mcp_versions WHE
 const old=await state();await tool("add_item",{canvas_id:"cal",title:"while away",date:"2026-12-21"});
 check("stale device write gets 409",(await put(old.state,old.updatedAt,old.userId)).status===409);
 const end=await state();
-check("nothing else in the state changed",without(start.state,"events","tasks","pages")===without(end.state,"events","tasks","pages"));
+/* secs too: the sections above are the suite's own. */
+check("nothing else in the state changed",without(start.state,"events","tasks","pages","secs")===without(end.state,"events","tasks","pages","secs"));
 
 /* the log's gate */
 const lg=await get(A,"/api/mcp-log");

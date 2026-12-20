@@ -1,18 +1,19 @@
 /**
- * MCP, server side: six tools over the same saved state the page uses
+ * MCP, server side: thirteen tools over the same saved state the page uses
  * (personal-agent-db, states), so a change shows on every device at its
  * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here.
  *
  * The secret is the last part of the path, because a connector takes only
  * a URL. Nothing here logs, and no error carries the path.
  *
- * A write reads the state, changes one item, checks the whole item, and
- * saves only if nobody wrote in between (updated_at); otherwise it reads
- * again and repeats. The row in mcp_versions, which holds the item as it
- * was, is written in the same transaction: both happen or neither does.
+ * A write reads the state, changes what it was asked to, checks whatever
+ * it touched, and saves only if nobody wrote in between (updated_at);
+ * otherwise it reads again and repeats. The rows in mcp_versions, which
+ * hold what was there before, are written in the same transaction: all of
+ * them happen or none does.
  *
- * Reach: calendar events, tasks, and page blocks. Covers, daily items,
- * settings and the chat are never returned or changed.
+ * Reach: calendar events, tasks, page blocks, and a page's own sections.
+ * Covers, daily items, settings and the chat are never returned or changed.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -31,6 +32,9 @@ const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM, 24 h
 const webLink = z.string().max(2000).refine((v) => { try { return /^https?:$/.test(new URL(v).protocol); } catch { return false; } }, "must be an http or https address");
 const id = z.number().int().positive();
 const words = (max) => z.string().trim().min(1).max(max);
+const groupName = z.string().trim().max(60);
+/* A section's name is one line, as the page keeps it after a rename. */
+const secName = z.string().transform((v) => v.replace(/\s+/g, " ").trim()).pipe(words(40));
 
 /* What a caller may send, by kind of canvas. Anything else is refused by name. */
 const INPUT = {
@@ -39,7 +43,7 @@ const INPUT = {
     big: z.boolean(), link: webLink.or(z.literal("")), notes: z.string().max(4000)
   }).partial(),
   tasks: z.strictObject({
-    text: words(160), group: z.string().trim().max(60), done: z.boolean(), doneAt: day, agent: z.string(), star: z.boolean()
+    text: words(160), group: groupName, done: z.boolean(), doneAt: day, agent: z.string(), star: z.boolean()
   }).partial(),
   blank: z.strictObject({
     t: z.enum(["h", "p", "todo", "li"]), text: words(4000), s: z.string(), done: z.boolean()
@@ -92,6 +96,17 @@ const sectionsOf = (state, c) => {
   const s = c.type === "blank" && state.secs && state.secs[c.id];
   return Array.isArray(s) && s.length ? s : null;
 };
+const putSecs = (state, c, secs) => { state.secs = { ...(state.secs || {}), [c.id]: secs }; };
+/* The sections of a page kept as a library. The app gives a page its first
+   ones itself, and a page without any is an ordinary page, so a tool only
+   ever changes sections a page already has. */
+function libOf(state, c) {
+  const secs = sectionsOf(state, c);
+  if (!secs) throw new Refused(c.type === "blank"
+    ? "canvas_id: this page is kept as one list, not in sections"
+    : "canvas_id: only a page has sections");
+  return secs;
+}
 function find(state, itemId) {
   const hits = [];
   for (const c of state.canvases || []) {
@@ -103,6 +118,35 @@ function find(state, itemId) {
   return hits[0] || null;
 }
 const need = (hit) => { if (!hit) throw new Refused("item_id: no item with that id"); return hit; };
+function findSection(state, sectionId) {
+  for (const c of state.canvases || []) {
+    if (!c || c.type !== "blank") continue;
+    const secs = sectionsOf(state, c);
+    const at = secs ? secs.findIndex((s) => s && s.id === sectionId) : -1;
+    if (at >= 0) return { c, secs, at, sec: secs[at] };
+  }
+  return null;
+}
+const needSec = (hit) => { if (!hit) throw new Refused("section_id: no section with that id"); return hit; };
+/* A section as it is stored, for one coming back from mcp_versions. */
+const SECTION = z.looseObject({ id: z.string().min(1), name: words(40) });
+const sameName = (secs, name, self) => secs.some((s) =>
+  s && s.id !== self && String(s.name).replace(/\s+/g, " ").trim().toLowerCase() === name.toLowerCase());
+/* What stands for a section in a list of items: on a page the block's own
+   section (one whose section is gone sits under the first, as the page
+   draws it), on a task list the group's name. A calendar has neither. */
+const keyOf = (c, secs) => c.type === "tasks" ? (x) => String(x.group || "")
+  : secs ? (x) => (secs.some((s) => s && s.id === x.s) ? x.s : secs[0].id) : null;
+/* Where an item goes in its section: at the top of that section's run, as
+   the page's own capture puts it, or at the end when nothing is there yet. */
+const topOf = (list, key, target) => { const i = key ? list.findIndex((x) => key(x) === target) : 0; return i >= 0 ? i : list.length; };
+const filled = (b) => !!(b.photo || String(b.text || "").trim());
+/* The page's own kind of id, one no item in this state already has. */
+const freshId = (state, more = []) => {
+  let v;
+  do v = Date.now() * 1000 + Math.floor(Math.random() * 1000); while (find(state, v) || more.includes(v));
+  return v;
+};
 const titleOf = (x) => String(x.title || x.text || (x.t === "img" ? "Image" : "Untitled")).slice(0, 120);
 
 /* The fields laid over the item, by the page's own rules: an event has a
@@ -148,27 +192,36 @@ async function read(env) {
 }
 
 /* change(state, user) edits the state in hand and returns what it did:
-   {action, c, item, at, before}. It runs again on a fresh read whenever
-   another device wrote first. */
+   {action, c, item, at, before}, a section's {action, c, section, at,
+   before}, or an array of those when one call made several items. It runs
+   again on a fresh read whenever another device wrote first. */
 async function write(env, change) {
   for (let i = 0; i < TRIES; i++) {
     const { user, state, base } = await read(env);
-    const d = await change(state, user);
+    const out = await change(state, user);
+    const ds = Array.isArray(out) ? out : [out];
     const blob = JSON.stringify(state);
     if (blob.length > MAX_STATE_BYTES) throw new Refused("The saved state is full, so nothing was changed.");
     const now = Math.max(Date.now(), base + 1);
-    const [, saved] = await env.DB.batch([
-      env.DB.prepare(`INSERT INTO mcp_versions (user_id, at, action, canvas_id, canvas_name, item_id, title, position, record)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE EXISTS (SELECT 1 FROM states WHERE user_id = ?1 AND updated_at = ?10)`)
-        .bind(user, now, d.action, d.c.id, String(d.c.name || ""), d.item.id, titleOf(d.item), d.at, d.before ? JSON.stringify(d.before) : null, base),
+    const res = await env.DB.batch([
+      ...ds.map((d) => env.DB.prepare(`INSERT INTO mcp_versions (user_id, at, action, canvas_id, canvas_name, item_id, title, position, record, section_id)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 WHERE EXISTS (SELECT 1 FROM states WHERE user_id = ?1 AND updated_at = ?11)`)
+        .bind(user, now, d.action, d.c.id, String(d.c.name || ""), d.section ? 0 : d.item.id,
+          d.section ? "Section: " + d.section.name : titleOf(d.item), d.at,
+          d.before ? JSON.stringify(d.before) : null, d.section ? d.section.id : null, base)),
       env.DB.prepare("UPDATE states SET state = ?2, updated_at = ?3 WHERE user_id = ?1 AND updated_at = ?4").bind(user, blob, now, base)
     ]);
-    if (saved.meta.changes === 1) return { ok: true, action: d.action, canvas_id: d.c.id, item: d.item };
+    if (res[res.length - 1].meta.changes !== 1) continue;
+    const d = ds[0];
+    return {
+      ok: true, action: d.action, canvas_id: d.c.id,
+      ...(d.section ? { section: d.section } : Array.isArray(out) ? { items: ds.map((x) => x.item) } : { item: d.item })
+    };
   }
   throw new Refused("The page kept changing, so nothing was saved. Try again.");
 }
 
-/* ---- the six tools ---- */
+/* ---- the tools ---- */
 async function listCanvases(env) {
   const { state } = await read(env);
   return { canvases: (state.canvases || []).filter(Boolean).map((c) => ({ id: c.id, name: c.name, type: c.type })) };
@@ -191,19 +244,14 @@ function addItem(env, { canvas_id, ...fields }) {
     const c = canvasOf(state, canvas_id), f = check(INPUT[c.type], fields), list = listOf(state, c).slice();
     const missing = NEEDS[c.type].filter((k) => f[k] === undefined);
     if (missing.length) throw new Refused(`Invalid input: ${missing.join(", ")}: required`);
-    let newId;
-    do newId = Date.now() * 1000 + Math.floor(Math.random() * 1000); while (find(state, newId));
-    const secs = sectionsOf(state, c), first = secs && secs[0].id;
+    const newId = freshId(state);
+    const secs = sectionsOf(state, c);
     const blank = c.type === "calendar" ? { id: newId, date: "", time: null, tmode: "none", title: "", big: false }
       : c.type === "tasks" ? { id: newId, group: "", text: "", done: false }
-      : { id: newId, t: "p", text: "", ...(f.t === "todo" ? { done: false } : {}), ...(secs ? { s: first } : {}) };
+      : { id: newId, t: "p", text: "", ...(f.t === "todo" ? { done: false } : {}), ...(secs ? { s: secs[0].id } : {}) };
     const item = apply(state, c, blank, f);
     /* Into a library section at its top, as the page's own capture does. */
-    let at = list.length;
-    if (secs) {
-      const top = list.findIndex((b) => (secs.some((x) => x.id === b.s) ? b.s : first) === item.s);
-      if (top >= 0) at = top;
-    }
+    const at = secs ? topOf(list, keyOf(c, secs), item.s) : list.length;
     list.splice(at, 0, item);
     putList(state, c, list);
     return { action: "add", c, item, at };
@@ -246,6 +294,141 @@ function restoreItem(env, { item_id }) {
   });
 }
 
+/* Several blocks into one section of a page, in the order given, where
+   add_item would have put one. Each gets its own row in mcp_versions. */
+function addItems(env, { section_id, items }) {
+  return write(env, (state) => {
+    const { c, secs, sec } = needSec(findSection(state, section_id));
+    if (Array.isArray(items) && items.some((x) => x && typeof x === "object" && "s" in x))
+      throw new Refused("Invalid input: items: the section comes from section_id, so an item has no s");
+    const { items: fs } = check(z.strictObject({ items: z.array(INPUT.blank.omit({ s: true })).min(1).max(50) }), { items });
+    const list = listOf(state, c).slice(), made = [];
+    const at = topOf(list, keyOf(c, secs), sec.id);
+    fs.forEach((f, i) => {
+      const missing = NEEDS.blank.filter((k) => f[k] === undefined);
+      if (missing.length) throw new Refused(`Invalid input: items.${i}.${missing.join(", ")}: required`);
+      const blank = { id: freshId(state, made.map((m) => m.item.id)), t: "p", text: "", ...(f.t === "todo" ? { done: false } : {}), s: sec.id };
+      const item = apply(state, c, blank, f);
+      list.splice(at + i, 0, item);
+      made.push({ action: "add", c, item, at: at + i });
+    });
+    putList(state, c, list);
+    return made;
+  });
+}
+
+/* An item to another place in its section, or to another section of the
+   same canvas: on a page a section id, on a task list the group's name. */
+function moveItem(env, { item_id, to_section_id, after_item_id }) {
+  return write(env, (state) => {
+    const { c, at, item: before } = need(find(state, item_id));
+    if (c.type === "calendar") throw new Refused("item_id: the calendar stands in date order, so an event is moved by its date");
+    if (after_item_id === item_id) throw new Refused("after_item_id: an item cannot follow itself");
+    const secs = sectionsOf(state, c), key = keyOf(c, secs);
+    let item = before, target = key ? key(before) : null;
+    if (to_section_id !== undefined) {
+      if (!key) throw new Refused("to_section_id: this page is kept as one list, not in sections");
+      if (c.type === "tasks") target = check(z.strictObject({ to_section_id: groupName }), { to_section_id }).to_section_id;
+      else if (!secs.some((x) => x.id === to_section_id))
+        throw new Refused(`to_section_id: must be one of ${secs.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+      else target = to_section_id;
+      item = check(RECORD[c.type], c.type === "tasks" ? { ...before, group: target } : { ...before, s: target });
+    }
+    const list = listOf(state, c).slice();
+    list.splice(at, 1);
+    let to;
+    if (after_item_id !== undefined) {
+      const k = list.findIndex((x) => x && x.id === after_item_id);
+      if (k < 0) throw new Refused("after_item_id: no item with that id is on this canvas");
+      if (key && key(list[k]) !== target) throw new Refused("after_item_id: that item is in another section");
+      to = k + 1;
+    } else to = topOf(list, key, target);
+    list.splice(to, 0, item);
+    putList(state, c, list);
+    return { action: "update", c, item, at, before };
+  });
+}
+
+function addSection(env, { canvas_id, title, after_section_id }) {
+  return write(env, (state) => {
+    const c = canvasOf(state, canvas_id), secs = libOf(state, c).slice();
+    const { title: name } = check(z.strictObject({ title: secName }), { title });
+    if (sameName(secs, name)) throw new Refused("title: a section of this page already has that name");
+    let at = secs.length;
+    if (after_section_id !== undefined) {
+      const k = secs.findIndex((s) => s.id === after_section_id);
+      if (k < 0) throw new Refused("after_section_id: no section of this page has that id");
+      at = k + 1;
+    }
+    let sid;
+    do sid = "s" + freshId(state); while (secs.some((s) => s.id === sid));
+    const sec = { id: sid, name };
+    secs.splice(at, 0, sec);
+    putSecs(state, c, secs);
+    return { action: "add", c, section: sec, at };
+  });
+}
+
+function updateSection(env, { section_id, title }) {
+  return write(env, (state) => {
+    const { c, secs, at, sec } = needSec(findSection(state, section_id));
+    const { title: name } = check(z.strictObject({ title: secName }), { title });
+    if (sameName(secs, name, sec.id)) throw new Refused("title: a section of this page already has that name");
+    const next = secs.slice();
+    next[at] = { ...sec, name };
+    putSecs(state, c, next);
+    return { action: "update", c, section: next[at], at, before: sec };
+  });
+}
+
+/* As on the page: only a section with nothing written in it can go, and
+   never the last one. The blank lines standing in it go with it, and
+   restore_section brings both back. */
+function deleteSection(env, { section_id }) {
+  return write(env, (state) => {
+    const { c, secs, at, sec } = needSec(findSection(state, section_id));
+    if (secs.length < 2) throw new Refused("section_id: a page keeps at least one section");
+    const key = keyOf(c, secs), list = listOf(state, c);
+    const mine = list.filter((b) => key(b) === sec.id);
+    if (mine.some(filled)) throw new Refused("section_id: this section still holds items; move or delete them first");
+    putList(state, c, list.filter((b) => key(b) !== sec.id));
+    putSecs(state, c, secs.filter((s) => s.id !== sec.id));
+    return { action: "delete", c, section: sec, at, before: { section: sec, blocks: mine } };
+  });
+}
+
+function restoreSection(env, { section_id }) {
+  return write(env, async (state, user) => {
+    if (findSection(state, section_id)) throw new Refused("section_id: that section is not deleted");
+    const row = await env.DB
+      .prepare("SELECT canvas_id, position, record FROM mcp_versions WHERE user_id = ?1 AND section_id = ?2 AND action = 'delete' ORDER BY id DESC LIMIT 1")
+      .bind(user, section_id).first();
+    if (!row) throw new Refused("section_id: no section with that id was deleted here");
+    const c = canvasOf(state, row.canvas_id), secs = libOf(state, c).slice();
+    const saved = JSON.parse(row.record), sec = check(SECTION, saved.section);
+    secs.splice(Math.min(row.position, secs.length), 0, sec);
+    putSecs(state, c, secs);
+    const back = (saved.blocks || []).filter((b) => b && !find(state, b.id)).map((b) => check(RECORD.blank, { ...b, s: sec.id }));
+    if (back.length) putList(state, c, [...listOf(state, c), ...back]);
+    return { action: "restore", c, section: sec, at: row.position };
+  });
+}
+
+function moveSection(env, { section_id, after_section_id }) {
+  return write(env, (state) => {
+    const { c, secs, at, sec } = needSec(findSection(state, section_id));
+    if (after_section_id === section_id) throw new Refused("after_section_id: a section cannot follow itself");
+    if (after_section_id != null && !secs.some((s) => s.id === after_section_id))
+      throw new Refused("after_section_id: no section of this page has that id");
+    const next = secs.slice();
+    next.splice(at, 1);
+    /* null is the front; otherwise just behind the one named. */
+    next.splice(after_section_id == null ? 0 : next.findIndex((s) => s.id === after_section_id) + 1, 0, sec);
+    putSecs(state, c, next);
+    return { action: "update", c, section: sec, at, before: { section: sec, order: secs.map((s) => s.id) } };
+  });
+}
+
 /* ---- the protocol ---- */
 const ITEM_FIELDS = {
   title: z.string().describe("Calendar: the event's title, up to 120 characters"),
@@ -266,6 +449,10 @@ const ITEM_FIELDS = {
 };
 const fields = Object.fromEntries(Object.entries(ITEM_FIELDS).map(([k, v]) => [k, v.optional()]));
 const itemId = z.strictObject({ item_id: id.describe("The item's id, from get_canvas") });
+const sectionId = z.string().describe("The section's id, from get_canvas");
+/* Loose, so a field a page does not have reaches add_items and is refused
+   there by name rather than being dropped on the way in. */
+const BLOCK = z.looseObject({ t: ITEM_FIELDS.t.optional(), text: ITEM_FIELDS.text.optional(), done: ITEM_FIELDS.done.optional() });
 
 function serverFor(env) {
   const server = new McpServer({ name: "ay-agent", version: "1.0.0" });
@@ -288,6 +475,29 @@ function serverFor(env) {
     z.strictObject({ item_id: id, ...fields }), { destructiveHint: true }, updateItem);
   tool("delete_item", "Delete one item, by id. restore_item brings it back.", itemId, { destructiveHint: true }, deleteItem);
   tool("restore_item", "Bring back an item that delete_item removed, by its id.", itemId, { destructiveHint: false }, restoreItem);
+  tool("add_items", "Add several blocks to one section of a page at once, in the order given, at the top of that section. Up to 50, each needing text.",
+    z.strictObject({ section_id: sectionId, items: z.array(BLOCK).describe("The blocks to add, in the order they should read") }),
+    { destructiveHint: false }, addItems);
+  tool("move_item", "Move one item within its canvas: to another place in its section, to another section, or both. Not for the calendar, which stands in date order.",
+    z.strictObject({
+      item_id: id,
+      to_section_id: z.string().optional().describe("Where it should end up: on a page a section id, from get_canvas; on a task list the section heading, which may be a new one. Left out, it stays in the one it is in."),
+      after_item_id: id.optional().describe("The item it should follow, in that same section; left out it goes to the top of the section")
+    }), { destructiveHint: true }, moveItem);
+  tool("add_section", "Add a section to a page that is kept in sections, and answer with its new id. Names are one line, up to 40 characters, and no two sections of a page share one.",
+    z.strictObject({
+      canvas_id: z.string(), title: z.string().describe("The section's name"),
+      after_section_id: z.string().optional().describe("The section it should follow; left out it goes last")
+    }), { destructiveHint: false }, addSection);
+  tool("update_section", "Rename one section, by id.",
+    z.strictObject({ section_id: sectionId, title: z.string().describe("The new name") }), { destructiveHint: true }, updateSection);
+  tool("delete_section", "Delete one section, by id; restore_section brings it back. Only a section with nothing written in it can go, and never a page's last one, so move or delete its items first.",
+    z.strictObject({ section_id: sectionId }), { destructiveHint: true }, deleteSection);
+  tool("restore_section", "Bring back a section that delete_section removed, by its id.",
+    z.strictObject({ section_id: sectionId }), { destructiveHint: false }, restoreSection);
+  tool("move_section", "Move one section of a page behind another.",
+    z.strictObject({ section_id: sectionId, after_section_id: z.string().nullable().describe("The section it should follow; null puts it first") }),
+    { destructiveHint: true }, moveSection);
   return server;
 }
 
