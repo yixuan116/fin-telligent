@@ -22,7 +22,7 @@
 
 const PEOPLE = {
   full_name: "text", title: "text", company: "text",
-  role_type: ["hm", "poster", "recruiter", "signal"], connection: "connection",
+  role_type: "role", connection: "connection", tag_label: "label",
   photo: "textnull", reports_to: "ref",
   reports_to_confidence: ["confirmed", "inferred"],
   name_incomplete: "bool", email: "textnull", email_source: "textnull",
@@ -37,15 +37,29 @@ const CONNECTIONS = ["1st", "follow", "none"];
 /* How much one signal counts, by kind; signals of the same pair add up. */
 export const SIGNAL_WEIGHT = { post: 3, repost: 2, comment: 1, like: 1 };
 
-/* role_type "signal" is stored as a flag beside the three the column's
-   CHECK allows (see migrations/0001-signals.sql). These two are the only
-   way between the stored row and the value everyone else sees. */
-export const roleOut = (row) => (row && row.is_signal ? { ...row, role_type: "signal" } : row);
-export function roleIn(v, isNew) {
-  if (!("role_type" in v)) return v;
+/* A person's role: finance, recruiter, business, or "" for not known.
+   Posting, reposting and liking are actions (posts, signals), not roles.
+   The older values still arrive from callers and mean the same as before. */
+export const ROLES = ["finance", "recruiter", "business"];
+const OLD_ROLE = { hm: "finance", poster: "finance", signal: "" };
+export const roleOf = (v) => (v == null ? "" : v in OLD_ROLE ? OLD_ROLE[v] : v);
+
+/* The role is stored in its own column, role; role_type and is_signal
+   keep what they held before 0002, and legacy_role names it (see
+   migrations/0002-company-main-line.sql). These two are the only way
+   between the stored row and the role_type everyone else sees. A row the
+   migration has not reached yet reads from its old columns. */
+export function roleOut(row) {
+  if (!row) return row;
+  const legacy = row.legacy_role != null ? row.legacy_role : row.is_signal ? "signal" : row.role_type;
+  const role = row.legacy_role != null ? row.role || "" : roleOf(legacy === "signal" ? "signal" : legacy);
+  return { ...row, legacy_role: legacy, role, role_type: role };
+}
+/** The columns to write for these fields; before, the row as it stands, or null for a new one. */
+export function roleIn(v, before) {
+  if (!("role_type" in v)) return before ? v : { ...v, legacy_role: "" };
   const { role_type, ...rest } = v;
-  if (role_type !== "signal") return { ...v, is_signal: 0 };
-  return { ...rest, ...(isNew ? { role_type: "poster" } : {}), is_signal: 1 };
+  return { ...rest, role: role_type || null, legacy_role: before ? before.legacy_role : "" };
 }
 
 const db = (env) => env.PIPELINE_DB;
@@ -75,6 +89,12 @@ function clean(table, input) {
     } else if (kind === "date") {
       v = v == null || v === "" ? null : String(v).trim();
       if (v !== null && !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Bad(`${k} must be YYYY-MM-DD`);
+    } else if (kind === "role") {
+      v = roleOf(v === "" ? null : v);
+      if (v !== "" && !ROLES.includes(v)) throw new Bad(`${k} must be one of ${ROLES.join(", ")} or empty`);
+    } else if (kind === "label") {
+      v = v == null || String(v).trim() === "" ? null : String(v).replace(/\s+/g, " ").trim();
+      if (v !== null && v.length > 12) throw new Bad(`${k} must be 12 characters at most`);
     } else if (kind === "connection") {
       v = v == null || v === "" ? null : v;
       if (v !== null && !CONNECTIONS.includes(v)) throw new Bad(`${k} must be one of ${CONNECTIONS.join(", ")}`);
@@ -89,7 +109,7 @@ function clean(table, input) {
 
 const shape = (row) => row && {
   ...roleOut(row),
-  is_signal: undefined,
+  is_signal: undefined, role: undefined, legacy_role: undefined,
   name_incomplete: row.name_incomplete === undefined ? undefined : !!row.name_incomplete,
   field_sources: (() => { try { return JSON.parse(row.field_sources || "{}"); } catch { return {}; } })()
 };
@@ -122,7 +142,7 @@ async function insert(env, table, v, by) {
   await checkRefs(env, table, null, v);
   const now = Date.now();
   const fs = Object.fromEntries(Object.keys(v).map((k) => [k, by]));
-  const stored = roleIn(v, true);
+  const stored = table === "people" ? roleIn(v, null) : v;
   const cols = [...Object.keys(stored), "field_sources", "created_at", "updated_at"];
   const vals = [...Object.values(stored), JSON.stringify(fs), now, now];
   const row = await db(env)
@@ -156,7 +176,7 @@ async function update(env, table, id, input, by) {
   }
   if (!Object.keys(v).length) return { status: 200, body: { row: shape(row), kept } };
   await checkRefs(env, table, id, v);
-  const stored = roleIn(v);
+  const stored = table === "people" ? roleIn(v, row) : v;
   const sets = Object.keys(stored).map((k, i) => `${k} = ?${i + 1}`);
   const n = Object.keys(stored).length;
   const out = await db(env)
@@ -225,7 +245,12 @@ async function list(env) {
     db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
   ]);
   const emails = await db(env).prepare("SELECT e.id, e.person_id, e.email, e.source, e.created_by, e.created_at FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id").all();
-  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env) };
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env), companies: await companyList(env) };
+}
+/** Companies with facts of their own: {key, name, is_agency}. */
+export async function companyList(env) {
+  const { results } = await db(env).prepare("SELECT key, name, is_agency FROM companies ORDER BY key").all();
+  return results.map((c) => ({ ...c, is_agency: !!c.is_agency }));
 }
 /** Live signals between two live people, each with its weight. */
 export async function liveSignals(env) {
@@ -401,17 +426,18 @@ export async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts, columns, values, emails, signals] = await db(env).batch([
+  const [people, posts, columns, values, emails, signals, companies] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
     db(env).prepare("SELECT * FROM posts ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id"),
     db(env).prepare("SELECT * FROM person_emails ORDER BY id"),
-    db(env).prepare("SELECT * FROM signals ORDER BY id")
+    db(env).prepare("SELECT * FROM signals ORDER BY id"),
+    db(env).prepare("SELECT * FROM companies ORDER BY key")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results, companies: companies.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);

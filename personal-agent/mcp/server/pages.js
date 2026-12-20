@@ -8,9 +8,13 @@
  * an offset per table. The offsets stand above any id the page makes
  * (Date.now() * 1000), and inside what a number holds exactly.
  *
- * Sections: Train of Thought's topics; on the other two, the values of one
- * field the app fixes (a role's verdict, a person's role_type), so items
- * move between them but the sections themselves cannot change.
+ * Sections: Train of Thought's topics; on Targets, the values of a role's
+ * verdict, which the app fixes, so items move between them but the
+ * sections themselves cannot change. Sweet Spot's sections are its
+ * companies, newest post first: an item moves to one by its company, and a
+ * company's one fact, is_agency, is set on its section. Its role sections
+ * (role:finance and the older role:hm, role:poster, role:recruiter) are
+ * still taken by add_items and move_item, where they set role_type.
  *
  * Writes keep the modules' own rules for an agent: a field set by hand is
  * never overwritten, deletes are soft, and a deleted record is not made
@@ -23,7 +27,7 @@
  */
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
-import { roleIn, roleOut, liveSignals, SIGNAL_WEIGHT } from "../../pipeline/server/api.js";
+import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT } from "../../pipeline/server/api.js";
 
 const PAGES = [
   { id: "targets", name: "🎯 Targets", type: "targets" },
@@ -57,7 +61,8 @@ const KINDS = {
     page: "sweet-spot", db: "PIPELINE_DB", table: "people", base: 6e15, needs: ["full_name"], label: (r) => r.full_name,
     refs: { reports_to: "person" },
     input: z.strictObject({
-      full_name: name, title: line(200), company: line(200), role_type: z.enum(["hm", "poster", "recruiter", "signal"]),
+      full_name: name, title: line(200), company: line(200),
+      role_type: z.enum([...ROLES, "", "hm", "poster", "signal"]).nullable().transform(roleOf), tag_label: lineNull(12),
       connection: z.enum(["1st", "follow", "none"]).nullable(), avatar: z.string().min(1).nullable(),
       reports_to: ref, reports_to_confidence: z.enum(["confirmed", "inferred"]),
       name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000)
@@ -83,11 +88,17 @@ const locate = (itemId) => {
 /* The fixed sections: the field, and its values with the page's own words. */
 const FIXED = {
   targets: { kind: "role", field: "verdict", pre: "verdict:", names: { go: "冲 (go)", hold: "待定 (hold)", pass: "不冲 (pass)", "": "No verdict" } },
-  "sweet-spot": { kind: "person", field: "role_type", pre: "role:", names: { hm: "HM", poster: "Poster", recruiter: "Recruiter", signal: "Signal" } }
+  "sweet-spot": { kind: "person", field: "role_type", pre: "role:", names: { finance: "Finance", recruiter: "Recruiter", business: "Business", none: "No role" },
+    /* The roles before company became the main line, still taken. */
+    also: { hm: "finance", poster: "finance", signal: "none" } }
 };
+const COMPANY = "company:", NO_COMPANY = "company:none";
+const companyKey = (c) => String(c || "").trim().toLowerCase();
+const companyId = (c) => (companyKey(c) ? COMPANY + companyKey(c) : NO_COMPANY);
 const TOPIC = /^topic:([1-9]\d{0,14})$/;
-const fixedIds = (f) => Object.keys(f.names).filter(Boolean).map((v) => f.pre + v);
-const pageOfSection = (sid) => /^topic:/.test(sid) ? "thought" : Object.keys(FIXED).find((p) => sid.startsWith(FIXED[p].pre)) || null;
+const fixedIds = (f) => [...Object.keys(f.names), ...Object.keys(f.also || {})].filter(Boolean).map((v) => f.pre + v);
+const pageOfSection = (sid) => /^topic:/.test(sid) ? "thought" : sid.startsWith(COMPANY) ? "sweet-spot"
+  : Object.keys(FIXED).find((p) => sid.startsWith(FIXED[p].pre)) || null;
 
 export const pageList = () => PAGES.map((p) => ({ ...p }));
 export const hasPage = (canvasId) => PAGES.some((p) => p.id === canvasId);
@@ -107,7 +118,8 @@ async function liveRow(env, user, kind, rowId) {
   const db = env[KINDS[kind].db];
   if (kind === "post") return db.prepare("SELECT q.* FROM posts q JOIN people p ON p.id = q.person_id WHERE q.id = ?1 AND q.deleted_at IS NULL AND p.deleted_at IS NULL").bind(rowId).first();
   if (kind === "sheet") return db.prepare("SELECT p.* FROM pages p JOIN topics t ON t.id = p.topic_id WHERE p.id = ?1 AND p.user_id = ?2 AND p.deleted_at IS NULL AND t.deleted_at IS NULL").bind(rowId, user).first();
-  return roleOut(await db.prepare(`SELECT * FROM ${KINDS[kind].table} WHERE id = ?1 AND deleted_at IS NULL`).bind(rowId).first());
+  const row = await db.prepare(`SELECT * FROM ${KINDS[kind].table} WHERE id = ?1 AND deleted_at IS NULL`).bind(rowId).first();
+  return kind === "person" ? roleOut(row) : row;
 }
 async function needRow(env, user, itemId) {
   const at = locate(itemId), row = await liveRow(env, user, at.kind, at.rowId);
@@ -181,8 +193,8 @@ async function itemsOf(env, user, pageId, origin) {
     ])).map((r) => r.results);
     const by = (rows) => { const m = new Map(); for (const r of rows) m.set(r.person_id, [...(m.get(r.person_id) || []), r]); return m; };
     const q = by(posts), e = by(emails), v = by(values);
-    return people.map((p) => ({ item: {
-      ...withAvatar(itemOf("person", roleOut(p)), p, origin),
+    return byCompany(people, posts).map((p) => ({ item: {
+      ...withAvatar(itemOf("person", roleOut(p)), p, origin), s: companyId(p.company),
       ...(q.has(p.id) ? { posts: q.get(p.id).map((x) => { const { person_id, ...rest } = itemOf("post", x); return rest; }) } : {}),
       ...(e.has(p.id) ? { emails: e.get(p.id).map((x) => ({ email: x.email, source: x.source })) } : {}),
       ...(v.has(p.id) ? { columns: v.get(p.id).map((x) => ({ name: x.name, value: x.value })) } : {})
@@ -199,6 +211,34 @@ async function itemsOf(env, user, pageId, origin) {
   } }));
 }
 
+/** Latest post day of each person; "" when they have none. */
+function latestPosts(posts) {
+  const m = new Map();
+  for (const q of posts) if (q.post_date && q.post_date > (m.get(q.person_id) || "")) m.set(q.person_id, q.post_date);
+  return m;
+}
+/** People in their companies, as the page shows them: the company with
+    the newest post first, the people with no company last, and in each
+    company the person with the newest post first. */
+function byCompany(people, posts) {
+  const last = latestPosts(posts), of = (p) => last.get(p.id) || "", top = new Map();
+  for (const p of people) { const k = companyKey(p.company); if (of(p) > (top.get(k) || "")) top.set(k, of(p)); }
+  const rank = (p) => [companyKey(p.company) ? 0 : 1, top.get(companyKey(p.company)) || "", companyKey(p.company), of(p), p.id];
+  return [...people].sort((a, b) => {
+    const x = rank(a), y = rank(b);
+    return x[0] - y[0] || y[1].localeCompare(x[1]) || x[2].localeCompare(y[2]) || y[3].localeCompare(x[3]) || x[4] - y[4];
+  });
+}
+/** Sweet Spot's sections: its companies, in the order of their people. */
+async function companySections(env, items) {
+  const facts = new Map((await companyList(env)).map((c) => [c.key, c])), out = new Map();
+  for (const { item } of items) if (!out.has(item.s)) {
+    const k = item.s === NO_COMPANY ? "" : item.s.slice(COMPANY.length);
+    out.set(item.s, { id: item.s, name: k ? item.company : "Company TBD", ...(k ? { is_agency: !!(facts.get(k) || {}).is_agency } : {}) });
+  }
+  return [...out.values()];
+}
+
 export async function getPage(env, user, { canvas_id, from, to, offset = 0, limit }, origin) {
   const page = PAGES.find((p) => p.id === canvas_id);
   if ((from || to) && canvas_id !== "targets") throw new Refused("Invalid input: from: a date range is for the calendar and Targets only");
@@ -213,10 +253,12 @@ export async function getPage(env, user, { canvas_id, from, to, offset = 0, limi
     items.push(item);
   }
   const f = FIXED[canvas_id], next = offset + items.length;
-  const sections = f ? Object.entries(f.names).map(([v, n]) => ({ id: f.pre + (v || "none"), name: n }))
+  const people = canvas_id === "sweet-spot";
+  const fixed = f && Object.entries(f.names).map(([v, n]) => ({ id: f.pre + (v || "none"), name: n }));
+  const sections = people ? await companySections(env, all) : f ? fixed
     : (await liveTopics(env, user)).map((t) => ({ id: "topic:" + t.id, name: t.title }));
-  return { ...page, sections, total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items,
-    ...(canvas_id === "sweet-spot" ? { signals: (await liveSignals(env)).map(signalOut) } : {}) };
+  return { ...page, sections, ...(people ? { role_sections: fixed } : {}), total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items,
+    ...(people ? { signals: (await liveSignals(env)).map(signalOut) } : {}) };
 }
 
 /* ---- writing ---- */
@@ -292,14 +334,14 @@ async function insertAll(env, user, kind, list, origin, where = () => "") {
     rows.push(v);
   }
   for (const [i, img] of images) rows[i].photo = await storeAvatar(env, user, img);
-  if (kind !== "sheet") rows.forEach((v, i) => { rows[i] = { ...roleIn(v, true), field_sources: JSON.stringify(Object.fromEntries(Object.keys(v).map((x) => [x, "agent"]))) }; });
+  if (kind !== "sheet") rows.forEach((v, i) => { rows[i] = { ...(kind === "person" ? roleIn(v, null) : v), field_sources: JSON.stringify(Object.fromEntries(Object.keys(v).map((x) => [x, "agent"]))) }; });
   const now = Date.now(), db = env[k.db];
   let made;
   try {
     made = (await db.batch(rows.map((r) => {
       const all = { ...r, created_at: now, updated_at: now }, cols = Object.keys(all);
       return db.prepare(`INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks(cols.length)}) RETURNING *`).bind(...Object.values(all));
-    }))).map((r) => roleOut(r.results[0]));
+    }))).map((r) => (kind === "person" ? roleOut(r.results[0]) : r.results[0]));
   } catch (e) {
     if (/UNIQUE/i.test(String(e && e.message))) throw new Refused("One of these is already there, so nothing was added.");
     throw e;
@@ -318,7 +360,7 @@ export async function addPageItem(env, user, { canvas_id, ...fields }, origin) {
 
 export async function addPageItems(env, user, { section_id, items }, origin) {
   const pageId = pageOfSection(section_id), f = FIXED[pageId], kind = f ? f.kind : "sheet";
-  const given = f ? { [f.field]: fixedValue(f, section_id, "section_id") } : { s: section_id };
+  const given = f ? await sectionValue(env, f, section_id, "section_id") : { s: section_id };
   if (!f) await topicOf(env, user, section_id, "section_id");
   if (!Array.isArray(items) || !items.length || items.length > 50) throw new Refused("Invalid input: items: send 1 to 50");
   const own = Object.keys(given)[0];
@@ -327,8 +369,17 @@ export async function addPageItems(env, user, { section_id, items }, origin) {
 }
 
 function fixedValue(f, sid, field) {
-  if (!fixedIds(f).includes(sid)) throw new Refused(`${field}: must be one of ${fixedIds(f).join(", ")}`);
-  return sid.slice(f.pre.length);
+  if (!fixedIds(f).includes(sid)) throw new Refused(`${field}: must be one of ${fixedIds(f).join(", ")}${f.kind === "person" ? ", or a company's section id from get_canvas" : ""}`);
+  const v = sid.slice(f.pre.length), to = (f.also || {})[v] || v;
+  return to === "none" ? "" : to;
+}
+/** The field a section sets: a role, or on Sweet Spot a company. */
+async function sectionValue(env, f, sid, field) {
+  if (f.kind !== "person" || !sid.startsWith(COMPANY)) return { [f.field]: fixedValue(f, sid, field) };
+  if (sid === NO_COMPANY) return { company: "" };
+  const hit = await env.PIPELINE_DB.prepare("SELECT company FROM people WHERE lower(trim(company)) = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1").bind(sid.slice(COMPANY.length)).first();
+  if (!hit) throw new Refused(`${field}: no company has that section id; add_item or update_item with company puts someone in a new one`);
+  return { company: hit.company.trim() };
 }
 
 async function changeRow(env, user, { kind, k, rowId, row }, f, origin) {
@@ -361,11 +412,11 @@ async function changeRow(env, user, { kind, k, rowId, row }, f, origin) {
   }
   for (const x of keys) by[x] = "agent";
   if (img) v.photo = await storeAvatar(env, user, img);
-  const stored = roleIn(v), cols = Object.keys(stored), n = cols.length;
+  const stored = kind === "person" ? roleIn(v, row) : v, cols = Object.keys(stored), n = cols.length;
   const out = await logged(env, user, now, "update", k.page, log, () => db
     .prepare(`UPDATE ${k.table} SET ${cols.map((x, i) => `${x} = ?${i + 1}`).join(", ")}, field_sources = ?${n + 1}, updated_at = ?${n + 2} WHERE id = ?${n + 3} AND updated_at = ?${n + 4} AND deleted_at IS NULL RETURNING *`)
     .bind(...Object.values(stored), JSON.stringify(by), now, rowId, row.updated_at).first());
-  return withAvatar(itemOf(kind, roleOut(out)), out, origin);
+  return withAvatar(itemOf(kind, kind === "person" ? roleOut(out) : out), out, origin);
 }
 
 export async function updatePageItem(env, user, { item_id, ...fields }, origin) {
@@ -378,7 +429,7 @@ export async function movePageItem(env, user, { item_id, to_section_id, after_it
   if (after_item_id !== undefined) throw new Refused("after_item_id: this page keeps its own order, so an item can only move to another section");
   if (hit.kind === "post") throw new Refused("item_id: a post stands under its person; update_item with person_id moves it");
   if (to_section_id === undefined) throw new Refused("to_section_id: required on this page");
-  const change = f ? { [f.field]: fixedValue(f, to_section_id, "to_section_id") } : { s: to_section_id };
+  const change = f ? await sectionValue(env, f, to_section_id, "to_section_id") : { s: to_section_id };
   return answer("update", hit.k.page, { item: await changeRow(env, user, hit, change) });
 }
 
@@ -454,6 +505,7 @@ export async function deleteSignal(env, user, { signal_id }) {
 /* ---- sections: topics, and the two pages whose sections are fixed ---- */
 function onlyTopics(pageId) {
   const f = FIXED[pageId];
+  if (pageId === "sweet-spot") throw new Refused("Sweet Spot's sections are its companies: one comes with the first person given that company, and goes with the last. update_section sets a company's is_agency; move_item puts a person in another company");
   if (f) throw new Refused(`${pageName(pageId)} has fixed sections, the values of ${f.field}: they cannot be added, renamed, moved or deleted. move_item puts an item in another one`);
 }
 const topicOut = (t) => ({ id: "topic:" + t.id, name: t.title });
@@ -471,8 +523,30 @@ export async function addPageSection(env, user, { canvas_id, title, after_sectio
   return answer("add", canvas_id, { section: topicOut(row) });
 }
 
-export async function updatePageSection(env, user, { section_id, title }) {
+/* A company's section holds one fact of its own: is_agency, a search or
+   staffing firm. Its name is its people's company, so it is not renamed. */
+async function updateCompany(env, user, { section_id, title, is_agency }) {
+  if (title !== undefined) throw new Refused("title: a company's section is named by its people's company; update_item with company moves a person to another");
+  if (typeof is_agency !== "boolean") throw new Refused("is_agency: required, true or false, on a company's section");
+  if (section_id === NO_COMPANY) throw new Refused("section_id: Company TBD is not a company");
+  const db = env.PIPELINE_DB, key = section_id.slice(COMPANY.length);
+  const hit = await db.prepare("SELECT company FROM people WHERE lower(trim(company)) = ?1 AND deleted_at IS NULL ORDER BY id LIMIT 1").bind(key).first();
+  if (!hit) throw new Refused("section_id: no company has that section id");
+  const before = await db.prepare("SELECT * FROM companies WHERE key = ?1").bind(key).first();
+  const section = { id: section_id, name: hit.company.trim(), is_agency };
+  if (before && !!before.is_agency === is_agency) return answer("update", "sweet-spot", { section });
+  const now = Math.max(Date.now(), before ? before.updated_at + 1 : 0);
+  await logged(env, user, now, "update", "sweet-spot", { section_id, title: "Section: " + section.name, before }, async () =>
+    (await db.prepare(`INSERT INTO companies (key, name, is_agency, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
+      ON CONFLICT (key) DO UPDATE SET name = ?2, is_agency = ?3, updated_at = ?4 WHERE updated_at = ?5`)
+      .bind(key, section.name, is_agency ? 1 : 0, now, before ? before.updated_at : -1).run()).meta.changes === 1);
+  return answer("update", "sweet-spot", { section });
+}
+
+export async function updatePageSection(env, user, { section_id, title, is_agency }) {
   const pageId = pageOfSection(section_id);
+  if (section_id.startsWith(COMPANY)) return updateCompany(env, user, { section_id, title, is_agency });
+  if (is_agency !== undefined) throw new Refused("is_agency: only a company's section in Sweet Spot has it");
   onlyTopics(pageId);
   const row = await topicOf(env, user, section_id, "section_id"), { title: t } = check(z.strictObject({ title: secName }), { title });
   noTwin(await liveTopics(env, user), t, row.id);

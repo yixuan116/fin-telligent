@@ -15,7 +15,7 @@ try{
  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));window.confirm=()=>true;true`);
  if(!(await ev(p,`!!document.querySelector('[data-pipe][aria-selected=true]')`))){await ev(p,`document.querySelector('[data-pipe]').click();true`);await wait(1200)}
  if(await ev(p,`!!document.querySelector(".otrees")`)){await ev(p,`document.querySelector("[data-pp=view][data-v=table]").click();true`);await wait(500)}
- check("display: recruiter title shown once",await ev(p,`[...document.querySelectorAll('#pipe-canvas .pt td')].some(td=>td.textContent==='Recruiter · Talent Lead')&&![...document.querySelectorAll('#pipe-canvas .pt td')].some(td=>td.textContent.startsWith('Recruiter · Recruiter · Talent'))`));
+ check("display: recruiter title alone, the role a tag",await ev(p,`[...document.querySelectorAll('#pipe-canvas .pt td')].some(td=>td.textContent==='Talent Lead'&&td.closest('tr').querySelector('.rtag').textContent==='Recruiter')&&![...document.querySelectorAll('#pipe-canvas .pt td')].some(td=>td.textContent.startsWith('Recruiter · Recruiter · Talent'))`));
  // 1. sticky header
  const st=await ev(p,`(()=>{const c=document.querySelector('#pipe-canvas');c.scrollTop=900;return new Promise(r=>requestAnimationFrame(()=>{const th=document.querySelector('#pipe-canvas .pt thead th[data-ck=title]');const tr=th.getBoundingClientRect(),cr=c.getBoundingClientRect();const hit=document.elementFromPoint(tr.left+tr.width/2,tr.top+tr.height/2);r({scrolled:c.scrollTop,thTop:Math.round(tr.top),canvasTop:Math.round(cr.top),bg:getComputedStyle(th).backgroundColor,bodyBg:getComputedStyle(document.body).backgroundColor,hit:hit&&hit.closest('th')?'th':(hit&&hit.tagName)})}))})()`);
  {const bb=await ev(p,`document.querySelector(".ppbar").getBoundingClientRect().bottom`);check("sticky: header pinned right under the bar while scrolled",st.scrolled>500&&Math.abs(st.thTop-bb)<=1,{st,bb});}
@@ -29,7 +29,7 @@ try{
  const w1=await w('title');check("resize: drag wider",Math.abs(w1-(w0+120))<=4,{w0,w1});
  const g2=await p.at('.pcr[data-ck=title]');await p.drag(g2,{x:g2.x-1000,y:g2.y});await wait(300);
  check("resize: minimum 80px",await w('title')===80,await w('title'));
- check("resize: narrow column cuts text with an ellipsis, row height unchanged",await ev(p,`(()=>{const td=[...document.querySelectorAll('#pipe-canvas td[data-pe$=":title"]')].find(t=>t.textContent.length>14);const v=td&&td.querySelector('.pev');return td&&td.getBoundingClientRect().width<=81&&v.scrollWidth>v.clientWidth&&getComputedStyle(v).textOverflow==='ellipsis'&&Math.round(td.getBoundingClientRect().height)===Math.round(document.querySelector('.pt tbody tr').getBoundingClientRect().height)})()`));
+ check("resize: narrow column cuts text with an ellipsis, row height unchanged",await ev(p,`(()=>{const td=[...document.querySelectorAll('#pipe-canvas td[data-pe$=":title"]')].find(t=>t.textContent.length>14);const v=td&&td.querySelector('.pev');return td&&td.getBoundingClientRect().width<=81&&v.scrollWidth>v.clientWidth&&getComputedStyle(v).textOverflow==='ellipsis'&&Math.round(td.getBoundingClientRect().height)===Math.round(document.querySelector('.pt tbody tr[data-row]').getBoundingClientRect().height)})()`));
  await p.goto(`${B}/`);await wait(1800);
  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
  check("resize: width remembered after reload",await w('title')===80,await w('title'));

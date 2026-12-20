@@ -18,13 +18,14 @@ try{
  if(await ev(p,`!!document.querySelector('.otrees')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(400);}
  // 1. order
  let n=await names(p);
- check("newest default: Sam (Dec 3) first, Jo (Nov 20) next",n[0]==="Sam Ortiz"&&n[1]==="Jo Wu",n);
- check("no-date people last",n.indexOf("Lee M.")>n.indexOf("Jo Wu")&&n.indexOf("Dana Lee")>n.indexOf("Jo Wu"),n);
- check("toggle shows Newest pressed",await ev(p,`document.querySelector('[data-pp=order][data-v=newest]').getAttribute('aria-pressed')==='true'&&!!document.querySelector('.ptools [data-pp=filter]')`));
+ const groups=()=>ev(p,`[...document.querySelectorAll('.pt tr.pgrp')].map(t=>t.dataset.co)`);
+ check("newest default: Acme (Sam, Dec 3) first, Globex (Jo, Nov 20) next",n[0]==="Sam Ortiz"&&(await groups()).slice(0,2).join()==="acme,globex",{n,g:await groups()});
+ check("no-date people last in their company",n.indexOf("Lee M.")>n.indexOf("Jo Wu")&&n.indexOf("Dana Lee")>n.indexOf("Sam Ortiz"),n);
+ check("toggle shows Newest pressed",await ev(p,`document.querySelector('[data-pp=order][data-v=newest]').getAttribute('aria-pressed')==='true'&&!!document.querySelector('.pt thead [data-pp=filt]')`));
  check("own posts newest first",await ev(p,`(()=>{const t=[...document.querySelectorAll('.pt [data-pe$=":hiring_for"] .pev')].map(x=>x.textContent);return t.indexOf('FP&A Manager')>-1&&t.indexOf('FP&A Manager')<t.indexOf('Senior FP&A Analyst II')})()`));
  await p.clickOn('[data-pp=order][data-v=oldest]');await wait(300);
  n=await names(p);
- check("oldest: Jo first, Sam second, no-date still last",n[0]==="Jo Wu"&&n[1]==="Sam Ortiz"&&n.indexOf("Lee M.")>1,n);
+ check("oldest: Globex (Jo) first, then Acme (Sam), no-date still last in each",n[0]==="Jo Wu"&&n.indexOf("Lee M.")===1&&n[2]==="Sam Ortiz"&&n.indexOf("Dana Lee")>2,n);
  await p.goto(`${B}/`);await wait(1600);await ev(p,errs);
  check("order remembered after reload",(await names(p))[0]==="Jo Wu"&&await ev(p,`localStorage.getItem('shsf-pipe-order')==='oldest'`));
  await p.clickOn('[data-pp=order][data-v=newest]');await wait(300);
@@ -60,7 +61,7 @@ try{
  const before=d.people.length;
  await p.clickOn(`[data-pp=boss][data-id="${ana.id}"]`);await wait(1000);
  d=await data(p);let nb=d.people.find(x=>x.id===Math.max(...d.people.map(y=>y.id)));let a2=d.people.find(x=>x.id===ana.id);
- check("+ Boss creates person in same company, hm, manual",d.people.length===before+1&&nb.company==="Acme"&&nb.role_type==="hm"&&nb.field_sources.company==="manual",nb);
+ check("+ Boss creates person in same company, finance, manual",d.people.length===before+1&&nb.company==="Acme"&&nb.role_type==="finance"&&nb.field_sources.company==="manual",nb);
  check("+ Boss: card now reports to new person, who takes the old boss",a2.reports_to===nb.id&&a2.field_sources.reports_to==="manual"&&nb.reports_to===sam.id,{a2,nb});
  check("+ Boss opens panel on new person, name focused",await ev(p,`!!document.querySelector('#pppanel.open')&&document.activeElement===document.querySelector('#pppanel [data-pf=full_name]')`));
  await ev(p,`(()=>{const i=document.querySelector('#pppanel [data-pf=full_name]');i.value='Boss Added';i.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);await wait(800);
@@ -70,7 +71,7 @@ try{
  const jo=d.people.find(x=>x.full_name==="Jo Wu");
  await p.clickOn(`[data-pp=peer][data-id="${jo.id}"]`);await wait(1000);
  d=await data(p);let np=d.people.find(x=>x.id===Math.max(...d.people.map(y=>y.id)));
- check("+ Peer: same company, no boss, hm",np.company==="Globex"&&np.reports_to==null&&np.role_type==="hm"&&d.people.find(x=>x.id===jo.id).reports_to==null,np);
+ check("+ Peer: same company, no boss, finance",np.company==="Globex"&&np.reports_to==null&&np.role_type==="finance"&&d.people.find(x=>x.id===jo.id).reports_to==null,np);
  check("+ Peer opens panel",await ev(p,`!!document.querySelector('#pppanel.open')&&document.activeElement===document.querySelector('#pppanel [data-pf=full_name]')`));
  await p.clickOn('#pppanel [data-pq=close]');await wait(300);
  // + Peer on Ana -> same boss

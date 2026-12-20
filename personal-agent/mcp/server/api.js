@@ -459,7 +459,8 @@ const ITEM_FIELDS = {
   applied_at: z.string().describe("Targets: the day applied, YYYY-MM-DD"),
   applied_match: z.string().describe("Targets: exact or maybe, how sure the application is this role's"),
   full_name: z.string().describe("Sweet Spot: the person's name"),
-  role_type: z.string().describe("Sweet Spot: hm, poster, recruiter or signal (someone whose like, comment or repost surfaces a post)"),
+  role_type: z.string().nullable().describe("Sweet Spot: the person's role, a tag: finance (anyone on the company's finance team), recruiter (in-house, or at a search firm), business (CTO, GTM, Product and the like), or empty when not known. Posting, liking or reposting is not a role: add_signal records it. hm and poster are taken as finance"),
+  tag_label: z.string().nullable().describe("Sweet Spot: a business person's own short function, shown in place of the word Business, such as CTO or GTM; up to 12 characters, from their title; null removes it"),
   connection: z.string().nullable().describe("Sweet Spot: how I am connected to the person: 1st, follow or none; null is not set"),
   avatar: z.string().max(140000).nullable().describe("Sweet Spot: the person's picture, a PNG or JPG as base64, 100 KB at most; null removes it. get_canvas gives its address"),
   reports_to: z.number().nullable().describe("Sweet Spot: the manager, another person's id; null removes it"),
@@ -490,7 +491,7 @@ function serverFor(env, origin) {
     });
   tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, blank for a page, targets for job roles, people for Sweet Spot, drawings for Train of Thought).",
     z.strictObject({}), { readOnlyHint: true }, listCanvases);
-  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
+  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot's sections are its companies, the newest post first, each with is_agency, and its items stand in that order, each with its company's section as s; role_sections lists the role ids add_items and move_item also take. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
     z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional(),
       offset: z.number().int().min(0).optional().describe("Targets, Sweet Spot, Train of Thought: how many items to skip"),
       limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
@@ -503,7 +504,7 @@ function serverFor(env, origin) {
   tool("add_items", "Add several items to one section at once, up to 50. On a page they go at the top of the section in the order given, each needing text; in Targets, Sweet Spot and Train of Thought each has the fields add_item takes there.",
     z.strictObject({ section_id: sectionId, items: z.array(BLOCK).describe("The blocks to add, in the order they should read") }),
     { destructiveHint: false }, bySection(pages.addPageItems, addItems));
-  tool("move_item", "Move one item within its canvas: to another place in its section, to another section, or both. Not for the calendar, which stands in date order. Targets (a section is a verdict), Sweet Spot (a role_type) and Train of Thought (a topic) keep their own order, so there it only changes the section.",
+  tool("move_item", "Move one item within its canvas: to another place in its section, to another section, or both. Not for the calendar, which stands in date order. Targets (a section is a verdict), Sweet Spot (a company; a role section such as role:recruiter sets role_type) and Train of Thought (a topic) keep their own order, so there it only changes the section.",
     z.strictObject({
       item_id: id,
       to_section_id: z.string().optional().describe("Where it should end up: on a page a section id, from get_canvas; on a task list the section heading, which may be a new one. Left out, it stays in the one it is in."),
@@ -514,8 +515,13 @@ function serverFor(env, origin) {
       canvas_id: z.string(), title: z.string().describe("The section's name"),
       after_section_id: z.string().optional().describe("The section it should follow; left out it goes last")
     }), { destructiveHint: false }, byCanvas(pages.addPageSection, addSection));
-  tool("update_section", "Rename one section, by id.",
-    z.strictObject({ section_id: sectionId, title: z.string().describe("The new name") }), { destructiveHint: true }, bySection(pages.updatePageSection, updateSection));
+  tool("update_section", "Rename one section, by id. A Sweet Spot company's section is not renamed; send is_agency there instead.",
+    z.strictObject({ section_id: sectionId, title: z.string().optional().describe("The new name"),
+      is_agency: z.boolean().optional().describe("Sweet Spot, a company's section: true for a search or staffing firm (a headhunter), whose people are its recruiters") }),
+    { destructiveHint: true }, bySection(pages.updatePageSection, (e, args) => {
+      if (args.is_agency !== undefined) throw new Refused("is_agency: only a company's section in Sweet Spot has it");
+      return updateSection(e, args);
+    }));
   tool("delete_section", "Delete one section, by id; restore_section brings it back. Only a section with nothing written in it can go, and never a page's last one, so move or delete its items first.",
     z.strictObject({ section_id: sectionId }), { destructiveHint: true }, bySection(pages.deletePageSection, deleteSection));
   tool("restore_section", "Bring back a section that delete_section removed, by its id.",
@@ -523,7 +529,7 @@ function serverFor(env, origin) {
   tool("move_section", "Move one section of a page behind another.",
     z.strictObject({ section_id: sectionId, after_section_id: z.string().nullable().describe("The section it should follow; null puts it first") }),
     { destructiveHint: true }, bySection(pages.movePageSection, moveSection));
-  tool("add_signal", "Sweet Spot: record that one person put another's post in my feed. from is who liked, commented on, reposted or posted it; to is the post's author. Both must be people in Sweet Spot already; add_item adds one, with role_type signal if that is all they are.",
+  tool("add_signal", "Sweet Spot: record that one person put another's post in my feed. from is who liked, commented on, reposted or posted it; to is the post's author. Both must be people in Sweet Spot already; add_item adds one, with no role_type if they have no role.",
     z.strictObject({
       from_person_id: id.describe("Who surfaced the post, a person's id from get_canvas"), to_person_id: id.describe("The post's author, a person's id from get_canvas"),
       kind: z.string().describe("post, repost, comment or like"), date: z.string().optional().describe("YYYY-MM-DD; today if left out"),

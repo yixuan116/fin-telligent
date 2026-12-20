@@ -9,9 +9,12 @@
  * localStorage. The server answers /api/pipeline/access only for admin
  * links; anyone else never sees the tab.
  *
- * The chart has two layers over the same people: Org chart, who reports to
- * whom, and Signal network, who put whose post in my feed. Signals are
- * written by Claude through MCP; this page only draws them.
+ * The company is the main line of every view: the table groups people by
+ * company, the newest post first, and so do the Org chart, who reports to
+ * whom, and the Signal network, who put whose post in my feed. A role is a
+ * tag on the person (Finance, Recruiter, Business), and a headhunter is a
+ * company, not a role. Signals and is_agency are written by Claude through
+ * MCP; this page only draws them.
  */
 (() => {
 const $ = (s, r = document) => r.querySelector(s);
@@ -19,10 +22,13 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const THIS_YEAR = new Date().getFullYear();
-const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", cos: "shsf-pipe-cos", src: "shsf-pipe-src", colw: "shsf-pipe-colw", order: "shsf-pipe-order", layer: "shsf-pipe-layer" };
+const KEYS = { on: "shsf-pipe", view: "shsf-pipe-view", cos: "shsf-pipe-cos", src: "shsf-pipe-src", colw: "shsf-pipe-colw", order: "shsf-pipe-order", layer: "shsf-pipe-layer", filt: "shsf-pipe-filt" };
+const VIEWS = { table: "Table", org: "Org chart", signal: "Signal network" };
 
-let admin = false, on = false, view = "table", layer = "org", filter = "all", pick = [], order = "newest", query = "";
-let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [] }, panel = null;
+let admin = false, on = false, view = "table", pick = [], order = "newest", query = "";
+/* The header filters, ticked values per filter; none ticked or all ticked means everyone. */
+let filt = { role: [], type: [] };
+let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [], companies: [] }, panel = null;
 /* The one table row shown in full (all emails, all posts), or null. */
 let openRow = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
@@ -31,14 +37,17 @@ try { const w = JSON.parse(localStorage.getItem(KEYS.colw) || "{}"); if (w && ty
 const saveW = () => { try { localStorage.setItem(KEYS.colw, JSON.stringify(colw)); } catch (e) {} };
 try {
   on = localStorage.getItem(KEYS.on) === "1";
-  view = localStorage.getItem(KEYS.view) === "org" ? "org" : "table";
-  layer = localStorage.getItem(KEYS.layer) === "signal" ? "signal" : "org";
+  /* Before one switch held all three, the network was a layer of the org chart. */
+  const v = localStorage.getItem(KEYS.view);
+  view = v === "org" && localStorage.getItem(KEYS.layer) === "signal" ? "signal" : v in VIEWS ? v : "table";
+  const f = JSON.parse(localStorage.getItem(KEYS.filt) || "{}");
+  ["role", "type"].forEach((k) => { if (f && Array.isArray(f[k])) filt[k] = f[k].filter((x) => typeof x === "string"); });
   order = localStorage.getItem(KEYS.order) === "oldest" ? "oldest" : "newest";
   /* The companies picked in the dropdown; none picked means all. */
   const h = JSON.parse(localStorage.getItem(KEYS.cos) || "[]");
   if (Array.isArray(h)) pick = h.filter((x) => typeof x === "string");
 } catch (e) {}
-const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.setItem(KEYS.layer, layer); localStorage.setItem(KEYS.cos, JSON.stringify(pick)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
+const remember = () => { try { localStorage.setItem(KEYS.on, on ? "1" : "0"); localStorage.setItem(KEYS.view, view); localStorage.removeItem(KEYS.layer); localStorage.setItem(KEYS.filt, JSON.stringify(filt)); localStorage.setItem(KEYS.cos, JSON.stringify(pick)); localStorage.setItem(KEYS.order, order); } catch (e) {} };
 const shown = () => admin && on;
 const norm = (s) => String(s || "").trim().toLowerCase();
 
@@ -116,9 +125,9 @@ async function set(table, id, fields) {
 }
 async function addPerson() {
   try {
-    const b = await api("POST", "/people", { by: "manual", role_type: filter === "recruiter" || filter === "signal" ? filter : "hm" });
+    const b = await api("POST", "/people", { by: "manual", role_type: filt.role.length === 1 && filt.role[0] !== "none" ? filt.role[0] : "finance" });
     P.people.push(b.row); draw();
-    if (view === "org") openPanel(b.row.id, "full_name"); else editCell(`people:${b.row.id}:full_name`);
+    if (view !== "table") openPanel(b.row.id, "full_name"); else editCell(`people:${b.row.id}:full_name`);
   } catch (e) { note(e.message); }
 }
 async function addPost(personId, fields, edit) {
@@ -147,7 +156,7 @@ async function del(table, id) {
 async function grow(id, kind) {
   const p = P.people.find((x) => x.id === id); if (!p) return;
   try {
-    const fields = { by: "manual", role_type: "hm", company: p.company };
+    const fields = { by: "manual", role_type: "finance", company: p.company };
     if (p.reports_to != null) fields.reports_to = p.reports_to;
     const b = await api("POST", "/people", fields);
     P.people.push(b.row);
@@ -195,11 +204,23 @@ const photoSrc = (k) => !k ? "" : /^(https:\/\/|data:image\/)/.test(k) ? k : "/a
 const avatar = (p, cls) => { const s = photoSrc(p.photo); return `<span class="pav ${cls || ""}">${s ? `<img src="${esc(s)}" alt="" loading="lazy">` : esc(initials(p.full_name))}</span>`; };
 const fmtDate = (d) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || "")) return ""; const [y, m, dd] = d.split("-").map(Number); return `${MONTHS[m - 1]} ${dd}${y !== THIS_YEAR ? ", " + y : ""}`; };
 const safeUrl = (u) => { u = String(u || "").trim(); if (!u) return ""; if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u; return /^https?:\/\//i.test(u) ? u : ""; };
-const ROLE = { hm: "HM", poster: "Poster", recruiter: "Recruiter", signal: "Signal" };
+/* The tags' colours, from the A&Y palette: the roles, and a headhunter company. */
+const TAG_COLORS = { finance: "#7CB8FF", recruiter: "#FFC94D", business: "#FF9F94", agency: "#B79CFF" };
+const ROLE = { finance: "Finance", recruiter: "Recruiter", business: "Business" };
+/* A business person's tag says their own function, such as CTO, when it is known. */
+const roleName = (p) => (p.role_type === "business" && p.tag_label) || ROLE[p.role_type] || "";
+/* The role tag, a button: tapping it opens the choices. No role shows no
+   tag, except where asked for (the table's Role column), as + Role. */
+const roleTag = (p, unset) => p.role_type in ROLE
+  ? `<button type="button" class="rtag" style="--c:${TAG_COLORS[p.role_type]}" data-pp="role" data-id="${p.id}" data-role="${p.role_type}" aria-haspopup="true" aria-label="Role: ${esc(roleName(p))}">${esc(roleName(p))}</button>`
+  : unset ? `<button type="button" class="rtag unset" data-pp="role" data-id="${p.id}" data-role="" aria-haspopup="true" aria-label="Role: not set">+ Role</button>` : "";
+const agencyTag = () => `<span class="rtag atag" style="--c:${TAG_COLORS.agency}">Headhunter</span>`;
+const isAgency = (k) => !!k && (P.companies || []).some((c) => c.key === k && c.is_agency);
+const roleKey = (p) => (p.role_type in ROLE ? p.role_type : "none");
 const CONN = { "1st": "1st", follow: "Follow", none: "None" };
 /* The Targets category tag, as a button; tapping it opens the three choices. */
 const connTag = (p) => `<button type="button" class="tg-cat ctag${p.connection ? " c-" + p.connection : " unset"}" data-pp="conn" data-id="${p.id}" aria-haspopup="true" aria-label="Connection: ${CONN[p.connection] || "not set"}">${CONN[p.connection] || "+ Tag"}</button>`;
-const titleOf = (p) => (p.role_type === "recruiter" ? "Recruiter · " : "") + (p.title || "");
+const titleOf = (p) => p.title || "";
 const bySort = (a, b) => norm(a.company).localeCompare(norm(b.company)) || norm(a.full_name).localeCompare(norm(b.full_name)) || a.id - b.id;
 
 /* The heading and the search box are drawn once and kept, so typing never
@@ -211,7 +232,7 @@ function draw() {
     /* The title scrolls away. One line stays pinned: search, companies,
        the view and + Add person. The table's own pills scroll with it. */
     body.innerHTML = `<div class="pp"><h1 class="pptitle">Sweet Spot</h1>
-      <div class="ppbar"><div class="ppbar1">${SearchBox.page({ box: "psearch", cls: "psq", clear: "psx", placeholder: "Search name, company, title", label: "Search" })}<div class="pcos"><button type="button" class="pcob" data-pp="cos" aria-haspopup="true" aria-expanded="false"><span class="pcol-l">All companies</span><span class="pcav" aria-hidden="true"></span></button><div class="pcop" hidden>${SearchBox.line({ cls: "pcoq", placeholder: "Find a company" })}<div class="pcolist" role="group" aria-label="Companies"></div><button type="button" class="pcoclr" data-pp="cosclear">Clear</button></div></div><div class="ppctl"><div class="seg" role="group" aria-label="View"><button data-pp="view" data-v="table">Table</button><button data-pp="view" data-v="org">Org chart</button></div><button class="ppadd" data-pp="add">+ Add person</button></div></div></div><div class="pslot"></div><div class="pview"></div></div>`;
+      <div class="ppbar"><div class="ppbar1">${SearchBox.page({ box: "psearch", cls: "psq", clear: "psx", placeholder: "Search name, company, title", label: "Search" })}<div class="pcos"><button type="button" class="pcob" data-pp="cos" aria-haspopup="true" aria-expanded="false"><span class="pcol-l">All companies</span><span class="pcav" aria-hidden="true"></span></button><div class="pcop" hidden>${SearchBox.line({ cls: "pcoq", placeholder: "Find a company" })}<div class="pcolist" role="group" aria-label="Companies"></div><button type="button" class="pcoclr" data-pp="cosclear">Clear</button></div></div><div class="ppctl"><div class="seg" role="group" aria-label="View">${Object.entries(VIEWS).map(([v, n]) => `<button data-pp="view" data-v="${v}">${n}</button>`).join("")}</div><button class="ppadd" data-pp="add">+ Add person</button></div></div></div><div class="pslot"></div><div class="pview"></div></div>`;
     pp = body.querySelector(".pp");
     const inp = pp.querySelector(".psq");
     inp.value = query;
@@ -235,16 +256,40 @@ function draw() {
 }
 function drawView() {
   const v = body.querySelector(".pview"); if (!v) return;
-  const [tools, html] = view !== "org" ? table() : layer === "signal" ? network() : org();
+  const [tools, html] = view === "signal" ? network() : view === "org" ? org() : table();
   body.querySelector(".pslot").innerHTML = tools;
   v.innerHTML = html;
-  if (view === "org") requestAnimationFrame(chartLines); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
+  if (view !== "table") requestAnimationFrame(chartLines); else { applyWidths(); const tr = openTr(); if (tr) align(tr); }
 }
 /* ---- the company dropdown: tick any number; none ticked means all ---- */
 function allCompanies() {
   const m = new Map();
   P.people.forEach((p) => { const k = norm(p.company); if (!m.has(k)) m.set(k, String(p.company || "").trim()); });
   return [...m.entries()].sort((a, b) => (a[0] === "") - (b[0] === "") || a[0].localeCompare(b[0]));
+}
+/* Each person's latest post day, "" for none. */
+function latestPosts() {
+  const m = new Map();
+  P.posts.forEach((x) => { if (x.post_date && x.post_date > (m.get(x.person_id) || "")) m.set(x.person_id, x.post_date); });
+  return m;
+}
+/* The companies in the order every view shows them: the one with the
+   newest post first (Oldest turns that round), no post after those, and
+   Company TBD, the people with none, last. [key, name, its latest day]. */
+function companyOrder() {
+  const last = latestPosts(), top = new Map();
+  P.people.forEach((p) => { const k = norm(p.company), d = last.get(p.id) || ""; if (!top.has(k) || d > top.get(k)) top.set(k, d); });
+  return allCompanies().map(([k, n]) => [k, n, top.get(k) || ""]).sort((a, b) => (a[0] === "") - (b[0] === "") || (!a[2]) - (!b[2])
+    || (order === "oldest" ? a[2].localeCompare(b[2]) : b[2].localeCompare(a[2])) || a[0].localeCompare(b[0]));
+}
+/* Inside a company: the person with the newest post first, whatever their role. */
+function byLatest() {
+  const last = latestPosts();
+  return (a, b) => {
+    const da = last.get(a.id) || "", db = last.get(b.id) || "";
+    if (!da || !db) return (!da) - (!db) || bySort(a, b);
+    return (order === "oldest" ? da.localeCompare(db) : db.localeCompare(da)) || bySort(a, b);
+  };
 }
 const picked = (p) => !pick.length || pick.includes(norm(p.company));
 function coLabel() {
@@ -280,30 +325,84 @@ function matches(p) {
     || emailsOf(p.id).some((e) => has(e.email) || has(e.source));
 }
 
-/* ---- table: one row per post, the person's cells spanning them ---- */
+/* ---- the header filters: Role, and Company type ---- */
+const FILTERS = {
+  role: { label: "Role", of: roleKey, opts: [["finance", "Finance"], ["recruiter", "Recruiter"], ["business", "Business"], ["none", "No role"]] },
+  type: { label: "Company type", of: (p) => (isAgency(norm(p.company)) ? "agency" : "company"), opts: [["company", "Company"], ["agency", "Headhunter"]] }
+};
+/* None ticked or every one ticked: no filter. */
+const filtOn = (k) => filt[k].length > 0 && FILTERS[k].opts.some(([v]) => !filt[k].includes(v));
+const passes = (p) => Object.keys(FILTERS).every((k) => !filtOn(k) || filt[k].includes(FILTERS[k].of(p)));
+const FUNNEL = `<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><path d="M1.5 2h9L7 6.3V10L5 9V6.3z" fill="var(--tg-fill,none)" stroke="currentColor" stroke-linejoin="round"/></svg>`;
+const fIcon = (k) => `<button class="tg-fi${filtOn(k) ? " on" : ""}" data-pp="filt" data-v="${k}" aria-label="Filter ${FILTERS[k].label}">${FUNNEL}</button>`;
+/* The checklist is the Targets one: the same pieces, under its icon, or a
+   bottom sheet on a phone. It is in the page only while open, so it never
+   stands in for the Targets tab's own. */
+let fpop = null, fpopFor = null;
+function closeFilt() { if (fpop) fpop.remove(); fpop = null; fpopFor = null; }
+function openFilt(k, anchor) {
+  closeFilt();
+  fpop = document.createElement("div");
+  fpop.setAttribute("role", "dialog");
+  fpop.addEventListener("change", onFilt);
+  fpop.addEventListener("click", (ev) => { if (ev.target.closest("[data-pf-close]")) closeFilt(); });
+  document.body.appendChild(fpop);
+  fpopFor = k;
+  const F = FILTERS[k], n = {}, sheet = narrow.matches;
+  P.people.forEach((p) => { const v = F.of(p); n[v] = (n[v] || 0) + 1; });
+  fpop.className = "tg-pop" + (sheet ? " sheet" : "");
+  fpop.setAttribute("aria-label", "Filter " + F.label);
+  fpop.innerHTML = (sheet ? `<div class="tg-ph"><span>Filter</span><button data-pf-close>Done</button></div>` : "")
+    + `<div class="tg-pb"><div class="tg-fs"><div class="tg-fh">${F.label}</div><label class="tg-fo tg-fa"><input type="checkbox" data-pf-all="${k}"><span class="tg-fv">Select all</span></label>${F.opts.map(([v, name]) =>
+      `<label class="tg-fo"><input type="checkbox" data-pf-k="${k}" value="${v}"${filt[k].includes(v) ? " checked" : ""}><span class="tg-fv${v === "none" ? " none" : ""}">${name}</span><span class="tg-fn">${n[v] || 0}</span></label>`).join("")}</div></div>`;
+  fpop.hidden = false;
+  syncFilt();
+  fpop.style.left = fpop.style.top = "";
+  if (!sheet && anchor) {
+    const a = anchor.getBoundingClientRect(), w = fpop.offsetWidth;
+    fpop.style.left = Math.max(8, Math.min(a.left - 8, innerWidth - w - 8)) + "px";
+    fpop.style.top = a.bottom + 6 + "px";
+  }
+}
+/* Select all ticks every value, or with all ticked unticks them; its box
+   is ticked, empty, or a dash when only some are. */
+function syncFilt() {
+  fpop.querySelectorAll("[data-pf-all]").forEach((a) => {
+    const bs = [...fpop.querySelectorAll(`[data-pf-k="${a.dataset.pfAll}"]`)], on = bs.filter((b) => b.checked).length;
+    a.checked = bs.length > 0 && on === bs.length;
+    a.indeterminate = on > 0 && on < bs.length;
+  });
+}
+function onFilt(ev) {
+  const a = ev.target.closest("[data-pf-all]"), c = ev.target.closest("[data-pf-k]");
+  if (!a && !c) return;
+  const k = a ? a.dataset.pfAll : c.dataset.pfK, sel = new Set(filt[k]);
+  if (a) {
+    const bs = [...fpop.querySelectorAll(`[data-pf-k="${k}"]`)], tick = bs.some((b) => !b.checked);
+    bs.forEach((b) => { b.checked = tick; tick ? sel.add(b.value) : sel.delete(b.value); });
+  } else c.checked ? sel.add(c.value) : sel.delete(c.value);
+  filt[k] = [...sel];
+  syncFilt(); remember(); drawView();
+}
+document.addEventListener("pointerdown", (ev) => { if (fpop && !fpop.contains(ev.target) && !(ev.target instanceof Element && ev.target.closest("[data-pp=filt]"))) closeFilt(); });
+addEventListener("resize", () => { if (fpop && !narrow.matches) closeFilt(); });
+main.addEventListener("scroll", () => { if (fpop && !narrow.matches) closeFilt(); }, { passive: true });
+
+/* ---- table: people grouped by company, one row per person ---- */
 const valOf = (cid, pid) => { const v = (P.values || []).find((x) => x.column_id === cid && x.person_id === pid); return v ? v.value : ""; };
 function table() {
-  const pills = [["all", "All"], ["hm", "HM"], ["recruiter", "Recruiter"], ["signal", "Signal"]].map(([v, n]) => `<button data-pp="filter" data-v="${v}" aria-pressed="${filter === v}">${n}</button>`).join("");
   const cols = P.columns || [];
   const order2 = `<div class="pills" role="group" aria-label="Order"><button data-pp="order" data-v="newest" aria-pressed="${order === "newest"}">Newest</button><button data-pp="order" data-v="oldest" aria-pressed="${order === "oldest"}">Oldest</button></div>`;
-  /* Each person by their latest post date; no date goes last either way. */
-  const latest = new Map();
-  P.posts.forEach((x) => { if (x.post_date && x.post_date > (latest.get(x.person_id) || "")) latest.set(x.person_id, x.post_date); });
-  const byDate = (a, b) => {
-    const da = latest.get(a.id) || "", db = latest.get(b.id) || "";
-    if (!da || !db) return (!da) - (!db) || bySort(a, b);
-    return (order === "oldest" ? da.localeCompare(db) : db.localeCompare(da)) || bySort(a, b);
-  };
-  const ppl = P.people.filter((p) => (filter === "all" || p.role_type === filter) && picked(p) && matches(p)).sort(byDate);
+  const ppl = P.people.filter((p) => passes(p) && picked(p) && matches(p)), byDate = byLatest();
   /* One row per person. Emails and posts show their first entry, with a
      quiet +N for the rest; the open row shows them all (see setOpen). */
   const more = (n) => n > 1 ? `<span class="pn">+${n - 1}</span>` : "";
   const val = (html) => `<span class="pev">${html}</span>`;
-  const rows = ppl.map((p) => {
+  const row = (p) => {
     const ps = postsOf(p.id), es = emailsOf(p.id);
     const who = `<td class="pcn"><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe pev${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div></td>
       <td class="pfv" data-pe="people:${p.id}:found_via">${p.found_via ? `<span class="ptag">${esc(p.found_via)}</span>` : ""}</td>
-      <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
+      <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td class="prl">${roleTag(p, true)}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
     const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(es.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
     const email = `<td class="pem" data-stack="email">${es.length ? em(es[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${es.slice(1).map((e) => em(e, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
     /* Posts, newest first, spread over three cells whose entries line up. */
@@ -320,14 +419,21 @@ function table() {
     const mine = cols.map((c) => `<td data-pe="cv:${p.id}:${c.id}">${val(esc(valOf(c.id, p.id)))}</td>`).join("");
     const act = `<td class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></td>`;
     return `<tr data-row="${p.id}"${openRow === p.id ? ' class="open"' : ""}>${who}${email}${hiring}${date}${link}${mine}<td class="pcx">${connTag(p)}</td>${act}</tr>`;
-  }).join("");
+  };
   const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
   const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
-  const keys = ["name", "found", "title", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "conn", "act"];
-  const head = th("name", "Full name") + th("found", "Found via") + th("title", "Title") + th("company", "Company") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
+  const keys = ["name", "found", "title", "role", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "conn", "act"];
+  /* A company heads its people; a headhunter's header says so. */
+  const rows = companyOrder().map(([k, n]) => {
+    const mine = ppl.filter((p) => norm(p.company) === k).sort(byDate);
+    if (!mine.length) return "";
+    return `<tr class="pgrp" data-co="${esc(k)}"><th colspan="${keys.length}" scope="colgroup"><span class="pgn">${esc(n || "Company TBD")}</span>${isAgency(k) ? agencyTag() : ""}<span class="pgc">${mine.length}</span></th></tr>${mine.map(row).join("")}`;
+  }).join("");
+  const thf = (k, label, f) => `<th data-ck="${k}"><span class="pthf">${label}${fIcon(f)}</span>${grip(k)}</th>`;
+  const head = th("name", "Full name") + th("found", "Found via") + th("title", "Title") + thf("role", "Role", "role") + thf("company", "Company", "type") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("") + th("conn", "Connection")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
-  return [`<div class="ptools"><div class="pills" role="group" aria-label="Filter">${pills}</div>${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
+  return [`<div class="ptools">${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
 }
 
 /* ---- column widths: drag a header edge, double-click it to reset ----
@@ -335,7 +441,7 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 210, found: 130, title: 190, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
+const DEFAULT_W = { name: 210, found: 130, title: 190, role: 96, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
@@ -562,16 +668,12 @@ function editCell(spec, el) {
   inp.addEventListener("blur", () => finish(true));
 }
 
-/* ---- org chart: one tree per chosen company, recruiters in a lane ----
-   Signal people are not in it: they are the other layer's. */
-const inTree = (p) => p.role_type !== "recruiter" && p.role_type !== "signal";
-/* The layer's toggle, over either chart. */
-const layers = () => `<div class="seg" role="group" aria-label="Layer"><button data-pp="layer" data-v="org" aria-pressed="${layer === "org"}">Org chart</button><button data-pp="layer" data-v="signal" aria-pressed="${layer === "signal"}">Signal network</button></div>`;
-function companies() {
-  const m = new Map();
-  P.people.filter(inTree).forEach((p) => { const k = norm(p.company); if (!m.has(k)) m.set(k, p.company.trim()); });
-  return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-}
+/* ---- org chart: one tree per chosen company, its recruiters in it ----
+   People with no role yet are not in it: the signal network shows them. */
+const inTree = (p) => p.role_type in ROLE;
+const RANK = ["finance", "business", "recruiter", ""];
+const byRole = (a, b) => RANK.indexOf(a.role_type in ROLE ? a.role_type : "") - RANK.indexOf(b.role_type in ROLE ? b.role_type : "") || bySort(a, b);
+const coHead = (k, n) => `<h3>${esc(n || "Company TBD")}${isAgency(k) ? agencyTag() : ""}</h3>`;
 /* A manager outside the company, gone, or part of a loop leaves the person at the top. */
 function parents(members) {
   const ids = new Set(members.map((p) => p.id)), par = new Map();
@@ -580,46 +682,42 @@ function parents(members) {
   return par;
 }
 function org() {
-  const cos = companies();
+  const cos = companyOrder();
   const searching = !!query.trim();
-  const face = (p) => `<button class="oc${searching && matches(p) ? " hit" : ""}" data-pp="open" data-id="${p.id}">${avatar(p, "md")}<span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}<span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span></button>`;
+  /* The tag sits on the card, over room the card keeps for it. */
+  const face = (p) => `<div class="ocx"><button class="oc${searching && matches(p) ? " hit" : ""}" data-pp="open" data-id="${p.id}">${avatar(p, "md")}<span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}<span class="orl" aria-hidden="true"></span></button>${roleTag(p)}</div>`;
   /* A card in a tree can grow it: a boss above, or a peer beside. */
-  const card = (p, par) => `<div class="ocw" data-node="${p.id}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${face(p)}<div class="ogrow"><button data-pp="boss" data-id="${p.id}">+ Boss</button><button data-pp="peer" data-id="${p.id}">+ Peer</button></div></div>`;
+  const card = (p, par) => `<div class="ocw" data-node="${p.id}" data-role="${p.role_type}"${par != null ? ` data-par="${par}" data-conf="${esc(p.reports_to_confidence)}"` : ""}>${face(p)}<div class="ogrow"><button data-pp="boss" data-id="${p.id}">+ Boss</button><button data-pp="peer" data-id="${p.id}">+ Peer</button></div></div>`;
   const trees = cos.filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
     const members = P.people.filter((p) => inTree(p) && norm(p.company) === k);
-    if (searching && !members.some(matches)) return "";
+    if (!members.length || (searching && !members.some(matches))) return "";
     const par = parents(members);
-    const kids = (id) => members.filter((p) => par.get(p.id) === id).sort(bySort);
+    const kids = (id) => members.filter((p) => par.get(p.id) === id).sort(byRole);
     const node = (p) => {
       const ch = kids(p.id), top = !par.has(p.id);
       return `<div class="on">${top && p.reports_to == null ? `<button class="oph" data-pp="boss" data-id="${p.id}" data-ph-for="${p.id}">Reports to</button>` : ""}${card(p, par.get(p.id))}${ch.length ? `<div class="okids">${ch.map(node).join("")}</div>` : ""}</div>`;
     };
-    const roots = members.filter((p) => !par.has(p.id)).sort(bySort);
-    return `<section class="otree"><h3>${esc(n || "No company")}</h3><div class="oin">${roots.map(node).join("")}</div></section>`;
+    const roots = members.filter((p) => !par.has(p.id)).sort(byRole);
+    return `<section class="otree" data-co="${esc(k)}">${coHead(k, n)}<div class="oin">${roots.map(node).join("")}</div></section>`;
   }).join("");
-  const recs = P.people.filter((p) => p.role_type === "recruiter" && picked(p) && matches(p)).sort(bySort);
-  const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(face).join("")}</div></section>` : "";
-  return [layers(), `<div class="otrees">${trees}</div>${lane}`];
+  return ["", `<div class="otrees">${trees}</div>`];
 }
 /* ---- signal network: the same people by company, a line per pair ---- */
 const pencil = '<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>';
 function network() {
-  const searching = !!query.trim(), count = new Map(), rank = Object.keys(ROLE);
+  const searching = !!query.trim(), count = new Map();
   const bump = (id) => count.set(id, (count.get(id) || 0) + 1);
   (P.signals || []).forEach((s) => { bump(s.from_person_id); bump(s.to_person_id); });
   const card = (p) => { const n = count.get(p.id) || 0; return `<div class="nc${searching && matches(p) ? " hit" : ""}" data-net="${p.id}">
     <span class="nca">${avatar(p, "md")}<button type="button" data-pp="ava" data-id="${p.id}" aria-haspopup="true" aria-label="${p.photo ? "Change" : "Add"} photo of ${esc(p.full_name || "this person")}">${pencil}</button></span>
     <button type="button" class="ncb" data-pp="open" data-id="${p.id}"><span class="ocn${p.name_incomplete ? " inc" : ""}">${esc(p.full_name) || "&nbsp;"}</span>${p.title ? `<span class="oct">${esc(p.title)}</span>` : ""}</button>
-    <span class="ncf"><span class="obadge ${p.role_type}">${ROLE[p.role_type] || ""}</span>${connTag(p)}<span class="ncn">${n} signal${n === 1 ? "" : "s"}</span></span></div>`; };
-  const byRole = (a, b) => rank.indexOf(a.role_type) - rank.indexOf(b.role_type) || bySort(a, b);
-  const groups = allCompanies().filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
-    const members = P.people.filter((p) => p.role_type !== "recruiter" && norm(p.company) === k).sort(byRole);
+    <span class="ncf">${roleTag(p)}${connTag(p)}<span class="ncn">${n} signal${n === 1 ? "" : "s"}</span></span></div>`; };
+  const groups = companyOrder().filter(([k]) => !pick.length || pick.includes(k)).map(([k, n]) => {
+    const members = P.people.filter((p) => norm(p.company) === k).sort(byRole);
     if (!members.length || (searching && !members.some(matches))) return "";
-    return `<section class="ngrp"><h3>${esc(n || "Company TBD")}</h3><div class="ncs">${members.map(card).join("")}</div></section>`;
+    return `<section class="ngrp" data-co="${esc(k)}">${coHead(k, n)}<div class="ncs">${members.map(card).join("")}</div></section>`;
   }).join("");
-  const recs = P.people.filter((p) => p.role_type === "recruiter" && picked(p) && matches(p)).sort(bySort);
-  const lane = recs.length ? `<section class="olane"><h3>Recruiters</h3><div class="orow2">${recs.map(card).join("")}</div></section>` : "";
-  return [layers(), `<div class="nscroll"><div class="nnet"><div class="ngrps">${groups}</div>${lane}</div></div>`];
+  return ["", `<div class="nscroll"><div class="nnet"><div class="ngrps">${groups}</div></div></div>`];
 }
 /* One line from each from-person to each to-person, as thick as their
    signals' weights together. It bends to one side, so the line back, if
@@ -641,11 +739,12 @@ function signalLines() {
   }).join("");
   box.insertAdjacentHTML("afterbegin", `<svg class="nlines" aria-hidden="true">${paths}</svg>`);
 }
-const chartLines = () => (layer === "signal" ? signalLines() : edges());
+const chartLines = () => (view === "signal" ? signalLines() : edges());
 
 /* ---- a small list of choices under what was tapped ---- */
 let pickEl = null;
-function closePick() { if (pickEl) { pickEl.remove(); pickEl = null; } }
+/* A choice list may have a box in it; what was typed there is kept as it closes. */
+function closePick() { if (pickEl) { const done = pickEl.onDone; pickEl.remove(); pickEl = null; if (done) done(); } }
 function openPick(anchor, label, html) {
   closePick();
   const el = pickEl = document.createElement("div");
@@ -663,6 +762,24 @@ function pickConnection(anchor, id) {
   const p = P.people.find((x) => x.id === id); if (!p) return;
   openPick(anchor, "Connection", Object.entries(CONN).map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${p.connection === v}">${n}</button>`).join(""))
     .addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { closePick(); set("people", id, { connection: b.dataset.v }); } });
+}
+/* The role: three tags or none; a business person's tag can say their own
+   function instead of the word, in up to 12 characters. */
+function pickRole(anchor, id) {
+  const p = P.people.find((x) => x.id === id); if (!p) return;
+  const cur = roleKey(p);
+  const el = openPick(anchor, "Role", [...Object.entries(ROLE), ["none", "No role"]].map(([v, n]) => `<button type="button" data-v="${v}" aria-pressed="${cur === v}"><span class="rdot" style="--c:${TAG_COLORS[v] || "transparent"}"></span>${n}</button>`).join("")
+    + `<label class="rlab"><span>Business tag</span><input type="text" maxlength="12" data-rlab value="${esc(p.tag_label || "")}" placeholder="CTO, GTM"></label>`);
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-v]"); if (!b) return;
+    closePick();
+    const v = b.dataset.v === "none" ? "" : b.dataset.v;
+    if (v !== (p.role_type || "")) set("people", id, { role_type: v });
+  });
+  const lab = el.querySelector("[data-rlab]");
+  const keep = () => { const v = lab.value.replace(/\s+/g, " ").trim().slice(0, 12); if (v !== (p.tag_label || "")) set("people", id, { tag_label: v || null, ...(v && p.role_type !== "business" ? { role_type: "business" } : {}) }); };
+  lab.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); closePick(); } });
+  el.onDone = keep;
 }
 function pickPhoto(anchor, id) {
   const p = P.people.find((x) => x.id === id); if (!p) return;
@@ -682,8 +799,8 @@ function edges() {
     box.insertAdjacentHTML("afterbegin", `<svg class="oedges" width="${box.scrollWidth}" height="${box.scrollHeight}" aria-hidden="true">${paths.join("")}</svg>`);
   });
 }
-window.addEventListener("resize", () => { if (!shown()) return; syncTab(); if (view === "org") chartLines(); });
-if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shown() && view === "org") chartLines(); });
+window.addEventListener("resize", () => { if (!shown()) return; syncTab(); if (view !== "table") chartLines(); });
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (shown() && view !== "table") chartLines(); });
 
 /* ---- the edit panel, for a node in the chart ---- */
 let panelCombo = null;
@@ -705,7 +822,8 @@ function renderPanel(force) {
   el.innerHTML = `<h3>${esc(p.full_name || "Person")} <button data-pq="close">Close</button></h3>
     <div class="pf"><span>Photo</span><label class="pav-wrap" style="cursor:pointer;width:max-content">${avatar(p, "lg")}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label></div>
     ${txt("full_name", "Full name")}${txt("found_via", "Found via")}${txt("title", "Title")}${txt("company", "Company")}
-    <div class="pf"><span>Role</span>${seg("role_type", [["hm", "HM"], ["poster", "Poster"], ["recruiter", "Recruiter"], ["signal", "Signal"]])}</div>
+    <div class="pf"><span>Role</span>${seg("role_type", [["finance", "Finance"], ["recruiter", "Recruiter"], ["business", "Business"], ["", "No role"]])}</div>
+    ${p.role_type === "business" ? txt("tag_label", "Business tag") : ""}
     <label class="pf"><span>Reports to</span><select data-pf="reports_to"><option value="">None</option>${bosses.map((b) => `<option value="${b.id}"${b.id === p.reports_to ? " selected" : ""}>${esc(b.full_name || "(no name)")}${b.title ? " · " + esc(b.title) : ""}</option>`).join("")}</select></label>
     <div class="pf"><span>Reporting line</span>${seg("reports_to_confidence", [["confirmed", "Confirmed"], ["inferred", "Inferred"]])}</div>
     ${txt("email", "Email")}
@@ -722,7 +840,7 @@ function bindPanel(el) {
   el.addEventListener("change", (ev) => {
     const t = ev.target, p = panel && P.people.find((x) => x.id === panel.id); if (!p) return;
     if (t.dataset.ppph) { photoChange(ev); return; }
-    if (t.dataset.pf) { const k = t.dataset.pf; const v = k === "reports_to" ? (t.value ? +t.value : null) : t.value.trim(); if (v !== (p[k] ?? (k === "reports_to" ? null : ""))) set("people", p.id, { [k]: v }); return; }
+    if (t.dataset.pf) { const k = t.dataset.pf; const v = k === "reports_to" ? (t.value ? +t.value : null) : k === "tag_label" ? (t.value.trim().slice(0, 12) || null) : t.value.trim(); if (v !== (p[k] ?? (k === "reports_to" ? null : ""))) set("people", p.id, { [k]: v }); return; }
     if (t.dataset.qf) { const id = +t.closest("[data-q]").dataset.q, q = P.posts.find((x) => x.id === id); const v = t.value.trim(); if (q && v !== String(q[t.dataset.qf] ?? "")) set("posts", id, { [t.dataset.qf]: v }); }
   });
   el.addEventListener("keydown", (ev) => { if (panelCombo && panelCombo.key(ev)) return; if (ev.key === "Enter" && ev.target.tagName === "INPUT" && ev.target.type !== "file") ev.target.blur(); });
@@ -733,7 +851,7 @@ function bindPanel(el) {
     if (b.dataset.pq === "addpost") { addPost(id, {}); return; }
     if (b.dataset.pq === "delq") { del("posts", +b.dataset.id); return; }
     if (b.dataset.pq === "delp") { del("people", id); return; }
-    const sg = b.closest("[data-pseg]"); if (sg) { set("people", id, { [sg.dataset.pseg]: b.dataset.v }); renderPanel(true); }
+    const sg = b.closest("[data-pseg]"); if (sg) { const p = P.people.find((x) => x.id === id); if (p && (p[sg.dataset.pseg] || "") !== b.dataset.v) set("people", id, { [sg.dataset.pseg]: b.dataset.v }); renderPanel(true); }
   });
 }
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && panel && !main.querySelector("input.pin")) closePanel(); });
@@ -745,11 +863,11 @@ main.addEventListener("click", (ev) => {
   const b = t.closest("[data-pp]");
   if (b) {
     const a = b.dataset.pp, id = +b.dataset.id;
-    if (a === "view") { view = b.dataset.v; remember(); if (view === "table") closePanel(); draw(); }
-    else if (a === "layer") { layer = b.dataset.v; remember(); drawView(); }
+    if (a === "view") { view = b.dataset.v; remember(); if (view === "table") closePanel(); closeFilt(); draw(); }
+    else if (a === "filt") { if (fpopFor === b.dataset.v) closeFilt(); else openFilt(b.dataset.v, b); }
+    else if (a === "role") pickRole(b, id);
     else if (a === "conn") pickConnection(b, id);
     else if (a === "ava") pickPhoto(b, id);
-    else if (a === "filter") { filter = b.dataset.v; draw(); }
     else if (a === "cos") coOpen();
     else if (a === "cosclear") { pick = []; remember(); coLabel(); coList(); drawView(); }
     else if (a === "add") addPerson();

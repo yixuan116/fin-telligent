@@ -1,6 +1,7 @@
-/* Sweet Spot's second layer: the connection tag, Signal people, signal
-   lines and avatars, on the page and through MCP, with the org chart left
-   as it was. Local server only; the rows made here are removed at the end. */
+/* Sweet Spot's signal network: the connection tag, people with no role
+   yet, signal lines and avatars, on the page and through MCP, with the org
+   chart left as it was. People here go in by SQL as an older version wrote
+   them (no role column yet), so they also show the old rows still read. Local server only; the rows made here are removed at the end. */
 import { launch } from "../cdp.mjs";
 import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
@@ -43,9 +44,9 @@ try{
  const row=`tr[data-row="${p0+1}"]`;
  check("existing person and post in the table as before",await ev(p,`(()=>{const t=document.querySelector('${row}');return !!t&&/Sig Boss/.test(t.textContent)&&/VP Finance/.test(t.textContent)&&/Sig Analyst/.test(t.textContent)&&/Dec 1/.test(t.textContent)})()`));
  await p.clickOn('[data-pp=view][data-v=org]');await wait(800);
- check("layer toggle: Org chart first and on",await ev(p,`[...document.querySelectorAll('[data-pp=layer]')].map(x=>x.textContent+x.getAttribute('aria-pressed')).join()==='Org charttrue,Signal networkfalse'`));
+ check("view switch: three buttons, Org chart on",await ev(p,`[...document.querySelectorAll('[data-pp=view]')].map(x=>x.textContent+x.getAttribute('aria-pressed')).join()==='Tablefalse,Org charttrue,Signal networkfalse'`));
  const org0=await ev(p,org);
- check("org chart: the tree, its line, and none of the new layer",await ev(p,`(()=>{const t=${tree};return t.querySelectorAll('.oc').length===2&&!!t.querySelector('[data-par="${p0+1}"]')&&t.querySelectorAll('.oedges path').length===2&&!document.querySelector('.pview .ctag,.pview .ncn,.pview .nca')})()`));
+ check("org chart: the tree, its line, and none of the new layer",await ev(p,`(()=>{const t=${tree};return t.querySelectorAll('.oc').length===3&&!!t.querySelector('[data-node="${p0+3}"]')&&!!t.querySelector('[data-par="${p0+1}"]')&&t.querySelectorAll('.oedges path').length===3&&!document.querySelector('.pview .ctag,.pview .ncn,.pview .nca')})()`));
 
  /* ---- the connection tag ---- */
  await p.clickOn('[data-pp=view][data-v=table]');await wait(400);
@@ -71,21 +72,21 @@ try{
  /* ---- Signal people ---- */
  const sig=(await tool("add_item",{canvas_id:"sweet-spot",full_name:"Sig Surfacer",role_type:"signal"})).v.item;
  const near=(await tool("add_item",{canvas_id:"sweet-spot",full_name:"Sig Near",company:"Sigco",role_type:"signal",connection:"follow"})).v.item;
- check("signal person: added through MCP",sig?.role_type==="signal"&&near?.company==="Sigco"&&near.connection==="follow",{sig,near});
+ check("signal person (role_type signal, as before): added through MCP with no role",!!sig&&!("role_type" in sig)&&!("role_type" in near)&&near?.company==="Sigco"&&near.connection==="follow",{sig,near});
  const sv=await ss();
- check("sections: Signal after HM, Poster, Recruiter",sv.sections.map(s=>s.id).join()==="role:hm,role:poster,role:recruiter,role:signal",sv.sections);
- check("move_item: to Signal and back",(await tool("move_item",{item_id:rep,to_section_id:"role:signal"})).v.item?.role_type==="signal"&&(await person(rep)).role_type==="signal"&&(await tool("move_item",{item_id:rep,to_section_id:"role:hm"})).v.item?.role_type==="hm");
+ check("role sections: Finance, Recruiter, Business, No role",sv.role_sections.map(s=>s.id).join()==="role:finance,role:recruiter,role:business,role:none",sv.role_sections);
+ check("move_item: to the old role:signal (no role) and back by role:hm (finance)",!("role_type" in (await tool("move_item",{item_id:rep,to_section_id:"role:signal"})).v.item)&&!("role_type" in await person(rep))&&(await tool("move_item",{item_id:rep,to_section_id:"role:hm"})).v.item?.role_type==="finance");
  const S=sig.id-PERSON;
  await open();
- await p.clickOn('[data-pp=filter][data-v=signal]');await wait(300);
- check("table: the Signal filter",await ev(p,`[...document.querySelectorAll('.pt tbody tr')].map(t=>+t.dataset.row).sort().join()==='${[S,near.id-PERSON].sort().join()}'`));
- await p.clickOn('[data-pp=filter][data-v=all]');await wait(200);
+ await p.clickOn('[data-pp=filt][data-v=role]');await wait(300);await p.clickOn('[data-pf-k=role][value=none]');await wait(300);
+ check("table: Role filter, No role",await ev(p,`[...document.querySelectorAll('.pt tbody tr[data-row]')].map(t=>+t.dataset.row).sort().join()==='${[S,near.id-PERSON].sort().join()}'`));
+ await p.clickOn('[data-pf-k=role][value=none]');await wait(200);await ev(p,`document.dispatchEvent(new PointerEvent('pointerdown'));true`);
  await p.clickOn('[data-pp=view][data-v=org]');await wait(800);
  check("org chart: the same, with Signal people added",await ev(p,org)===org0);
- await p.clickOn('[data-pp=layer][data-v=signal]');await wait(500);
+ await p.clickOn('[data-pp=view][data-v=signal]');await wait(500);
  const grp=n=>`[...document.querySelectorAll('.ngrp')].find(g=>g.querySelector('h3').textContent==='${n}')`;
  check("network: no company yet, so under Company TBD",await ev(p,`!!${grp("Company TBD")}?.querySelector('[data-net="${S}"]')`));
- check("network: by company, the Signal person after the HMs",await ev(p,`[...${grp("Sigco")}.querySelectorAll('.nc')].map(c=>c.dataset.net).join()==='${[p0+1,p0+2,near.id-PERSON].join()}'`));
+ check("network: by company, finance, then the recruiter inside it, then no role",await ev(p,`[...${grp("Sigco")}.querySelectorAll('.nc')].map(c=>c.dataset.net).join()==='${[p0+1,p0+2,p0+3,near.id-PERSON].join()}'`));
  check("network: the tag is on the card, and opens the same choices",await ev(p,`(()=>{const t=document.querySelector('[data-net="${p0+1}"] .ctag');t.click();const n=document.querySelectorAll('.ppick button').length;document.dispatchEvent(new PointerEvent('pointerdown'));return t.textContent==='Follow'&&n===3&&!document.querySelector('.ppick')})()`));
  check("network: initials where there is no avatar",await ev(p,`document.querySelector('[data-net="${S}"] .pav').textContent==='SS'`));
 
@@ -138,13 +139,13 @@ try{
  await p.clickOn('#pppanel [data-pq=close]');await wait(400);
  check("a company typed on the page moves the card under it",await ev(p,`!!${grp("Sigco")}.querySelector('[data-net="${S}"]')`));
  await open();
- check("the layer is remembered on this device",await ev(p,`!!document.querySelector('.nnet')&&document.querySelector('[data-pp=layer][data-v=signal]').getAttribute('aria-pressed')==='true'`));
- await p.clickOn('[data-pp=layer][data-v=org]');await wait(600);
+ check("the view is remembered on this device",await ev(p,`!!document.querySelector('.nnet')&&document.querySelector('[data-pp=view][data-v=signal]').getAttribute('aria-pressed')==='true'`));
+ await p.clickOn('[data-pp=view][data-v=org]');await wait(600);
  check("org chart: unchanged to the letter",await ev(p,org)===org0);
- check("org chart: its lines too",await ev(p,`${tree}.querySelectorAll('.oedges path').length===2`));
+ check("org chart: its lines too",await ev(p,`${tree}.querySelectorAll('.oedges path').length===3`));
 
  /* ---- phone ---- */
- await p.clickOn('[data-pp=layer][data-v=signal]');await wait(300);
+ await p.clickOn('[data-pp=view][data-v=signal]');await wait(300);
  await p.emulate({width:390,height:844});await wait(500);await ev(p,`dispatchEvent(new Event('resize'));true`);await wait(400);
  check("phone: the network scrolls in its own area, not the page",await ev(p,`(()=>{const n=document.querySelector('.nscroll');return n.scrollWidth>n.clientWidth&&document.documentElement.scrollWidth<=390})()`));
  await p.clickOn(`[data-net="${p0+1}"] [data-pp=conn]`);await wait(300);

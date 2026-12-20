@@ -14,7 +14,7 @@ try{
  await ev(p,`localStorage.setItem('shsf-pipe','1');localStorage.setItem('shsf-pipe-view','table');true`);
  await p.goto(`${B}/`);await wait(1800);
  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
- check("bar holds search, companies, toggle, + Add person; pills scroll",await ev(p,`(()=>{const b=document.querySelector('.ppbar');return !!b.querySelector('.psq')&&!!b.querySelector('.pcob')&&!!b.querySelector('[data-pp=view]')&&!!b.querySelector('[data-pp=add]')&&!b.querySelector('[data-pp=filter]')&&!!document.querySelector('.pslot [data-pp=filter]')&&!b.contains(document.querySelector('.pptitle'))})()`));
+ check("bar holds search, companies, toggle, + Add person; pills scroll",await ev(p,`(()=>{const b=document.querySelector('.ppbar');return !!b.querySelector('.psq')&&!!b.querySelector('.pcob')&&!!b.querySelector('[data-pp=view]')&&!!b.querySelector('[data-pp=add]')&&!b.querySelector('[data-pp=order],[data-pp=filt]')&&!!document.querySelector('.pslot [data-pp=order]')&&!b.contains(document.querySelector('.pptitle'))})()`));
  let g=await ev(p,geo);
  check("at rest: no hairline, title visible",!g.stuck&&g.barLine==='none'&&g.titleBot>g.mTop,g);
  check("enough rows to scroll",g.max>400,g);

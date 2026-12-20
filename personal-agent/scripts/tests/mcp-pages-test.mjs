@@ -63,7 +63,7 @@ for(const [n,name,a,f] of [
  ["a manager who is a role","update_item",{item_id:rep,reports_to:R1},"reports_to"],["a script link","update_item",{item_id:post,link:"javascript:1"},"link"],
  ["no such person","delete_item",{item_id:PERSON+999999},"item_id"],["another account's page","update_item",{item_id:SHEET+s0+2,title:"x"},"item_id"],
  ["a place among roles","move_item",{item_id:R1,after_item_id:roleId(2)},"after_item_id"],["a move to no verdict","move_item",{item_id:R1,to_section_id:"verdict:none"},"to_section_id"],
- ["a new verdict","add_section",{canvas_id:"targets",title:"Later"},"fixed sections"],["renaming a role type","update_section",{section_id:"role:hm",title:"x"},"fixed sections"],
+ ["a new verdict","add_section",{canvas_id:"targets",title:"Later"},"fixed sections"],["renaming a role type","update_section",{section_id:"role:hm",title:"x"},"sections are its companies"],
  ["deleting a topic that holds pages","delete_section",{section_id:topic},"section_id"],["moving a topic","move_section",{section_id:topic,after_section_id:null},"order"],
  ["one bad item of several","add_items",{section_id:"verdict:go",items:[{company:"Fine",title:"Fine"},{company:"Half"}]},"items.1.title"]
 ])await refused(n,name,a,f);
@@ -90,7 +90,7 @@ await refused("restore after the app deleted it again","restore_item",{item_id:n
 /* ---- Sweet Spot ---- */
 check("person: update and manager",(await tool("update_item",{item_id:rep,reports_to:boss,found_via:"MCP"})).v.item?.reports_to===boss);
 await refused("a loop through the manager","update_item",{item_id:boss,reports_to:rep},"loop");
-check("person: move_item sets the role type",(await tool("move_item",{item_id:rep,to_section_id:"role:hm"})).v.item?.role_type==="hm");
+check("person: move_item to the old role:hm sets finance",(await tool("move_item",{item_id:rep,to_section_id:"role:hm"})).v.item?.role_type==="finance");
 const np=(await tool("add_item",{canvas_id:"sweet-spot",full_name:"Mcp New",company:"Mcp Co",role_type:"recruiter"})).v.item;
 check("person: add",np?.role_type==="recruiter",np);
 const nq=(await tool("add_item",{canvas_id:"sweet-spot",person_id:rep,hiring_for:"Controller",link:"https://example.com/p"})).v.item;

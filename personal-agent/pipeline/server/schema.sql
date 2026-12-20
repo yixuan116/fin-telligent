@@ -18,7 +18,10 @@ CREATE TABLE IF NOT EXISTS people (
   email_source          TEXT,
   found_via             TEXT,             -- where the person was found, free text
   connection            TEXT CHECK (connection IN ('1st', 'follow', 'none')),   -- null: not set
-  is_signal             INTEGER NOT NULL DEFAULT 0,   -- 1: role_type reads as signal (see migrations/0001-signals.sql)
+  is_signal             INTEGER NOT NULL DEFAULT 0,   -- 1: role_type read as signal, before 0002
+  role                  TEXT CHECK (role IN ('finance', 'recruiter', 'business')),   -- the role the app reads; null: not known
+  legacy_role           TEXT,             -- the role before 0002 (hm, poster, recruiter, signal); '' when made after
+  tag_label             TEXT,             -- a business person's own function, up to 12 characters
   field_sources         TEXT NOT NULL DEFAULT '{}',
   created_at            INTEGER NOT NULL,
   updated_at            INTEGER NOT NULL,
@@ -27,6 +30,7 @@ CREATE TABLE IF NOT EXISTS people (
 -- Added later; on a database made before it:
 --   ALTER TABLE people ADD COLUMN found_via TEXT;
 -- connection, is_signal and the signals table: migrations/0001-signals.sql.
+-- role, legacy_role, tag_label and companies: migrations/0002-company-main-line.sql.
 CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -55,6 +59,15 @@ CREATE TABLE IF NOT EXISTS signals (
   post_id        INTEGER REFERENCES posts(id),
   created_at     INTEGER NOT NULL,
   deleted_at     INTEGER
+);
+
+-- A company's own facts, keyed lower(trim(company)) as people match it.
+CREATE TABLE IF NOT EXISTS companies (
+  key        TEXT PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  is_agency  INTEGER NOT NULL DEFAULT 0,   -- 1: a search or staffing firm, shown as Headhunter
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
 );
 
 -- Columns added by hand in the table: a name each, one value per person.

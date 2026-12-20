@@ -46,10 +46,10 @@ try{
  if(await ev(p,`!!document.querySelector('[data-pp=view][data-v=table][aria-pressed=false]')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(500);}
  const heads=await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent.trim())`);
  check("Table: Found via column right after Full name",heads[0]==="Full name"&&heads[1]==="Found via",heads);
- const tagOf=n=>ev(p,`(()=>{const tr=[...document.querySelectorAll('.pt tbody tr')].find(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim()===${JSON.stringify(n)});const t=tr&&tr.querySelector('td.pfv .ptag');return t?{t:t.textContent,c:getComputedStyle(t).color,fs:getComputedStyle(t).fontSize}:null})()`);
+ const tagOf=n=>ev(p,`(()=>{const tr=[...document.querySelectorAll('.pt tbody tr[data-row]')].find(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim()===${JSON.stringify(n)});const t=tr&&tr.querySelector('td.pfv .ptag');return t?{t:t.textContent,c:getComputedStyle(t).color,fs:getComputedStyle(t).fontSize}:null})()`);
  const tg=await tagOf("Dana Lee");
  check("shown as a small grey tag",tg&&tg.t==="Referral"&&parseFloat(tg.fs)<=12,tg);
- const rows=()=>ev(p,`[...document.querySelectorAll('.pt tbody tr')].map(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim())`);
+ const rows=()=>ev(p,`[...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim())`);
  const all=await rows();
  await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='X post';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
  const xs=await rows(),want=(await list()).people.filter(x=>/x post/i.test(x.found_via||"")).map(x=>x.full_name);

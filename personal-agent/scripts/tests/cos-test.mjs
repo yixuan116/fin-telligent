@@ -8,7 +8,7 @@ const prof=SP+"/chrome-prof-c";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1440,900"});
 const rowsCos=`[...new Set([...document.querySelectorAll('.pt td[data-pe$=":company"]')].map(t=>t.textContent.trim().toLowerCase()))].sort()`;
 try{
- const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'nearest'});true`);await wait(120);return _c(q,o)};
+ const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'nearest',inline:'center'});true`);await wait(120);return _c(q,o)};
  await p.emulate({width:1440,height:900,dpr:1,mobile:false});
  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
  await ev(p,`localStorage.setItem('shsf-pipe','1');localStorage.setItem('shsf-pipe-view','table');localStorage.removeItem('shsf-pipe-cos');localStorage.removeItem('shsf-pipe-src');true`);
@@ -56,6 +56,8 @@ try{
  const hana=D.people.find(x=>x.full_name==="Hana Sato").id;
  const cnt=new Map([["CareerShift",0],["Hunter",0],["Apollo",0]]);D.emails.forEach(e=>{const s=e.source.trim();if(!s)return;const k=[...cnt.keys()].find(x=>x.toLowerCase()===s.toLowerCase())||s;cnt.set(k,(cnt.get(k)||0)+1)});
  const want=[...cnt.entries()].map(([s,c],i)=>[s,c,i]).sort((x,y)=>y[1]-x[1]||x[2]-y[2]).map(x=>x[0]).slice(0,8);
+ /* Company headers put Hana's row low, where the chat dock floats: bring it to the middle first. */
+ await p.eval(`document.querySelector('tr[data-row="${hana}"]').scrollIntoView({block:'center'});true`);await wait(150);
  await p.clickOn(`tr[data-row="${hana}"] td.pact`);await wait(400);
  await p.clickOn(`tr[data-row="${hana}"] .paddl`);await wait(300);
  check("new entry: source empty when nothing used yet on this device",await ev(p,`document.querySelector('.pemed .psrc').value===''`));

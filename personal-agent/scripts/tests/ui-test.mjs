@@ -7,25 +7,25 @@ let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,
 const prof=SP+"/chrome-prof";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1400,950"});
 try{
- const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center'});true`);await wait(120);return _c(q,o)};
+ const p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center',inline:'center'});true`);await wait(120);return _c(q,o)};
  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
  const tabs=await ev(p,`[...document.querySelectorAll('#tabs .tab')].map(t=>t.textContent)`);
  check("tab bar: existing first, Sweet Spot then Train of Thought",tabs[0]==="Calendar"&&tabs.at(-2)==="🏹 Sweet Spot"&&tabs.at(-1)==="🚂 Train of Thought",tabs);
  await p.clickOn('[data-pipe]');await wait(800);
  check("heading reads Sweet Spot, old name gone",await ev(p,`document.querySelector('#pipe-canvas h1').textContent==='Sweet Spot'&&!document.body.innerText.includes('Pipeline')`));
- check("table rows render",await ev(p,`document.querySelectorAll('.pt tbody tr').length`)>=6);
- check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr').length===document.querySelectorAll('.pt td.pcn').length&&!document.querySelector('.pt td[rowspan]')`));
- check("recruiter prefix",await ev(p,`[...document.querySelectorAll('.pt td')].some(td=>td.textContent==='Recruiter · Talent Partner')`));
+ check("table rows render",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length`)>=6);
+ check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length===document.querySelectorAll('.pt td.pcn').length&&!document.querySelector('.pt td[rowspan]')`));
+ check("recruiter: the title alone, a Recruiter tag beside it",await ev(p,`(()=>{const td=[...document.querySelectorAll('.pt td[data-pe$=":title"]')].find(td=>td.textContent==='Talent Partner');return !!td&&td.closest('tr').querySelector('.rtag').textContent==='Recruiter'&&![...document.querySelectorAll('.pt td')].some(td=>td.textContent.startsWith('Recruiter · '))})()`));
  check("link shows Job post",await ev(p,`[...document.querySelectorAll('.plink a')].some(a=>a.textContent==='Job post'&&a.target==='_blank'&&a.href.startsWith('https://example.com'))`));
  check("empty link muted",await ev(p,`[...document.querySelectorAll('.plink .pph')].some(s=>s.textContent==='+ Add link'&&getComputedStyle(s).visibility==='hidden')`));
  await p.shot(SP+"/shot-table.png");
  // filter
- await p.clickOn('[data-pp=filter][data-v=recruiter]');await wait(200);
- check("recruiter filter",await ev(p,`document.querySelectorAll('.pt tbody tr').length===1`));
- await p.clickOn('[data-pp=filter][data-v=hm]');await wait(200);
- check("hm filter excludes recruiter+poster",await ev(p,`![...document.querySelectorAll('.pt td')].some(td=>/Talent Partner|FP&A Lead/.test(td.textContent))`));
- await p.clickOn('[data-pp=filter][data-v=all]');await wait(200);
+ await p.clickOn('[data-pp=filt][data-v=role]');await wait(200);await p.clickOn('[data-pf-k=role][value=recruiter]');await wait(200);
+ check("Role filter: Recruiter",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length===1`));
+ await p.clickOn('[data-pf-k=role][value=recruiter]');await p.clickOn('[data-pf-k=role][value=finance]');await wait(200);
+ check("Role filter: Finance has the posters too, not the recruiter",await ev(p,`![...document.querySelectorAll('.pt td')].some(td=>/Talent Partner/.test(td.textContent))&&[...document.querySelectorAll('.pt td')].some(td=>/FP&A Lead/.test(td.textContent))`));
+ await p.clickOn('[data-pf-k=role][value=finance]');await wait(200);await ev(p,`document.dispatchEvent(new PointerEvent('pointerdown'));true`);
  // inline edit title of Jo Wu (Globex CFO)
  const sel=await ev(p,`(()=>{const td=[...document.querySelectorAll('.pt td[data-pe$=":title"]')].find(t=>t.textContent==='CFO');return td.dataset.pe})()`);
  await p.clickOn(`[data-pe="${sel}"]`);await wait(150);
@@ -59,7 +59,7 @@ try{
  check("edges drawn solid+dashed",await ev(p,`(()=>{const ps=[...document.querySelectorAll('.oedges path')];return ps.some(x=>x.classList.contains('inf'))&&ps.some(x=>!x.classList.contains('inf'))})()`));
  check("placeholder above root",await ev(p,`document.querySelectorAll('.oph').length`)>=2);
  check("no open-role cards in org",await ev(p,`!document.querySelector('.opost')&&!/Open · /.test(document.querySelector('.porg, #pipe-canvas').innerText)`));
- check("recruiter lane",await ev(p,`!!document.querySelector('.olane')&&/Kim Park/.test(document.querySelector('.olane').textContent)&&![...document.querySelectorAll('.otree')].some(t=>/Kim Park/.test(t.textContent))`));
+ check("no recruiter lane: Kim Park in the Acme tree",await ev(p,`!document.querySelector('.olane')&&/Kim Park/.test([...document.querySelectorAll('.otree')].find(t=>t.querySelector('h3').textContent==='Acme').textContent)`));
  await p.shot(SP+"/shot-org.png");
  // chips toggle
  await p.clickOn('.pcob');await wait(250);await p.clickOn('.pcoi input[data-co="acme"]');await wait(300);await p.clickOn('h1');await wait(250);

@@ -36,11 +36,10 @@ try{
  if(!(await ev(p,`!!document.querySelector('[data-pipe][aria-selected=true]')`))) await p.clickOn('[data-pipe]');
  await wait(600);
  if(await ev(p,`!!document.querySelector('.otrees')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(500);}
- await p.clickOn('[data-pp=filter][data-v=all]');await wait(300);
  const row=(pid)=>`tr[data-row="${pid}"]`;
- check("Work email column after Company",await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent).slice(0,6).join('|')==='Full name|Found via|Title|Company|Work email|Hiring for'`));
- check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr').length===new Set([...document.querySelectorAll('.pt tbody tr')].map(r=>r.dataset.row)).size`));
- const hs=await ev(p,`[...new Set([...document.querySelectorAll('.pt tbody tr')].map(r=>Math.round(r.getBoundingClientRect().height)))]`);
+ check("Work email column after Company",await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent).slice(0,7).join('|')==='Full name|Found via|Title|Role|Company|Work email|Hiring for'`));
+ check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length===new Set([...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>r.dataset.row)).size`));
+ const hs=await ev(p,`[...new Set([...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>Math.round(r.getBoundingClientRect().height)))]`);
  check("every closed row the same height",hs.length===1,hs);
  check("first email, grey source tag, +2",await ev(p,`(()=>{const c=document.querySelector('${row(SAM)} td.pem');const f=c.querySelector('.pent');return f.querySelector('.pev').textContent==='sam.ortiz@acme.example'&&f.querySelector('.ptag').textContent==='CareerShift'&&f.querySelector('.pn').textContent==='+2'&&c.querySelector('.pmore').getBoundingClientRect().height===0})()`));
  check("hiring shows newest post +2",await ev(p,`(()=>{const f=document.querySelector('${row(SAM)} td[data-stack=post] .pent');return f.querySelector('.pev').textContent==='FP&A Manager'&&f.querySelector('.pn').textContent==='+2'})()`));
@@ -109,9 +108,9 @@ try{
  await p.clickOn('h1');await wait(400);
  // search by email and by source
  await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='umbrella.example';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
- check("search finds by email",await ev(p,`[...document.querySelectorAll('.pt tbody tr')].map(r=>+r.dataset.row).join()==='${HANA}'`));
+ check("search finds by email",await ev(p,`[...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>+r.dataset.row).join()==='${HANA}'`));
  await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='careershift';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
- {const got=await ev(p,`[...document.querySelectorAll(".pt tbody tr")].map(r=>+r.dataset.row).join()`);check("search finds by source",got.split(",").includes(String(SAM))&&!got.split(",").includes(String(HANA)),{got,SAM});}
+ {const got=await ev(p,`[...document.querySelectorAll(".pt tbody tr[data-row]")].map(r=>+r.dataset.row).join()`);check("search finds by source",got.split(",").includes(String(SAM))&&!got.split(",").includes(String(HANA)),{got,SAM});}
  await p.clickOn('.psx');await wait(300);
  // resize email column
  const g=await p.at('.pcr[data-ck=email]');const w0=await ev(p,`document.querySelector('th[data-ck=email]').getBoundingClientRect().width`);

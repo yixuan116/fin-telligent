@@ -129,8 +129,10 @@ for t in thought-api-test thought-ui-test thought-list-test thought-pull-test th
 if wanted table-test || wanted targets-test; then (cd $T && node seed2.mjs >/dev/null 2>&1); d1 a-y-pipeline --file $RUN/recruiter-fix.sql; fi
 run table-test
 run found-test
-# Sweet Spot's second layer: its own people, taken out again at the end.
+# Sweet Spot's signal network: its own people, taken out again at the end.
 run signal-test
+# Sweet Spot by company, the role a tag: its own people, taken out again at the end.
+run roles-test
 # Launch: the fixture state again.
 load_state; run launch-test
 # Links in page blocks: the fixture's Key Materials page.
