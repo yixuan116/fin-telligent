@@ -266,7 +266,7 @@ export async function liveSignals(env) {
    skipped, so nothing removed comes back) but never edits or removes a
    manual one. Deletes are soft. */
 const free = (v) => String(v ?? "").trim();
-async function addEmail(env, body, by) {
+export async function addEmail(env, body, by) {
   const pid = Number(body.person_id);
   const person = Number.isInteger(pid) && await getRow(env, "people", pid);
   if (!person || person.deleted_at) throw new Bad("person_id must name a person");
@@ -282,7 +282,7 @@ async function addEmail(env, body, by) {
     .bind(pid, email, source, by, now).first();
   return { status: 201, body: { row, created: true } };
 }
-async function editEmail(env, id, body, by) {
+export async function editEmail(env, id, body, by) {
   const row = await db(env).prepare("SELECT * FROM person_emails WHERE id = ?1").bind(id).first();
   if (!row || row.deleted_at) return { status: 404, body: { error: "not found" } };
   if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
@@ -294,7 +294,7 @@ async function editEmail(env, id, body, by) {
     .bind(email, source, by === "manual" ? "manual" : row.created_by, Date.now(), id).first();
   return { status: 200, body: { row: out } };
 }
-async function deleteEmail(env, id, by) {
+export async function deleteEmail(env, id, by) {
   const row = await db(env).prepare("SELECT * FROM person_emails WHERE id = ?1").bind(id).first();
   if (!row) return { status: 404, body: { error: "not found" } };
   if (row.deleted_at) return { status: 200, body: { ok: true, already: true } };

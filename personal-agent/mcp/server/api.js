@@ -1,5 +1,5 @@
 /**
- * MCP, server side: fifteen tools over the same saved state the page uses
+ * MCP, server side: eighteen tools over the same saved state the page uses
  * (personal-agent-db, states), so a change shows on every device at its
  * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here. Targets,
  * Sweet Spot and Train of Thought are not in that state but in databases of
@@ -491,7 +491,7 @@ function serverFor(env, origin) {
     });
   tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, blank for a page, targets for job roles, people for Sweet Spot, drawings for Train of Thought).",
     z.strictObject({}), { readOnlyHint: true }, listCanvases);
-  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot's sections are its companies, the newest post first, each with is_agency, and its items stand in that order, each with its company's section as s; role_sections lists the role ids add_items and move_item also take. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
+  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot's sections are its companies, the newest post first, each with is_agency, and its items stand in that order, each with its company's section as s; role_sections lists the role ids add_items and move_item also take. A person's emails each carry an id for update_email and delete_email, and by_hand when entered on the page. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
     z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional(),
       offset: z.number().int().min(0).optional().describe("Targets, Sweet Spot, Train of Thought: how many items to skip"),
       limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
@@ -537,6 +537,18 @@ function serverFor(env, origin) {
     }), { destructiveHint: false }, async (e, args) => pages.addSignal(e, await ownerOf(e), args));
   tool("delete_signal", "Sweet Spot: delete one signal, by its id from get_canvas. add_signal records it again.",
     z.strictObject({ signal_id: id.describe("The signal's id, from get_canvas") }), { destructiveHint: true }, async (e, args) => pages.deleteSignal(e, await ownerOf(e), args));
+  tool("add_email", "Sweet Spot: add a work email to a person. Free text, no format check. An exact repeat of one the person has, or had and was deleted, is skipped, so nothing removed comes back.",
+    z.strictObject({
+      person_id: id.describe("The person's id, from get_canvas"), email: z.string().describe("The work email"),
+      source: z.string().nullable().optional().describe("Where it came from, free text, e.g. Apollo or their LinkedIn")
+    }), { destructiveHint: false }, async (e, args) => pages.addPersonEmail(e, await ownerOf(e), args));
+  tool("update_email", "Sweet Spot: change a work email or its source, by the entry's id from get_canvas. One entered by hand (by_hand) is never changed.",
+    z.strictObject({
+      email_id: id.describe("The entry's id, from a person's emails in get_canvas"), email: z.string().optional().describe("The new email"),
+      source: z.string().nullable().optional().describe("The new source, free text")
+    }), { destructiveHint: true }, async (e, args) => pages.updatePersonEmail(e, await ownerOf(e), args));
+  tool("delete_email", "Sweet Spot: delete a work email, by the entry's id from get_canvas. One entered by hand (by_hand) is never removed, and add_email will not bring a deleted one back.",
+    z.strictObject({ email_id: id.describe("The entry's id, from a person's emails in get_canvas") }), { destructiveHint: true }, async (e, args) => pages.deletePersonEmail(e, await ownerOf(e), args));
   return server;
 }
 

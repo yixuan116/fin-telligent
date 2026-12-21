@@ -133,6 +133,8 @@ run found-test
 run signal-test
 # Sweet Spot by company, the role a tag: its own people, taken out again at the end.
 run roles-test
+# Work emails written through MCP: its own person, taken out again at the end.
+run email-mcp-test
 # Launch: the fixture state again.
 load_state; run launch-test
 # Links in page blocks: the fixture's Key Materials page.

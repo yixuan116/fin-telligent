@@ -20,14 +20,15 @@
  * never overwritten, deletes are soft, and a deleted record is not made
  * again. Only what delete_item or delete_section removed can be restored.
  * Sweet Spot's signals are not items: add_signal and delete_signal write
- * them. A person's avatar is the photo the page shows: the same field and
+ * them; nor are work emails, which add_email, update_email and delete_email
+ * write through the page's own rules in pipeline/server/api.js. A person's avatar is the photo the page shows: the same field and
  * the same place in R2 as one put in by hand.
  * The version kept in mcp_versions is in another database than the row, so
  * it is written first, and taken back if the write does not happen.
  */
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
-import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT } from "../../pipeline/server/api.js";
+import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail } from "../../pipeline/server/api.js";
 
 const PAGES = [
   { id: "targets", name: "🎯 Targets", type: "targets" },
@@ -78,7 +79,7 @@ const KINDS = {
     input: z.strictObject({ title: name, s: z.string() }).partial()
   }
 };
-const SPAN = 1e15, SIGNAL = 4e15;
+const SPAN = 1e15, SIGNAL = 4e15, EMAIL = 3e15;
 const idOut = (kind, rowId) => KINDS[kind].base + rowId;
 const locate = (itemId) => {
   const hit = Object.entries(KINDS).find(([, k]) => itemId > k.base && itemId < k.base + SPAN);
@@ -188,7 +189,7 @@ async function itemsOf(env, user, pageId, origin) {
     const [people, posts, emails, values] = (await db.batch([
       db.prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
       db.prepare("SELECT * FROM posts WHERE deleted_at IS NULL ORDER BY id"),
-      db.prepare("SELECT person_id, email, source FROM person_emails WHERE deleted_at IS NULL ORDER BY id"),
+      db.prepare("SELECT id, person_id, email, source, created_by FROM person_emails WHERE deleted_at IS NULL ORDER BY id"),
       db.prepare("SELECT v.person_id, c.name, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL AND v.value <> '' ORDER BY c.position, c.id")
     ])).map((r) => r.results);
     const by = (rows) => { const m = new Map(); for (const r of rows) m.set(r.person_id, [...(m.get(r.person_id) || []), r]); return m; };
@@ -196,7 +197,7 @@ async function itemsOf(env, user, pageId, origin) {
     return byCompany(people, posts).map((p) => ({ item: {
       ...withAvatar(itemOf("person", roleOut(p)), p, origin), s: companyId(p.company),
       ...(q.has(p.id) ? { posts: q.get(p.id).map((x) => { const { person_id, ...rest } = itemOf("post", x); return rest; }) } : {}),
-      ...(e.has(p.id) ? { emails: e.get(p.id).map((x) => ({ email: x.email, source: x.source })) } : {}),
+      ...(e.has(p.id) ? { emails: e.get(p.id).map(emailOut) } : {}),
       ...(v.has(p.id) ? { columns: v.get(p.id).map((x) => ({ name: x.name, value: x.value })) } : {})
     } }));
   }
@@ -500,6 +501,52 @@ export async function deleteSignal(env, user, { signal_id }) {
   await logged(env, user, now, "delete", "sweet-spot", { item_id: signal_id, title: "Signal: " + row.kind, before: row }, async () =>
     (await db.prepare("UPDATE signals SET deleted_at = ?1 WHERE id = ?2 AND deleted_at IS NULL").bind(now, row.id).run()).meta.changes === 1);
   return answer("delete", "sweet-spot", { signal: signalOut(row) });
+}
+
+/* ---- work emails: the page's own rules, from pipeline/server/api.js ---- */
+const emailOut = (x) => ({ id: EMAIL + x.id, email: x.email, source: x.source, by_hand: x.created_by === "manual" });
+const freeText = z.string().nullable().optional();
+async function emailRow(env, email_id) {
+  const row = email_id > EMAIL && email_id < EMAIL + SPAN
+    && await env.PIPELINE_DB.prepare("SELECT e.* FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.id = ?1 AND e.deleted_at IS NULL AND p.deleted_at IS NULL").bind(email_id - EMAIL).first();
+  if (!row) throw new Refused("email_id: no work email with that id, from get_canvas");
+  if (row.created_by === "manual") throw new Refused("That work email was entered by hand, so it is kept as it is");
+  return row;
+}
+
+export async function addPersonEmail(env, user, args) {
+  const f = check(z.strictObject({ person_id: ref.unwrap(), email: z.string(), source: freeText }), args);
+  const at = locate(f.person_id), person = at && at.kind === "person" && await liveRow(env, user, "person", at.rowId);
+  if (!person) throw new Refused("person_id: must be the id of a person in Sweet Spot, from get_canvas");
+  if (!f.email.trim()) throw new Refused("email: is required");
+  const r = await addEmail(env, { person_id: person.id, email: f.email, source: f.source }, "agent");
+  if (r.body.skipped) return { ok: true, action: "skip", canvas_id: "sweet-spot", skipped: r.body.skipped, email_id: EMAIL + r.body.id,
+    note: r.body.skipped === "deleted" ? "That email was removed before, so it is not added again" : "That email is already there" };
+  await logRow(env, user, Date.now(), "add", "sweet-spot", { item_id: EMAIL + r.body.row.id, title: `Email: ${person.full_name} · ${r.body.row.email}` }).run();
+  return answer("add", "sweet-spot", { email: emailOut(r.body.row) });
+}
+
+export async function updatePersonEmail(env, user, args) {
+  const f = check(z.strictObject({ email_id: ref.unwrap(), email: z.string().optional(), source: freeText }), args);
+  const row = await emailRow(env, f.email_id);
+  const body = {};
+  if (f.email !== undefined) { if (!f.email.trim()) throw new Refused("email: cannot be empty; delete_email removes it"); body.email = f.email; }
+  if (f.source !== undefined) body.source = f.source;
+  if (!Object.keys(body).length) throw new Refused("Give email or source to change");
+  let out;
+  await logged(env, user, Date.now(), "update", "sweet-spot", { item_id: f.email_id, title: "Email: " + row.email, before: row }, async () => {
+    const r = await editEmail(env, row.id, body, "agent");
+    out = r.body.row;
+    return !!out;
+  });
+  return answer("update", "sweet-spot", { email: emailOut(out) });
+}
+
+export async function deletePersonEmail(env, user, { email_id }) {
+  const row = await emailRow(env, email_id);
+  await logged(env, user, Date.now(), "delete", "sweet-spot", { item_id: email_id, title: "Email: " + row.email, before: row }, async () =>
+    !!(await deleteEmail(env, row.id, "agent")).body.ok);
+  return answer("delete", "sweet-spot", { email: emailOut(row) });
 }
 
 /* ---- sections: topics, and the two pages whose sections are fixed ---- */
