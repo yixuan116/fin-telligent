@@ -198,6 +198,14 @@ async function photoChange(ev) {
 
 /* ---- small pieces ---- */
 const emailsOf = (id) => (P.emails || []).filter((e) => e.person_id === id).sort((a, b) => a.id - b.id);
+/* A person's entries by email, case and outer spaces ignored, in the order
+   added; an entry with no email stands alone. Display only: each entry is
+   still its own row on the server. */
+function emailGroups(es) {
+  const m = new Map();
+  es.forEach((e) => { const k = norm(e.email) || "#" + e.id; if (!m.has(k)) m.set(k, []); m.get(k).push(e); });
+  return [...m.values()];
+}
 const postsOf = (id) => P.posts.filter((q) => q.person_id === id).sort((a, b) => String(b.post_date || "").localeCompare(String(a.post_date || "")) || a.id - b.id);
 const initials = (n) => { const w = String(n || "").trim().split(/\s+/).filter(Boolean); return w.length ? (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : "")).toUpperCase() : ""; };
 const photoSrc = (k) => !k ? "" : /^(https:\/\/|data:image\/)/.test(k) ? k : "/api/photo/" + encodeURIComponent(k);
@@ -425,8 +433,13 @@ function table() {
       <td class="pst" data-pe="people:${p.id}:status">${statusChip(p.status || "未联系")}</td>
       <td class="pfv" data-pe="people:${p.id}:found_via">${p.found_via ? `<span class="ptag">${esc(p.found_via)}</span>` : ""}</td>
       <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td class="prl">${roleTag(p, true)}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
-    const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(es.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
-    const email = `<td class="pem" data-stack="email">${es.length ? em(es[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${es.slice(1).map((e) => em(e, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
+    /* One line per distinct email; its sources, in the order added, are tags beside it. */
+    const gs = emailGroups(es);
+    const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(gs.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
+    /* Several sources: each tag is its own entry, with its own edit and its own ×. */
+    const src = (e) => `<span class="pes" data-em="${e.id}"><span class="ptag">${e.source ? esc(e.source) : "—"}</span><button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove this source" title="Remove">×</button></span>`;
+    const line = (g, i) => g.length === 1 ? em(g[0], i) : `<div class="pent pemg" data-em="${g[0].id}">${val(esc(g[0].email))}<span class="pesl">${g.map(src).join("")}</span>${i === 0 ? more(gs.length) : ""}</div>`;
+    const email = `<td class="pem" data-stack="email">${gs.length ? line(gs[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${gs.slice(1).map((g) => line(g, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
     /* Posts, newest first, spread over three cells whose entries line up. */
     const cell = (cls, f, render) => {
       const ent = (q, i) => `<div class="pent${cls}" data-i="${i}" data-pe="posts:${q.id}:${f}">${render(q, i)}</div>`;
@@ -519,7 +532,8 @@ function emailEdit(pid, id) {
   const tr = main.querySelector(`tr[data-row="${pid}"]`); if (!tr || tr.querySelector(".pemed")) return;
   const e = id != null ? (P.emails || []).find((x) => x.id === id) : null;
   let host;
-  if (e) host = tr.querySelector(`[data-em="${id}"]`);
+  /* An entry edits on its email's line, even when it is one source of several. */
+  if (e) { host = tr.querySelector(`[data-em="${id}"]`); host = host && host.closest(".pent"); }
   else {
     host = tr.querySelector("td.pem .pnone");
     if (!host) { host = document.createElement("div"); host.className = "pent"; const add = tr.querySelector("td.pem .paddl").parentElement; add.before(host); }
@@ -614,7 +628,7 @@ function sourceCombo(inp, list = sourceList, whole = false, { render = esc, max 
 }
 async function delEmail(id) {
   const e = (P.emails || []).find((x) => x.id === id); if (!e) return;
-  if (!confirm(`Remove ${e.email || "this email"}?`)) return;
+  if (!confirm(`Remove ${e.email || "this email"}${e.source ? ` (${e.source})` : ""}?`)) return;
   try { await api("DELETE", `/emails/${id}`, { by: "manual" }); } catch (err) { note(err.message); return; }
   P.emails = P.emails.filter((x) => x.id !== id);
   drawView();
@@ -920,7 +934,7 @@ main.addEventListener("click", (ev) => {
   const tr = t.closest("tr[data-row]"), td = t.closest("td");
   if (tr && td && (td.dataset.stack || td.classList.contains("pact")) && !tr.classList.contains("open")) {
     setOpen(+tr.dataset.row);
-    if (td.querySelector(".pn") || td.classList.contains("pact")) return;
+    if (td.querySelector(".pn, .pes") || td.classList.contains("pact")) return;
     if (td.classList.contains("pem")) { const f = td.querySelector("[data-em]"); emailEdit(+tr.dataset.row, f ? +f.dataset.em : null); return; }
     const f = td.querySelector("[data-pe]"); if (f) editCell(f.dataset.pe, f);
     return;

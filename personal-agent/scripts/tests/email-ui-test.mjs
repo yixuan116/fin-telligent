@@ -119,6 +119,51 @@ try{
  await ev(p,`localStorage.removeItem('shsf-pipe-colw');true`);await p.goto(`${B}/`);await wait(1800);
  await ev(p,`window.__errs=[];true`);
  await full(SP+"/em-collapsed.png");
+ // one email from several sources: one line, its tags side by side
+ const SH=process.env.PA_SHOTS||SP;
+ await post("/emails",{person_id:JO,email:"  JO@Globex.example ",source:"Apollo",by:"manual"});
+ await ev(p,`window.__errs=[];true`);await p.goto(`${B}/`);await wait(1800);
+ const jo=()=>ev(p,`(()=>{const c=document.querySelector('${row(JO)} td.pem');const ls=[...c.querySelectorAll(':scope>.pent, .pmore .pent[data-em]')];const f=ls[0];return {lines:ls.length,email:f.querySelector('.pev').textContent,tags:[...f.querySelectorAll('.ptag')].map(t=>t.textContent),pn:f.querySelector('.pn')?.textContent||'',top:[...f.querySelectorAll('.ptag')].map(t=>Math.round(t.getBoundingClientRect().top)),h:Math.round(document.querySelector('${row(JO)}').getBoundingClientRect().height)}})()`);
+ let J=await jo();
+ check("one email from two sources: one line, two tags in the order added, no +N",J.lines===1&&J.email==="jo@globex.example"&&J.tags.join("|")==="Hunter|Apollo"&&J.pn===""&&J.top[0]===J.top[1],J);
+ check("...and the row height stays as it was",J.h===hs[0],{J,hs});
+ L=await (await fetch(B+"/api/pipeline",{headers:H})).json();
+ check("...stored as two entries, as before",L.emails.filter(e=>e.person_id===JO).length===2);
+ await post("/emails",{person_id:JO,email:"jwu@globex.example",source:"Hunter",by:"manual"});
+ await p.goto(`${B}/`);await wait(1800);
+ J=await jo();
+ check("two different emails still show +1",J.pn==="+1"&&J.tags.join("|")==="Hunter|Apollo"&&J.h===hs[0],J);
+ await p.clickOn(`${row(JO)} td.pem`);await wait(450);
+ J=await jo();
+ check("open row: the grouped line, then the other email",await ev(p,`document.querySelector('${row(JO)}').classList.contains('open')&&!document.querySelector('.pemed')`)&&J.lines===2,J);
+ check("open row: each source its own ×",await ev(p,`document.querySelectorAll('${row(JO)} td.pem .pemg .pes .pxx').length===2&&[...document.querySelectorAll('${row(JO)} td.pem .pemg .pxx')].every(x=>getComputedStyle(x).visibility==='visible')`));
+ await p.shot(SH+"/email-group-desktop.png");
+ L=await (await fetch(B+"/api/pipeline",{headers:H})).json();
+ const ap=L.emails.find(e=>e.person_id===JO&&e.source==="Apollo"),hu=L.emails.find(e=>e.person_id===JO&&e.source==="Hunter"&&/^jo@/.test(e.email));
+ await p.clickOn(`${row(JO)} .pes[data-em="${ap.id}"] .ptag`);await wait(300);
+ check("a source tag opens its own entry's edit",await ev(p,`(()=>{const e=document.querySelector('.pemed');return !!e&&e.querySelector('.psrc').value==='Apollo'})()`));
+ await p.key("Escape");await wait(400);
+ await ev(p,`window.__conf=0;window.confirm=()=>{__conf++;return true};true`);
+ if(!(await ev(p,`document.querySelector('${row(JO)}').classList.contains('open')`))){await p.clickOn(`${row(JO)} td.pem`);await wait(450);}
+ await p.clickOn(`${row(JO)} [data-pp=delem][data-id="${ap.id}"]`);await wait(700);
+ L=await (await fetch(B+"/api/pipeline",{headers:H})).json();
+ check("removing one source: one confirm, only that entry goes",(await ev(p,`__conf`))===1&&!L.emails.some(e=>e.id===ap.id)&&L.emails.some(e=>e.id===hu.id));
+ J=await jo();
+ check("...the email stays with its other source",J.email==="jo@globex.example"&&J.tags.join("|")==="Hunter",J);
+ await ev(p,`(()=>{const i=document.querySelector('.psq');i.value='jo@globex';i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);await wait(300);
+ check("search still finds the email",(await ev(p,`[...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>+r.dataset.row).join()`))===String(JO));
+ await p.clickOn('.psx');await wait(300);
+ await post("/emails",{person_id:JO,email:"jo@globex.example",source:"Apollo",by:"manual"});
+ await p.goto(`${B}/`);await wait(1800);
+ await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+ // phone: the grouped line, open
+ await p.emulate({width:390,height:844});await wait(500);await ev(p,`dispatchEvent(new Event('resize'));true`);await wait(300);
+ await ev(p,`(()=>{const c=document.querySelector('${row(JO)} td.pem');c.scrollIntoView({block:'center',inline:'center'});return true})()`);await wait(300);
+ await p.clickOn(`${row(JO)} td.pem`);await wait(500);
+ check("phone: the grouped line opens with its tags",await ev(p,`document.querySelector('${row(JO)}').classList.contains('open')&&document.querySelectorAll('${row(JO)} .pemg .pes').length===2`));
+ await p.shot(SH+"/email-group-phone.png");
+ await p.clickOn('h1');await wait(400);
+ await p.emulate({width:1440,height:1000,dpr:1,mobile:false});await wait(400);
  // phone: controls only when open
  await p.emulate({width:390,height:844});await wait(500);await ev(p,`dispatchEvent(new Event('resize'));true`);await wait(300);
  check("phone: no page-wide sideways overflow",await ev(p,`document.documentElement.scrollWidth<=390`));
