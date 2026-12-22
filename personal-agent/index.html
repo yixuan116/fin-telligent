@@ -616,6 +616,17 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .kadd:hover{color:var(--ink)}
 .knone{color:var(--soft);font-size:14px;padding:10px 0}
 .bt mark{background:color-mix(in srgb,var(--gold) 32%,transparent);color:inherit;border-radius:2px}
+/* Earnings calls by calendar quarter: a smaller heading inside the section. */
+.kqt{display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;min-height:36px;padding:10px 0 2px 44px;font-size:13px;color:var(--soft);letter-spacing:.02em}
+.kgrid .kqt{padding-left:40px}
+.kqt .kqn{color:var(--ink);font-weight:500}
+.kqt:hover .kqn{color:var(--blue)}
+.kqt .agv{margin-left:auto;align-self:center;width:6px;height:6px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
+.kq.kqshut .kqt .agv{transform:rotate(-45deg)}
+/* A "name: link" line, drawn as a small button; the text itself is unchanged. */
+.bt .kbtns{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px;white-space:normal}
+.bt a.kbtn{display:inline-flex;align-items:center;min-height:28px;max-width:100%;padding:2px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--paper);color:var(--ink);font-size:13px;line-height:1.3;overflow-wrap:anywhere}
+.bt a.kbtn:hover{text-decoration:none;border-color:var(--soft);background:color-mix(in srgb,var(--ink) 6%,transparent)}
 /* Vertical is one column; horizontal lays the sections out as cards that
    reflow with the window, the way Launch lays out its groups. */
 .ksw{margin:0 0 4px}
@@ -1592,7 +1603,42 @@ function linkText(t,q){
  }
  return out+hl(t.slice(at));
 }
-function blockHtml(b,hint,q){
+/* On Home Base, a line that is only a name, a colon and one address shows
+   as a small button carrying the name; buttons on lines next to each other
+   sit side by side. Every other line is drawn as linkText draws it. The
+   button is an a.blink, so it opens the way every link does and a press
+   on it does not start editing. Drawing only: the text is unchanged. */
+const BTN_LINE=/^\s*([^:：]+?)\s*[:：]\s*(https?:\/\/[^\s<>"']+)\s*$/;
+function buttonText(t,q){
+ const lines=(t||'').split('\n'),parts=[];
+ for(const line of lines){
+  const m=BTN_LINE.exec(line);
+  if(!m||!/^https?:\/\/./.test(m[2])){parts.push({text:line});continue}
+  const u=m[2],name=m[1];
+  /* A search that only finds the address marks the whole name. */
+  let label=linkText(name,q);
+  if(q&&!name.toLowerCase().includes(q)&&u.toLowerCase().includes(q))label=`<mark>${label}</mark>`;
+  const a=`<a class="blink kbtn" href="${esc(u)}" target="_blank" rel="noopener">${label}</a>`;
+  const last=parts[parts.length-1];
+  if(last&&last.btn)last.btn.push(a);else parts.push({btn:[a]});
+ }
+ if(!parts.some(p=>p.btn))return linkText(t,q);
+ /* The button row is a block of its own, so the line break before it is
+    already there; only an empty line just above it needs one more. */
+ let out='';
+ parts.forEach((p,i)=>{
+  if(p.btn){out+=`<span class="kbtns">${p.btn.join('')}</span>`;return}
+  const prev=parts[i-1],next=parts[i+1];
+  if(prev&&!prev.btn)out+='\n';
+  out+=linkText(p.text,q);
+  if(next&&next.btn&&p.text==='')out+='\n';
+ });
+ return out;
+}
+const HOME='c1795812602618608';
+/* What a block shows while it is not being edited. */
+const drawText=(b,cid,q)=>cid===HOME&&b.t!=='todo'?buttonText(b.text,q):linkText(b.text,q);
+function blockHtml(b,hint,q,cid){
  const handle=`<button class="bp" data-bp="${b.id}" aria-label="Add a block below" tabindex="-1">+</button>`
   +`<span class="bh" data-bh="${b.id}" aria-label="Drag to reorder" role="button" tabindex="-1"></span>`;
  if(b.t==='img')
@@ -1600,7 +1646,7 @@ function blockHtml(b,hint,q){
    ${b.photo?`<img src="/api/photo/${encodeURIComponent(b.photo)}" alt="">`
     :`<label class="bimg">Choose a picture<input type="file" accept="image/*" data-bimg="${b.id}"></label>`}
    <button class="bx" data-bx="${b.id}" aria-label="Remove this block">×</button></div>`;
- const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${linkText(b.text,q)}</div>`;
+ const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${drawText(b,cid,q)}</div>`;
  if(b.t==='todo')
   return `<div class="bl todo${b.done?' done':''}" data-b="${b.id}" data-t="todo">${handle}<input type="checkbox" data-bck="${b.id}" ${b.done?'checked':''} aria-label="Done">${box}</div>`;
  if(b.t==='li')
@@ -1622,7 +1668,7 @@ function renderPage(c){
  const hint=i=>L.length?(i===L.length-1?'Type / for a block':''):'Start writing.';
  $('#canvas').innerHTML=`<div class="page">
   ${pageHead(c)}
-  <div class="blocks" id="blocks">${draw.map((b,i)=>blockHtml(b,hint(i))).join('')}</div>
+  <div class="blocks" id="blocks">${draw.map((b,i)=>blockHtml(b,hint(i),"",c.id)).join('')}</div>
   <div class="pfill" data-pfill="${esc(c.id)}"></div>
  </div>`;
 }
@@ -1650,6 +1696,36 @@ const keepFold=()=>{try{localStorage.setItem(KFOLD,JSON.stringify(kfold))}catch(
 const lastSec=secs=>{let v='';try{v=localStorage.getItem(KLAST)||''}catch(e){}return secs.some(x=>x.id===v)?v:secs[0].id};
 const filled=b=>!!(b.photo||(b.text||'').trim());
 
+/* ---- M7 Earnings Calls, by calendar quarter ----
+   An item's first line reads Company · fiscal label · call date. It goes
+   under the calendar quarter that ended most recently before the call: a
+   call in October to December 2026 under 2026 Q3, one in January to March
+   2027 under 2026 Q4. Worked out from the date each time it is drawn;
+   nothing is stored, and the company's own fiscal label is left as written.
+   Newest quarter first, items in their page order; one without a date on
+   its first line sits below the quarters. A quarter folds like a section:
+   by default the newest is open and the older ones are folded, and a
+   choice made here is kept on this device. */
+const KQSEC='s1797716631276665',KQFOLD='shsf-kqfold';
+let kqfold={};try{kqfold=JSON.parse(localStorage.getItem(KQFOLD))||{}}catch(e){}
+function callQuarter(b){
+ const m=/(\d{4})-(\d{2})-(\d{2})/.exec(((b&&b.text)||'').split('\n')[0]);if(!m)return null;
+ const y=+m[1],mo=+m[2],d=+m[3],dt=new Date(Date.UTC(y,mo-1,d));
+ if(mo<1||mo>12||dt.getUTCMonth()!==mo-1||dt.getUTCDate()!==d)return null;
+ const n=Math.floor((mo-1)/3);
+ return n?`${y} Q${n}`:`${y-1} Q4`;
+}
+function quarterBody(sid,all,hit,q,one){
+ const groups=new Map(),rest=[];
+ all.forEach(b=>{const k=callQuarter(b);if(!k){rest.push(b);return}if(!groups.has(k))groups.set(k,[]);groups.get(k).push(b)});
+ const keys=[...groups.keys()].sort((a,b)=>a<b?1:a>b?-1:0);
+ return keys.map((k,i)=>{
+  const list=groups.get(k),shown=q?list.filter(hit):list;
+  if(q&&!shown.length)return '';
+  const fk=sid+'|'+k,v=kqfold[fk],folded=v?v==='shut':i>0,shut=!q&&folded;
+  return `<div class="kq${shut?' kqshut':''}" data-kq="${esc(k)}"><button class="kqt" data-kqfold="${esc(fk)}" data-kqwas="${folded?'shut':'open'}" aria-expanded="${!shut}"><span class="kqn">${esc(k)}</span><span class="ksc">${list.filter(filled).length}</span><span class="agv" aria-hidden="true"></span></button>${shut?'':shown.map(one).join('')}</div>`;
+ }).join('')+(q?rest.filter(hit):rest).map(one).join('');
+}
 function libBody(c){
  const secs=libOf(c.id),L=pageOf(c.id),q=libQ.trim().toLowerCase();
  const hit=b=>b.t!=='img'&&(b.text||'').toLowerCase().includes(q);
@@ -1666,9 +1742,11 @@ function libBody(c){
    :m==='confirm'?`<div class="kact"><span>Delete ${esc(s.name)}?</span><button class="kdel" data-kdelok="${esc(s.id)}">Delete</button><button data-kclose>Cancel</button></div>`:'';
   /* An empty section still shows one line to write on. */
   const draw=shown.length||q?shown:[{id:nid(),t:'p',text:''}];
+  const one=b=>blockHtml(b,all.length?'':'Start writing.',q,c.id);
+  const body=s.id===KQSEC&&all.length?quarterBody(s.id,all,hit,q,one):draw.map(one).join('');
   return `<section class="ksec${shut?' kshut':''}" data-sec="${esc(s.id)}">
    <div class="ksh">${head}${q?'':`<span class="bh kgh" data-kgh="${esc(s.id)}" aria-label="Drag to move this section" role="button" tabindex="-1"></span>`}<button class="kso" data-kopt="${esc(s.id)}" aria-label="Section options" aria-expanded="${m==='menu'}">⋯</button></div>${act}
-   ${shut?'':`<div class="ksb">${draw.map(b=>blockHtml(b,all.length?'':'Start writing.',q)).join('')}</div>`}</section>`;
+   ${shut?'':`<div class="ksb">${body}</div>`}</section>`;
  }).join('');
  return out||`<p class="knone">Nothing matches “${esc(libQ.trim())}”.</p>`;
 }
@@ -1731,6 +1809,9 @@ $('#canvas').addEventListener('focusout',ev=>{
 $('#canvas').addEventListener('click',ev=>{
  const lay=ev.target.closest('[data-klay]');
  if(lay){ev.preventDefault();klay=lay.dataset.klay==='h'?'h':'v';try{localStorage.setItem(KLAY,klay)}catch(e){}render();return}
+ const kq=ev.target.closest('[data-kqfold]');
+ if(kq){ev.preventDefault();kqfold[kq.dataset.kqfold]=kq.dataset.kqwas==='shut'?'open':'shut';
+  try{localStorage.setItem(KQFOLD,JSON.stringify(kqfold))}catch(e){}libRedraw();return}
  const t=ev.target.closest('[data-kfold],[data-kopt],[data-krename],[data-kdel],[data-kdelok],[data-kclose],[data-kadd]');if(!t)return;
  const d=t.dataset,cid=activeId(),secs=libOf(cid);if(!secs)return;
  ev.preventDefault();
@@ -1974,6 +2055,15 @@ $('#canvas').addEventListener('click',ev=>{
 },true);
 $('#canvas').addEventListener('focusin',ev=>{
  const el=ev.target.closest&&ev.target.closest('[data-bt]');if(!el)return;
+ /* A button stands for a whole line, so the block gets its own text back
+    as it is stored, with the caret at the end if the click left it outside. */
+ if(el.querySelector('.kbtns')){
+  const b=blockById(activeId(),+el.dataset.bt);if(!b)return;
+  el.textContent=b.text||'';
+  const s=getSelection();
+  if(!s.anchorNode||!el.contains(s.anchorNode)){const r=document.createRange();r.selectNodeContents(el);r.collapse(false);s.removeAllRanges();s.addRange(r)}
+  return;
+ }
  const as=el.querySelectorAll('a.blink,mark');if(!as.length)return;
  as.forEach(a=>a.replaceWith(...a.childNodes));el.normalize();
 });
@@ -1982,7 +2072,7 @@ $('#canvas').addEventListener('focusout',ev=>{
  setTimeout(()=>{
   if(!el.isConnected||document.activeElement===el)return;
   const b=blockById(activeId(),+el.dataset.bt),t=b?b.text||'':blockText(el);
-  if(/https?:\/\//.test(t)&&!el.querySelector('a.blink'))el.innerHTML=linkText(t);
+  if(/https?:\/\//.test(t)&&!el.querySelector('a.blink'))el.innerHTML=b?drawText(b,activeId()):linkText(t);
  },0);
 });
 /* Clicking the room under the last block carries on from there. */

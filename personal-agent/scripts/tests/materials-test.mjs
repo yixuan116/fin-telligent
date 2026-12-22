@@ -85,7 +85,9 @@ try{
  check("search Yale shows only that block, under its heading",secs.length===1&&secs[0].name==="求职材料"&&JSON.stringify(secs[0].blocks)===JSON.stringify([106]),secs);
  check("and unfolds the folded section that has it",!secs[0].shut);
  const marks=await ev(p,`[...document.querySelectorAll('[data-bt="106"] mark')].map(m=>m.textContent)`);
- check("the match is highlighted, in the text and in the link",marks.join()==="Yale,yale",marks);
+ /* The Yale OCS line is "name: link", so it shows as a button carrying the
+    name; the match is marked in that name, and the link is on the button. */
+ check("the match is highlighted, on the button that carries the link",marks.join()==="Yale"&&await ev(p,`document.querySelector('[data-bt="106"] a.kbtn mark')?.textContent==='Yale'`),marks);
  check("the search box keeps focus while typing",await ev(p,`document.activeElement.id==='ksearch'`));
  await search("yale");
  check("case does not matter",JSON.stringify((await sections()).map(s=>s.blocks))===JSON.stringify([[106]]));
@@ -323,6 +325,162 @@ try{
  check("no page errors",await ev(p,`__errs.length===0`),await ev(p,`__errs`));
 }finally{await b.close()}
 rmSync(prof,{recursive:true,force:true});
+
+/* ---- Home Base: M7 Earnings Calls by calendar quarter, "name: link"
+   buttons, and the search box pinned at the top ----
+   Its own page, shaped like the real one: the seven M7 calls, a fixture
+   call dated 2027-01-28, an item with no date, a plain "name: text" line
+   and a to-do with a link. A fresh profile, so no fold is remembered yet. */
+{
+ const M7="s1797716631276665";
+ const CALLS=[
+  {id:201,text:"Meta · Q3 2026 · 2026-10-21\nTranscript: https://s21.q4cdn.com/399680738/files/content_files/META-Q3-2026-Earnings-Call-Transcript.pdf\nReplay: https://events.q4inc.com/attendee/132342320"},
+  {id:202,text:"Alphabet · Q3 2026 · 2026-10-28\nTranscript: https://s206.q4cdn.com/479360582/files/doc_events/2026/Oct/28/2026_Q3_Earnings_Transcript.pdf\nReplay: https://abc.xyz/investor/events/event-details/2026/2026-Q3-Earnings-Call-2026-Ujou16CTw9/default.aspx"},
+  {id:203,text:"Nvidia · FY27 Q3 · 2026-11-17\nTranscript: https://s201.q4cdn.com/141608511/files/content_files/NVDA-3Q27-Earnings-Transcript.pdf\nReplay: https://events.q4inc.com/attendee/902213296"},
+  {id:204,text:"Microsoft · FY27 Q1 · 2026-10-28\nTranscript + Replay: https://www.microsoft.com/en-us/investor/events/fy-2027/earnings-fy-2027-q1"},
+  {id:205,text:"Apple · FY26 Q4 · 2026-11-02\nTranscript (Six Colors): https://sixcolors.com/post/2026/11/hello-everyone-its-john-apples-q4-2026-earnings-call-transcript/\nReplay: https://www.apple.com/investor/earnings-call"},
+  {id:206,text:"Amazon · Q3 2026 · 2026-10-29\nTranscript (Motley Fool): https://www.fool.com/earnings/call-transcripts/2026/10/30/amazon-amzn-q3-2026-earnings-call-transcript/\nReplay: https://s2.q4cdn.com/299287126/files/doc_earnings/2026/q3/Q3-2026-Amazon-Earnings-Conference-Call.mp3"},
+  {id:207,text:"Tesla · Q3 2026 · 2026-10-21\nTranscript (Motley Fool): https://www.fool.com/earnings/call-transcripts/2026/10/22/tesla-tsla-q3-2026-earnings-call-transcript/\nReplay: https://ir.tesla.com/webcast-2026-10-21"}
+ ].map(x=>({...x,t:"p",s:M7}));
+ const FIRST={201:"Meta · Q3 2026 · 2026-10-21",202:"Alphabet · Q3 2026 · 2026-10-28",203:"Nvidia · FY27 Q3 · 2026-11-17",204:"Microsoft · FY27 Q1 · 2026-10-28",205:"Apple · FY26 Q4 · 2026-11-02",206:"Amazon · Q3 2026 · 2026-10-29",207:"Tesla · Q3 2026 · 2026-10-21"};
+ const HB=[
+  {id:301,t:"p",text:"Linkedin: ",s:"k1"},
+  {id:302,t:"p",text:"linkedin search: hiring AND (\"FP&A\" OR \"strategic finance\") AND (\"Bay Area\" OR \"San Francisco\") NOT India",s:"k2"},
+  {id:303,t:"p",text:"Yale OCS · How to Find Email Addresses for Networking: https://ocs.yale.edu/resources/how-to-find-email-addresses-for-networking/",s:"k2"},
+  {id:304,t:"p",text:"⛰️ Example ridge trail\n📍 1 Example Rd\nBay Trail · free parking\n\n🌊 Example shoreline\n📍 2 Example Dr",s:"k3"},
+  ...CALLS,
+  {id:208,t:"p",text:"Example Co · FY27 Q2 · 2027-01-28\nTranscript: https://example.com/q4-transcript",s:M7},
+  {id:209,t:"p",text:"Calls to add next quarter",s:M7},
+  {id:401,t:"todo",text:"CareerBuilder: https://www.careerbuilder.com",s:"s1797886265926077",done:false}
+ ];
+ const st1=JSON.parse(sql(["--command","SELECT state FROM states"])[0].state);
+ st1.pages[CID]=HB;
+ st1.secs=st1.secs||{};
+ st1.secs[CID]=[{id:"k1",name:"基本信息"},{id:"k2",name:"求职材料"},{id:"k3",name:"生活 · Hiking"},{id:M7,name:"M7 Earnings Calls"},{id:"s1797886265926077",name:"Job Alerts 注册"}];
+ const hbSql=SP+"/materials-homebase.sql";
+ (await import("node:fs")).writeFileSync(hbSql,`UPDATE states SET state=${q(JSON.stringify(st1))}, updated_at=${Date.now()} WHERE user_id=${q(row.user_id)};`);
+ sql(["--file",hbSql]);
+ const profH=SP+"/chrome-prof-materials-home";rmSync(profH,{recursive:true,force:true});
+ const bh=await launch(profH,{size:"1440,900"});
+ try{
+  p=await bh.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(s,o)=>{await p.eval(`document.querySelector(${JSON.stringify(s)})?.scrollIntoView({block:'center'});true`);await wait(120);return _c(s,o)};
+  await p.emulate({width:1440,height:900,mobile:false,dpr:1});
+  const open=async()=>{await p.goto(`${B}/`);await wait(1500);
+   await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+   if(!(await ev(p,`!!document.querySelector('.ksec')`))){await p.clickOn(`#tabs .tab[data-id="${CID}"]`);await wait(600)}};
+  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
+  await ev(p,`localStorage.setItem('shsf-klay','v');true`);
+  await open();
+  const quarters=()=>ev(p,`[...document.querySelectorAll('.ksec[data-sec="${M7}"] .kq')].map(e=>({q:e.dataset.kq,count:e.querySelector('.ksc').textContent,shut:e.classList.contains('kqshut'),blocks:[...e.querySelectorAll('.bl')].map(x=>+x.dataset.b)}))`);
+  const firsts=ids=>ev(p,`${JSON.stringify(ids)}.map(id=>document.querySelector('[data-bt="'+id+'"]').innerText.split('\\n')[0])`);
+
+  /* ---- quarters ---- */
+  let qs=await quarters();
+  check("M7: quarters newest first, 2026 Q4 above 2026 Q3, each with its count",JSON.stringify(qs.map(x=>[x.q,x.count]))===JSON.stringify([["2026 Q4","1"],["2026 Q3","7"]]),qs);
+  check("by default the newest quarter is open and the older one folded",!qs[0].shut&&qs[1].shut&&JSON.stringify(qs[0].blocks)===JSON.stringify([208])&&qs[1].blocks.length===0,qs);
+  check("the fixture dated 2027-01-28 sits under 2026 Q4",JSON.stringify(qs[0].blocks)===JSON.stringify([208]));
+  check("the quarter heading folds with the same arrow as the sections",await ev(p,`(()=>{const a=document.querySelector('.kq .agv');return !!a&&getComputedStyle(a).borderRightStyle==='solid'&&!!document.querySelector('.kq .kqt[aria-expanded]')})()`));
+  const below=await ev(p,`(()=>{const ksb=document.querySelector('.ksec[data-sec="${M7}"] .ksb'),last=ksb.lastElementChild;return {cls:last.className,id:last.dataset.b,inQ:!!last.closest('.kq')}})()`);
+  check("an item with no date on its first line sits below the quarters",below.id==="209"&&!below.inQ,below);
+  await p.clickOn(`[data-kqfold="${M7}|2026 Q3"]`);await wait(200);
+  qs=await quarters();
+  check("all seven M7 calls sit under 2026 Q3, in their page order",JSON.stringify(qs[1].blocks)===JSON.stringify([201,202,203,204,205,206,207]),qs);
+  const f=await firsts([201,202,203,204,205,206,207]);
+  check("each keeps its own fiscal label: Microsoft FY27 Q1, Apple FY26 Q4, Nvidia FY27 Q3",JSON.stringify(f)===JSON.stringify(Object.values(FIRST)),f);
+  /* fold the newest, reload: both choices are kept on this device */
+  await p.clickOn(`[data-kqfold="${M7}|2026 Q4"]`);await wait(200);
+  await open();
+  qs=await quarters();
+  check("folding a quarter survives a reload",qs[0].shut&&!qs[1].shut&&qs[1].blocks.length===7,qs);
+  const st2=await server();
+  check("nothing about quarters is stored with the items",JSON.stringify(st2.pages[CID].map(b=>Object.keys(b).sort().join()))===JSON.stringify(HB.map(b=>Object.keys(b).sort().join()))&&st2.pages[CID].every((b,i)=>b.text===HB[i].text),st2.pages[CID]);
+
+  /* ---- buttons ---- */
+  const btns=id=>ev(p,`[...document.querySelectorAll('[data-bt="${id}"] a.kbtn')].map(a=>({name:a.textContent,href:a.getAttribute('href'),target:a.target,rel:a.rel,row:a.parentElement.className}))`);
+  const mb=await btns(201);
+  check("Meta shows two buttons, Transcript and Replay, with their links, target _blank, rel noopener",mb.length===2&&mb[0].name==="Transcript"&&mb[0].href==="https://s21.q4cdn.com/399680738/files/content_files/META-Q3-2026-Earnings-Call-Transcript.pdf"&&mb[1].name==="Replay"&&mb[1].href==="https://events.q4inc.com/attendee/132342320"&&mb.every(x=>x.target==="_blank"&&x.rel==="noopener"&&x.row==="kbtns"),mb);
+  check("the first line reads as written, no raw link left on screen",await ev(p,`(()=>{const el=document.querySelector('[data-bt="201"]');return el.innerText.split('\\n')[0]==='Meta · Q3 2026 · 2026-10-21'&&!/https?:/.test(el.innerText)})()`));
+  const pos=await ev(p,`[...document.querySelectorAll('[data-bt="201"] a.kbtn')].map(a=>{const r=a.getBoundingClientRect();return {t:Math.round(r.top),l:Math.round(r.left),r:Math.round(r.right)}})`);
+  check("consecutive buttons sit side by side",pos.length===2&&pos[0].t===pos[1].t&&pos[1].l>pos[0].r,pos);
+  const names=[...(await btns(204)),...(await btns(206)),...(await btns(205))].map(x=>x.name);
+  check("names carry over: Transcript + Replay, Transcript (Motley Fool), Transcript (Six Colors)",JSON.stringify(names)===JSON.stringify(["Transcript + Replay","Transcript (Motley Fool)","Replay","Transcript (Six Colors)","Replay"]),names);
+  check("a name: text line with no link stays plain text",await ev(p,`(()=>{const el=document.querySelector('[data-bt="302"]');return !el.querySelector('a')&&el.textContent===${JSON.stringify(HB[1].text)}})()`));
+  check("Linkedin: with nothing after it stays plain text",await ev(p,`(()=>{const el=document.querySelector('[data-bt="301"]');return !el.querySelector('a')&&el.textContent==='Linkedin: '})()`));
+  check("a name: link line in any other section is a button too",(await btns(303)).length===1&&(await btns(303))[0].name==="Yale OCS · How to Find Email Addresses for Networking");
+  check("every other line shows exactly as before, blank line included",await ev(p,`document.querySelector('[data-bt="304"]').innerText===${JSON.stringify(HB[3].text)}`));
+  check("a to-do stays as it is: its link a link, not a button",await ev(p,`(()=>{const el=document.querySelector('[data-bt="401"]');return !el.querySelector('.kbtn')&&el.querySelector('a.blink')?.getAttribute('href')==='https://www.careerbuilder.com'&&el.innerText==='CareerBuilder: https://www.careerbuilder.com'})()`));
+  /* a click on a button opens the link and never the editor */
+  await ev(p,`window.__opened=[];window.open=(...x)=>{__opened.push(x);return null};true`);
+  await p.clickOn(`[data-bt="201"] a.kbtn:last-child`);await wait(300);
+  const op=await ev(p,`__opened`);
+  check("clicking Replay opens it in a new tab",op.length===1&&op[0][0]==="https://events.q4inc.com/attendee/132342320"&&op[0][1]==="_blank"&&/noopener/.test(op[0][2]||''),op);
+  check("and does not open the editor",await ev(p,`document.activeElement!==document.querySelector('[data-bt="201"]')&&!!document.querySelector('[data-bt="201"] a.kbtn')`));
+  /* editing the Meta block shows its raw text */
+  const at=await ev(p,`(()=>{const t=document.querySelector('[data-bt="201"]').firstChild;const rg=document.createRange();rg.setStart(t,2);rg.setEnd(t,3);const q=rg.getBoundingClientRect();return {x:q.left+q.width/2,y:q.top+q.height/2}})()`);
+  await p.click(at.x,at.y);await wait(300);
+  check("editing the Meta block shows the raw text, links and all",await ev(p,`document.activeElement===document.querySelector('[data-bt="201"]')&&!document.querySelector('[data-bt="201"] a')&&document.querySelector('[data-bt="201"]').innerText===${JSON.stringify(CALLS[0].text)}`),await ev(p,`document.querySelector('[data-bt="201"]').innerText`));
+  check("no link opened by that click",(await ev(p,`__opened.length`))===1);
+  await p.clickOn('.ptitle');await wait(300);
+  check("leaving it draws the buttons again",(await btns(201)).length===2);
+  await wait(2500);
+  let st3=await server();
+  check("the stored Meta text is unchanged",st3.pages[CID].find(b=>b.id===201).text===CALLS[0].text&&st3.pages[CID].every((b,i)=>b.text===HB[i].text));
+
+  /* ---- search ---- */
+  await p.clickOn(`[data-kqfold="${M7}|2026 Q3"]`);await wait(200);
+  check("2026 Q3 folded again before searching",(await quarters())[1].shut);
+  await search("Nvidia");
+  qs=await quarters();
+  check("searching Nvidia opens the folded quarter with the match",qs.length===1&&qs[0].q==="2026 Q3"&&!qs[0].shut&&JSON.stringify(qs[0].blocks)===JSON.stringify([203]),qs);
+  await search("events.q4inc.com/attendee/9022");
+  qs=await quarters();
+  check("search still matches the raw text, links included",qs.length===1&&JSON.stringify(qs[0].blocks)===JSON.stringify([203])&&await ev(p,`!!document.querySelector('[data-bt="203"] a.kbtn mark')`),qs);
+  await search("");
+  qs=await quarters();
+  check("clearing the search restores the folds",qs.length===2&&qs[0].shut&&qs[1].shut,qs);
+  await p.clickOn(`[data-kqfold="${M7}|2026 Q3"]`);await wait(200);
+
+  /* ---- drag, capture and editing still work ---- */
+  let from=await (async()=>{await p.eval(`document.querySelector('[data-bh="207"]').scrollIntoView({block:'center'});true`);await wait(100);return p.at('[data-bh="207"]')})();
+  let to=await p.at('[data-b="201"]');
+  await p.drag(from,{x:to.x,y:to.y-6});await wait(300);
+  const ord=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].filter(b=>b.s==='${M7}').map(b=>b.id)`);
+  check("dragging Tesla above Meta reorders it inside its quarter",ord[0]===207&&ord[1]===201&&JSON.stringify((await quarters())[1].blocks.slice(0,2))===JSON.stringify([207,201]),{ord,qs:await quarters()});
+  await ev(p,`(()=>{const s=document.querySelector('#kcsec');s.value='${M7}';s.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);
+  await p.clickOn('#kcap');await p.type("Netflix · Q4 2026 · 2027-01-20");await p.key("Enter");await wait(300);
+  qs=await quarters();
+  const nf=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.text==='Netflix · Q4 2026 · 2027-01-20')`);
+  check("quick capture into M7 lands under its quarter",nf&&nf.s===M7&&qs[0].q==="2026 Q4"&&qs[0].count==="2",{nf,qs});
+  await p.clickOn('[data-bt="302"]');
+  await ev(p,`(()=>{const el=document.querySelector('[data-bt="302"]');const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('insertText',false,' x');return true})()`);await wait(200);
+  check("a block still edits in place",await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.id===302).text===${JSON.stringify(HB[1].text+" x")}`));
+  await ev(p,`document.execCommand('delete');document.execCommand('delete');true`);await p.clickOn('.ptitle');await wait(300);
+
+  /* ---- pinned search, overflow and screenshots ---- */
+  const pinned=async()=>{await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);await wait(100);
+   await ev(p,`(()=>{const c=document.querySelector('#canvas');c.scrollTop=c.scrollHeight;return true})()`);await wait(250);
+   return ev(p,`(()=>{const cv=document.querySelector('#canvas'),c=cv.getBoundingClientRect(),t=document.querySelector('.ktool').getBoundingClientRect(),i=document.querySelector('#ksearch').getBoundingClientRect();return {scroll:cv.scrollTop,ok:cv.scrollTop>0&&Math.abs(t.top-c.top)<2&&i.top>=c.top-1&&i.bottom<=c.bottom,ct:c.top,tt:t.top}})()`)};
+  const fits=w=>ev(p,`(()=>{const c=document.querySelector('#canvas');const over=[...document.querySelectorAll('.ksec,.kq,.kqt,.kbtns,a.kbtn,.bt')].filter(e=>e.getBoundingClientRect().right>Math.min(${w},c.getBoundingClientRect().right)+1).map(e=>e.className);return {ok:c.scrollWidth<=c.clientWidth+1&&!over.length,over:over.slice(0,5),sw:c.scrollWidth,cw:c.clientWidth}})()`);
+  for(const [w,h] of [[1440,900],[390,844]]){
+   if(w===390)await p.emulate({width:390,height:844});else await p.emulate({width:1440,height:900,mobile:false,dpr:1});
+   for(const lay of ["v","h"]){
+    await p.clickOn(`[data-klay="${lay}"]`);await wait(300);
+    const pn=await pinned();
+    check(`${w}px ${lay==="v"?"vertical":"horizontal"}: the search box stays at the top after scrolling`,pn.ok,pn);
+    const ft=await fits(w);
+    check(`${w}px ${lay==="v"?"vertical":"horizontal"}: nothing overflows`,ft.ok,ft);
+    await ev(p,`(()=>{const s=document.querySelector('.ksec[data-sec="${M7}"]');document.querySelector('#canvas').scrollTop=0;s.scrollIntoView({block:'start'});return true})()`);await wait(250);
+    await p.shot(`${SHOTS}/homebase-${w}-${lay==="v"?"vertical":"horizontal"}.png`);
+   }
+  }
+  await p.emulate({width:390,height:844});await wait(200);
+  const narrowBtns=await ev(p,`(()=>{const r=[...document.querySelectorAll('[data-bt="205"] a.kbtn')].map(a=>a.getBoundingClientRect());const row=document.querySelector('[data-bt="205"] .kbtns').getBoundingClientRect();return {ok:r.every(x=>x.right<=row.right+1),tops:r.map(x=>Math.round(x.top))}})()`);
+  check("on a phone, buttons wrap inside their block",narrowBtns.ok,narrowBtns);
+  await p.clickOn('[data-klay="v"]');await wait(200);
+  check("no page errors on Home Base",await ev(p,`__errs.length===0`),await ev(p,`__errs`));
+ }finally{await bh.close()}
+ rmSync(profH,{recursive:true,force:true});
+}
 
 /* ---- Alex's link ---- */
 const prof2=SP+"/chrome-prof-materials-alex";rmSync(prof2,{recursive:true,force:true});
