@@ -141,6 +141,7 @@ try{
  check("the + under a block adds one below it, in the same section",after106&&after106.s==="k2"&&await ev(p,`document.activeElement.dataset.bt==='${after106.id}'`),after106);
  await p.type("Cover letter notes");await wait(200);
  check("typing writes that block",await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.id===${after106.id}).text==='Cover letter notes'`));
+ await p.clickOn('[data-kqfold="b|102"]');await wait(200);
  await p.clickOn('[data-bt="102"]');await p.key("End");await wait(100);
  await ev(p,`(()=>{const el=document.querySelector('[data-bt="102"]');const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('insertText',false,' (edited)');return true})()`);await wait(200);
  check("an existing block edits in place",await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.id===102).text.endsWith(' (edited)')`));
@@ -319,7 +320,9 @@ try{
  srv=await server();
  check("other tabs' data unchanged",others(srv)===others(st0));
  await p.clickOn('#tabs .tab[data-id="launch"]');await wait(500);
- check("Launch still draws its groups",(await ev(p,`document.querySelectorAll('.agrp').length`))===3&&!(await ev(p,`!!document.querySelector('.ktool')`)));
+ /* Since Launch places every item under its own page (29cb67f), the
+    fixture's items with no known group add a card: at least the three. */
+ check("Launch still draws its groups",(await ev(p,`document.querySelectorAll('.agrp').length`))>=3&&!(await ev(p,`!!document.querySelector('.ktool')`)),await ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`));
  await p.clickOn('#tabs .tab[data-id="cal"]');await wait(500);
  check("Calendar still draws",await ev(p,`!document.querySelector('.ktool')&&document.body.dataset.tab==='calendar'`));
  check("no page errors",await ev(p,`__errs.length===0`),await ev(p,`__errs`));
@@ -342,6 +345,8 @@ rmSync(prof,{recursive:true,force:true});
   {id:206,text:"Amazon · Q3 2026 · 2026-10-29\nTranscript (Motley Fool): https://www.fool.com/earnings/call-transcripts/2026/10/30/amazon-amzn-q3-2026-earnings-call-transcript/\nReplay: https://s2.q4cdn.com/299287126/files/doc_earnings/2026/q3/Q3-2026-Amazon-Earnings-Conference-Call.mp3"},
   {id:207,text:"Tesla · Q3 2026 · 2026-10-21\nTranscript (Motley Fool): https://www.fool.com/earnings/call-transcripts/2026/10/22/tesla-tsla-q3-2026-earnings-call-transcript/\nReplay: https://ir.tesla.com/webcast-2026-10-21"}
  ].map(x=>({...x,t:"p",s:M7}));
+ /* A long email template: its first line the title, the rest a long body. */
+ const HM=["HM email template","Subject: Strategic finance at {Company}","","Hi {Name},",...Array.from({length:34},(_,i)=>`Line ${i+1} of the note about planning, ${i===19?"forecastingsentinel ":""}budgets and the team.`),"","Best,","Yixuan"].join("\n");
  const FIRST={201:"Meta · Q3 2026 · 2026-10-21",202:"Alphabet · Q3 2026 · 2026-10-28",203:"Nvidia · FY27 Q3 · 2026-11-17",204:"Microsoft · FY27 Q1 · 2026-10-28",205:"Apple · FY26 Q4 · 2026-11-02",206:"Amazon · Q3 2026 · 2026-10-29",207:"Tesla · Q3 2026 · 2026-10-21"};
  const HB=[
   {id:301,t:"p",text:"Linkedin: ",s:"k1"},
@@ -351,12 +356,15 @@ rmSync(prof,{recursive:true,force:true});
   ...CALLS,
   {id:208,t:"p",text:"Example Co · FY27 Q2 · 2027-01-28\nTranscript: https://example.com/q4-transcript",s:M7},
   {id:209,t:"p",text:"Calls to add next quarter",s:M7},
-  {id:401,t:"todo",text:"CareerBuilder: https://www.careerbuilder.com",s:"s1797886265926077",done:false}
+  {id:401,t:"todo",text:"CareerBuilder: https://www.careerbuilder.com",s:"s1797886265926077",done:false},
+  {id:402,t:"todo",text:"Register on Dice\nwith the work email",s:"s1797886265926077",done:false},
+  {id:305,t:"p",text:HM,s:"k2"},
+  {id:501,t:"p",text:"Extra one",s:"x1"},{id:502,t:"p",text:"Extra two",s:"x2"},{id:503,t:"p",text:"Extra three",s:"x3"}
  ];
  const st1=JSON.parse(sql(["--command","SELECT state FROM states"])[0].state);
  st1.pages[CID]=HB;
  st1.secs=st1.secs||{};
- st1.secs[CID]=[{id:"k1",name:"基本信息"},{id:"k2",name:"求职材料"},{id:"k3",name:"生活 · Hiking"},{id:M7,name:"M7 Earnings Calls"},{id:"s1797886265926077",name:"Job Alerts 注册"}];
+ st1.secs[CID]=[{id:"k1",name:"基本信息"},{id:"k2",name:"求职材料"},{id:"k3",name:"生活 · Hiking"},{id:M7,name:"M7 Earnings Calls"},{id:"s1797886265926077",name:"Job Alerts 注册"},{id:"x1",name:"Extra A"},{id:"x2",name:"Extra B"},{id:"x3",name:"Extra C"}];
  const hbSql=SP+"/materials-homebase.sql";
  (await import("node:fs")).writeFileSync(hbSql,`UPDATE states SET state=${q(JSON.stringify(st1))}, updated_at=${Date.now()} WHERE user_id=${q(row.user_id)};`);
  sql(["--file",hbSql]);
@@ -407,7 +415,9 @@ rmSync(prof,{recursive:true,force:true});
   check("a name: text line with no link stays plain text",await ev(p,`(()=>{const el=document.querySelector('[data-bt="302"]');return !el.querySelector('a')&&el.textContent===${JSON.stringify(HB[1].text)}})()`));
   check("Linkedin: with nothing after it stays plain text",await ev(p,`(()=>{const el=document.querySelector('[data-bt="301"]');return !el.querySelector('a')&&el.textContent==='Linkedin: '})()`));
   check("a name: link line in any other section is a button too",(await btns(303)).length===1&&(await btns(303))[0].name==="Yale OCS · How to Find Email Addresses for Networking");
-  check("every other line shows exactly as before, blank line included",await ev(p,`document.querySelector('[data-bt="304"]').innerText===${JSON.stringify(HB[3].text)}`));
+  await p.clickOn('[data-kqfold="b|304"]');await wait(200);
+  check("every other line shows exactly as before, blank line included: the title, then the rest when open",await ev(p,`document.querySelector('[data-b="304"] .kbn').textContent+'\\n'+document.querySelector('[data-bt="304"]').innerText===${JSON.stringify(HB[3].text)}`),await ev(p,`[document.querySelector('[data-b="304"] .kbn')?.textContent,document.querySelector('[data-bt="304"]')?.innerText]`));
+  await p.clickOn('[data-kqfold="b|304"]');await wait(200);
   check("a to-do stays as it is: its link a link, not a button",await ev(p,`(()=>{const el=document.querySelector('[data-bt="401"]');return !el.querySelector('.kbtn')&&el.querySelector('a.blink')?.getAttribute('href')==='https://www.careerbuilder.com'&&el.innerText==='CareerBuilder: https://www.careerbuilder.com'})()`));
   /* a click on a button opens the link and never the editor */
   await ev(p,`window.__opened=[];window.open=(...x)=>{__opened.push(x);return null};true`);
@@ -455,6 +465,89 @@ rmSync(prof,{recursive:true,force:true});
   await ev(p,`(()=>{const el=document.querySelector('[data-bt="302"]');const r=document.createRange();r.selectNodeContents(el);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);document.execCommand('insertText',false,' x');return true})()`);await wait(200);
   check("a block still edits in place",await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).pages['${CID}'].find(x=>x.id===302).text===${JSON.stringify(HB[1].text+" x")}`));
   await ev(p,`document.execCommand('delete');document.execCommand('delete');true`);await p.clickOn('.ptitle');await wait(300);
+
+  /* ---- titles first: a block of several lines folds to its first ---- */
+  {
+   await p.emulate({width:1440,height:900,mobile:false,dpr:1});
+   await ev(p,`localStorage.setItem('shsf-klay','v');true`);await open();
+   const hm=()=>ev(p,`(()=>{const bl=document.querySelector('[data-b="305"]'),n=bl&&bl.querySelector('.kbn'),bt=document.querySelector('[data-bt="305"]'),c=n&&getComputedStyle(n);
+    return bl?{shut:bl.classList.contains('kbshut'),box:!!bt,title:n&&n.textContent,h:Math.round(bl.getBoundingClientRect().height),weight:c&&c.fontWeight,nowrap:c&&c.whiteSpace==='nowrap',ellipsis:c&&c.textOverflow==='ellipsis',
+     arrow:!!bl.querySelector('.kqt .agv'),text:bt&&bt.innerText,marks:bt?bt.querySelectorAll('mark').length:0,editing:!!bt&&document.activeElement===bt}:null})()`);
+   let h=await hm();
+   check("a long multi-line block shows only its title on load, one medium line with the quarters' arrow",h&&h.shut&&!h.box&&h.title==="HM email template"&&h.h<48&&h.weight==="500"&&h.nowrap&&h.ellipsis&&h.arrow,h);
+   const notEditing=()=>ev(p,`!document.activeElement||!document.activeElement.isContentEditable`);
+   await p.clickOn('[data-kqfold="b|305"]');await wait(200);h=await hm();
+   check("clicking the title opens it: the rest of the lines show, the title not repeated",!h.shut&&h.box&&h.text.startsWith("Subject: Strategic finance")&&h.text.endsWith("Yixuan")&&!h.text.includes("HM email template"),h);
+   check("clicking the title never starts editing",await notEditing()&&!h.editing,await ev(p,`document.activeElement&&document.activeElement.outerHTML.slice(0,80)`));
+   await p.clickOn('[data-kqfold="b|305"]');await wait(200);h=await hm();
+   check("a second click folds it",h.shut&&!h.box&&await notEditing(),h);
+   await p.clickOn('[data-kqfold="b|305"]');await wait(200);
+   await open();h=await hm();
+   check("open survives a reload",!h.shut&&h.box,h);
+   const lineAt=await ev(p,`(()=>{const el=document.querySelector('[data-bt="305"]');el.scrollIntoView({block:'center'});const w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let n;while((n=w.nextNode())&&!n.textContent.includes('Line 3 '));const i=n.textContent.indexOf('Line 3 ');const r=document.createRange();r.setStart(n,i+2);r.setEnd(n,i+3);const cv=document.querySelector('#canvas'),cr=cv.getBoundingClientRect();cv.scrollTop+=r.getBoundingClientRect().top-(cr.top+cr.height/2);const q=r.getBoundingClientRect();return {x:q.left+q.width/2,y:q.top+q.height/2}})()`);
+   const under=await ev(p,`(()=>{const e=document.elementFromPoint(${lineAt.x},${lineAt.y});return e?e.tagName+'.'+e.className+'#'+(e.dataset.bt||''):null})()`);
+   await p.click(lineAt.x,lineAt.y);await wait(250);h=await hm();
+   const act=await ev(p,`(()=>{const a=document.activeElement;return a?a.tagName+'.'+a.className+'#'+(a.dataset&&a.dataset.bt||''):null})()`);
+   check("clicking the open text edits it and shows the raw text, title line included",h.editing&&h.text===HM,{editing:h.editing,head:(h.text||'').slice(0,60),under,act,lineAt});
+   check("the caret lands where the click was, in the line clicked",await ev(p,`(()=>{const s=getSelection(),el=document.querySelector('[data-bt="305"]');if(!s.rangeCount||!el.contains(s.anchorNode))return false;const pre=document.createRange();pre.selectNodeContents(el);pre.setEnd(s.anchorNode,s.anchorOffset);const o=pre.toString().length,at=${JSON.stringify(HM)}.indexOf('Line 3 ');return o>=at&&o<=at+8})()`));
+   await p.clickOn('.ptitle');await wait(300);h=await hm();
+   check("leaving it draws it open again, as its fold says",!h.shut&&h.box&&!h.editing&&!h.text.includes("HM email template"),h);
+   await wait(2500);
+   const sv=await server();
+   check("stored text is unchanged, nothing about folds stored with the items",sv.pages[CID].find(b=>b.id===305).text===HM&&sv.pages[CID].every(b=>{const o=HB.find(x=>x.id===b.id);return !o||Object.keys(b).sort().join()===Object.keys(o).sort().join()}),sv.pages[CID].find(b=>b.id===305));
+   await p.clickOn('[data-kqfold="b|305"]');await wait(200);
+   await open();h=await hm();
+   check("folded again, that survives a reload too",h.shut&&!h.box,h);
+   check("the fold is kept in the quarters' own store on this device",await ev(p,`(()=>{const k=JSON.parse(localStorage.getItem('shsf-kqfold')||'{}');return k['b|305']==='shut'&&!localStorage.getItem('shsf-bfold')})()`));
+   /* What does not fold. */
+   const plain=await ev(p,`[201,203,302,401,402,501].map(id=>{const bl=document.querySelector('[data-b="'+id+'"]'),bt=document.querySelector('[data-bt="'+id+'"]');return {id,fold:!!bl&&(bl.classList.contains('kfb')||!!bl.querySelector('.kbt')),box:!!bt,btns:bt?bt.querySelectorAll('a.kbtn').length:0,todo:!!bl&&bl.classList.contains('todo')&&!!bl.querySelector('input[type=checkbox]'),text:bt&&bt.innerText}})`);
+   const P=Object.fromEntries(plain.map(x=>[x.id,x]));
+   check("a company block with two link buttons does not fold",!P[201].fold&&P[201].box&&P[201].btns===2&&!P[203].fold&&P[203].btns===2,[P[201],P[203]]);
+   check("single-line blocks look as before: no title button, the line itself, normal weight",!P[302].fold&&P[302].text===HB[1].text&&!P[501].fold&&P[501].text==="Extra one"&&await ev(p,`getComputedStyle(document.querySelector('[data-bt="302"]')).fontWeight==='300'`),[P[302],P[501]]);
+   check("to-dos look as before, a two-line one included: checkbox and every line",!P[401].fold&&P[401].todo&&!P[402].fold&&P[402].todo&&P[402].text==="Register on Dice\nwith the work email",[P[401],P[402]]);
+   /* Search opens a folded block with the match, and clearing folds it again. */
+   await search("forecastingsentinel");h=await hm();
+   check("searching a word inside a folded block opens it and highlights the word",!h.shut&&h.box&&h.marks===1&&await ev(p,`document.querySelector('[data-bt="305"] mark').textContent==='forecastingsentinel'`),h);
+   await search("");h=await hm();
+   check("clearing the search folds it again",h.shut&&!h.box,h);
+   /* Horizontal at 1440px, one very tall open section: every heading stays near the top. */
+   await p.clickOn('[data-klay="h"]');await wait(300);
+   await p.clickOn('[data-kqfold="b|305"]');await wait(300);
+   const lay=await ev(p,`(()=>{const c=document.querySelector('#canvas'),g=document.querySelector('#blocks');c.scrollTop+=g.getBoundingClientRect().top-c.getBoundingClientRect().top-4;
+    const cr=c.getBoundingClientRect(),secs=[...g.querySelectorAll(':scope>.ksec')];
+    const R=e=>{const r=e.getBoundingClientRect();return {l:Math.round(r.left),t:Math.round(r.top),r:Math.round(r.right),b:Math.round(r.bottom)}};
+    return {bottom:Math.round(cr.bottom),order:secs.map(e=>e.dataset.sec),secs:secs.map(R),heads:secs.map(e=>R(e.querySelector('.ksh'))),tall:R(g.querySelector('.ksec[data-sec="k2"]'))}})()`);
+   const saved=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).secs['${CID}'].map(x=>x.id)`);
+   const lefts=[...new Set(lay.secs.map(x=>x.l))].sort((a,b)=>a-b);
+   const overlapping=lay.secs.some((a,i)=>lay.secs.some((b,j)=>j>i&&a.l<b.r-1&&b.l<a.r-1&&a.t<b.b-1&&b.t<a.b-1));
+   check("1440px horizontal: the open section is taller than the screen",lay.tall.b>lay.bottom,lay.tall);
+   check("1440px horizontal: every section heading is on screen without scrolling past it",lay.heads.every(x=>x.b<=lay.bottom),{heads:lay.heads,bottom:lay.bottom});
+   check("sections stack under the shortest column: four columns, none overlapping, the later ones under the short ones",lefts.length===4&&!overlapping&&lay.secs.slice(4).every(x=>x.l!==lay.tall.l),{lefts,secs:lay.secs});
+   check("reading order is the saved section order",JSON.stringify(lay.order)===JSON.stringify(saved)&&lay.secs.slice(0,4).every(x=>x.t===lay.secs[0].t),{order:lay.order,saved});
+   await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);await wait(150);
+   await p.shot(`${SHOTS}/homebase-titles-1440-horizontal-open.png`);
+   /* Drag to reorder still works with the stacked cards: Extra C before the first card. */
+   const before=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).secs['${CID}'].map(x=>x.id)`);
+   let fr=await (async()=>{await p.eval(`document.querySelector('[data-kgh="x3"]').scrollIntoView({block:'center'});true`);await wait(100);return p.at('[data-kgh="x3"]')})();
+   const first=await ev(p,`(()=>{const r=document.querySelector('.ksec[data-sec="${before[0]}"]').getBoundingClientRect();return {x:r.left+10,y:Math.max(r.top+20,document.querySelector('#canvas').getBoundingClientRect().top+20)}})()`);
+   await p.drag(fr,first);await wait(400);
+   const after=await ev(p,`JSON.parse(localStorage.getItem('shsf-proto')).secs['${CID}'].map(x=>x.id)`);
+   check("drag to reorder still works: Extra C dropped on the first card goes first, and is drawn first",JSON.stringify(after)===JSON.stringify(["x3",...before.filter(x=>x!=="x3")])&&await ev(p,`document.querySelector('#blocks>.ksec').dataset.sec==='x3'`),{before,after});
+   await p.clickOn('[data-kqfold="b|305"]');await wait(200);
+   /* Nothing overflows, and screenshots, in both layouts at both widths. */
+   for(const [w,hh] of [[1440,900],[390,844]]){
+    if(w===390)await p.emulate({width:390,height:844});else await p.emulate({width:1440,height:900,mobile:false,dpr:1});
+    for(const ly of ["v","h"]){
+     await p.clickOn(`[data-klay="${ly}"]`);await wait(300);
+     const ov=await ev(p,`(()=>{const c=document.querySelector('#canvas'),cr=c.getBoundingClientRect();const bad=[...document.querySelectorAll('.ksec,.kbt,.kbn,.bl,.bt')].filter(e=>{const r=e.getBoundingClientRect();if(!r.width)return false;const s=e.closest('.ksec'),sr=s&&s.getBoundingClientRect();return r.right>Math.min(${w},cr.right)+1||(sr&&e!==s&&r.right>sr.right+1)}).map(e=>e.className);return {ok:c.scrollWidth<=c.clientWidth+1&&!bad.length,bad:bad.slice(0,5),sw:c.scrollWidth,cw:c.clientWidth}})()`);
+     check(`${w}px ${ly==="v"?"vertical":"horizontal"}, titles folded: nothing overflows`,ov.ok,ov);
+     if(w===390&&ly==="h")check("390px horizontal stays one column",await ev(p,`(()=>{const s=[...document.querySelectorAll('#blocks>.ksec')].map(e=>Math.round(e.getBoundingClientRect().left));return s.every(x=>x===s[0])&&!document.querySelector('#blocks').style.height})()`));
+     await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);await wait(200);
+     await p.shot(`${SHOTS}/homebase-titles-${w}-${ly==="v"?"vertical":"horizontal"}.png`);
+    }
+   }
+   await p.emulate({width:1440,height:900,mobile:false,dpr:1});await p.clickOn('[data-klay="v"]');await wait(200);
+  }
 
   /* ---- pinned search, overflow and screenshots ---- */
   const pinned=async()=>{await ev(p,`document.querySelector('#canvas').scrollTop=0;true`);await wait(100);

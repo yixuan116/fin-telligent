@@ -631,6 +631,15 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .kqt:hover .kqn{color:var(--blue)}
 .kqt .agv{margin-left:auto;align-self:center;width:6px;height:6px;border-right:1.5px solid var(--soft);border-bottom:1.5px solid var(--soft);transform:rotate(45deg) translateY(-3px);transition:transform .2s;flex:none}
 .kq.kqshut .kqt .agv{transform:rotate(-45deg)}
+/* On Home Base a block of several lines folds to its first, with the
+   quarters' own fold button and arrow; open, the rest shows as before. */
+.kbw{flex:1;min-width:0}
+.kqt.kbt,.kgrid .kqt.kbt{align-items:center;min-height:32px;padding:3px 0;font-size:inherit;line-height:1.6;letter-spacing:normal;color:inherit}
+.kbt .kbn{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bl.kbshut .kbt .agv{transform:rotate(-45deg)}
+.bl.kbed .kbt{display:none}
+.kbw>.bt{padding-top:0}
+.bl.kbed .kbw>.bt{padding-top:3px}
 /* A "name: link" line, drawn as a small button; the text itself is unchanged. */
 .bt .kbtns{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px;white-space:normal}
 .bt a.kbtn{display:inline-flex;align-items:center;min-height:28px;max-width:100%;padding:2px 11px;border:1px solid var(--edge);border-radius:8px;background:var(--paper);color:var(--ink);font-size:13px;line-height:1.3;overflow-wrap:anywhere}
@@ -1665,6 +1674,56 @@ function buttonText(t,q){
 const HOME='c1795812602618608';
 /* What a block shows while it is not being edited. */
 const drawText=(b,cid,q)=>cid===HOME&&b.t!=='todo'?buttonText(b.text,q):linkText(b.text,q);
+/* ---- Home Base: titles first ----
+   A text block of more than one line folds to its first line, its title;
+   a block whose other lines are all link buttons (an earnings call) does
+   not. It is the quarters' fold: the same button and arrow, and the same
+   store on this device (kqfold, keyed b|id), folded unless opened. The
+   title only folds; the open text below it edits the whole block, raw.
+   Drawing only: the stored text is never changed. */
+const KBF='b|';
+let kbEdit=null;   /* the folding block whose raw text is being edited */
+function foldParts(b){
+ if(!b||(b.t!=='p'&&b.t!=='li'))return null;
+ const t=b.text||'',lines=t.split('\n'),i=lines.findIndex(l=>l.trim());if(i<0)return null;
+ const more=lines.slice(i+1).filter(l=>l.trim());if(!more.length)return null;
+ if(more.every(l=>{const m=BTN_LINE.exec(l);return m&&/^https?:\/\/./.test(m[2])}))return null;
+ const rest=t.slice(lines.slice(0,i+1).join('\n').length+1).replace(/^(?:[ \t]*\n)+/,'');
+ return {title:lines[i].trim(),rest,start:t.length-rest.length};
+}
+const kbStored=b=>kqfold[KBF+b.id]==='open';
+const kbOpen=(b,q)=>kbEdit===b.id||kbStored(b)||(!!q&&(b.text||'').toLowerCase().includes(q));
+function foldHtml(b,fp,handle,q,cid){
+ const open=kbOpen(b,q),ed=kbEdit===b.id;
+ const head=`<button class="kqt kbt" data-kqfold="${KBF}${b.id}" data-kqwas="${kbStored(b)?'open':'shut'}" aria-expanded="${open}"><span class="kqn kbn">${linkText(fp.title,q)}</span><span class="agv" aria-hidden="true"></span></button>`;
+ const box=open?`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-kbr="${fp.start}" data-hint="" role="textbox" aria-multiline="true">${ed?esc(b.text||''):drawText({...b,text:fp.rest},cid,q)}</div>`:'';
+ const t=b.t==='li'?'li':'p';
+ return `<div class="bl ${t} kfb${open?'':' kbshut'}${ed?' kbed':''}" data-b="${b.id}" data-t="${t}">${handle}${t==='li'?'<span class="bul" aria-hidden="true"></span>':''}<div class="kbw">${head}${box}</div></div>`;
+}
+/* Horizontal, on Home Base: each section goes under the shortest column,
+   in the saved order, so a tall open one never pushes the others down.
+   The sections stay in that order in the page, which is what carrying
+   one reads. One column (a phone) is left to the grid. */
+let kro=null;
+function kpack(){
+ const g=document.querySelector('#blocks.kgrid'),secs=g?[...g.children].filter(e=>e.classList.contains('ksec')):[];
+ if(!g||activeId()!==HOME){if(kro)kro.disconnect();kpack.els=null;return}
+ const gap=14,min=260,W=g.clientWidth,cols=Math.max(1,Math.floor((W+gap)/(min+gap)));
+ if(cols<2||!secs.length||innerWidth<=760){g.style.position=g.style.height='';secs.forEach(x=>{x.style.position=x.style.left=x.style.top=x.style.width=''});}
+ else{
+  const cw=(W-gap*(cols-1))/cols,hs=new Array(cols).fill(0);
+  g.style.position='relative';
+  secs.forEach(x=>{x.style.position='absolute';x.style.width=cw+'px'});
+  secs.forEach(x=>{let k=0;for(let i=1;i<cols;i++)if(hs[i]<hs[k]-0.5)k=i;
+   x.style.left=k*(cw+gap)+'px';x.style.top=hs[k]+'px';hs[k]+=x.offsetHeight+gap});
+  g.style.height=Math.max(...hs)-gap+'px';
+ }
+ if(!kro&&window.ResizeObserver)kro=new ResizeObserver(()=>{if(!kpack.raf)kpack.raf=requestAnimationFrame(()=>{kpack.raf=0;kpack()})});
+ /* Watched again only when the sections are new: a first observation
+    reports a size, and that would call this again. */
+ const was=kpack.els;
+ if(kro&&!(was&&kpack.g===g&&was.length===secs.length&&was.every((e,i)=>e===secs[i]))){kro.disconnect();kro.observe(g);secs.forEach(x=>kro.observe(x));kpack.els=secs;kpack.g=g}
+}
 function blockHtml(b,hint,q,cid){
  const handle=`<button class="bp" data-bp="${b.id}" aria-label="Add a block below" tabindex="-1">+</button>`
   +`<span class="bh" data-bh="${b.id}" aria-label="Drag to reorder" role="button" tabindex="-1"></span>`;
@@ -1673,6 +1732,8 @@ function blockHtml(b,hint,q,cid){
    ${b.photo?`<img src="/api/photo/${encodeURIComponent(b.photo)}" alt="">`
     :`<label class="bimg">Choose a picture<input type="file" accept="image/*" data-bimg="${b.id}"></label>`}
    <button class="bx" data-bx="${b.id}" aria-label="Remove this block">×</button></div>`;
+ const fp=cid===HOME&&foldParts(b);
+ if(fp)return foldHtml(b,fp,handle,q,cid);
  const box=`<div class="bt" contenteditable="plaintext-only" data-bt="${b.id}" data-hint="${esc(hint||'')}" role="textbox" aria-multiline="true">${drawText(b,cid,q)}</div>`;
  if(b.t==='todo')
   return `<div class="bl todo${b.done?' done':''}" data-b="${b.id}" data-t="todo">${handle}<input type="checkbox" data-bck="${b.id}" ${b.done?'checked':''} aria-label="Done">${box}</div>`;
@@ -1793,9 +1854,10 @@ function renderLib(c){
   <button class="kadd" data-kadd="${esc(c.id)}">+ Section</button>
  </div>`;
  if(keep){const el=$('#'+keep.id);if(el){el.focus();try{el.setSelectionRange(keep.s,keep.e)}catch(e){}}}
+ kpack();
 }
 /* Search and folding redraw the sections only, so the box keeps its caret. */
-const libRedraw=()=>{const c=S.canvases.find(x=>x.id===S.active),bl=$('#blocks');if(c&&bl&&libOf(c.id))bl.innerHTML=libBody(c)};
+const libRedraw=()=>{const c=S.canvases.find(x=>x.id===S.active),bl=$('#blocks');if(c&&bl&&libOf(c.id)){bl.innerHTML=libBody(c);kpack()}};
 const focusRename=id=>{const el=document.querySelector(`[data-kren="${CSS.escape(id)}"]`);if(!el)return;
  el.focus();const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r)};
 /* Quick capture: the text becomes the first block of the chosen section. */
@@ -1965,6 +2027,8 @@ function mergeBack(cid,bid,txt){
  const at=(prev.text||'').length;
  prev.text=(prev.text||'')+txt;
  L.splice(i,1);
+ /* A folded block on Home Base opens, raw, to take what joins it. */
+ if(cid===HOME&&foldParts(prev))kbEdit=prev.id;
  save();render();caretAt(prev.id,at);
  return true;
 }
@@ -2081,7 +2145,20 @@ $('#canvas').addEventListener('click',ev=>{
  if(/^https?:\/\//i.test(a.href))window.open(a.href,'_blank','noopener');
 },true);
 $('#canvas').addEventListener('focusin',ev=>{
- const el=ev.target.closest&&ev.target.closest('[data-bt]');if(!el)return;
+ const el=ev.target.closest&&ev.target.closest('[data-bt]');
+ if(kbEdit&&(!el||+el.dataset.bt!==kbEdit))kbEdit=null;
+ if(!el)return;
+ /* An open folding block: the whole stored text, title line included,
+    with the caret where the click put it in the lines below the title. */
+ if(el.dataset.kbr!==undefined){
+  const bl=el.closest('.bl'),b=blockById(activeId(),+el.dataset.bt);if(!b)return;
+  kbEdit=b.id;if(bl.classList.contains('kbed'))return;
+  const off=offsetIn(el),start=+el.dataset.kbr;
+  bl.classList.add('kbed');el.textContent=b.text||'';
+  const at=Math.min((b.text||'').length,off==null?(b.text||'').length:start+off);
+  try{const r=document.createRange(),n=el.firstChild||el;r.setStart(n,n===el?0:at);r.collapse(true);const s=getSelection();s.removeAllRanges();s.addRange(r)}catch(e){}
+  return;
+ }
  /* A button stands for a whole line, so the block gets its own text back
     as it is stored, with the caret at the end if the click left it outside. */
  if(el.querySelector('.kbtns')){
@@ -2099,6 +2176,13 @@ $('#canvas').addEventListener('focusout',ev=>{
  setTimeout(()=>{
   if(!el.isConnected||document.activeElement===el)return;
   const b=blockById(activeId(),+el.dataset.bt),t=b?b.text||'':blockText(el);
+  /* Left: a block of several lines on Home Base is drawn folded or open
+     again, as its fold says; one that is down to a line, plainly. */
+  const bl=el.closest('.bl');
+  if(activeId()===HOME&&b&&bl&&(bl.classList.contains('kfb')||foldParts(b))){
+   if(kbEdit===b.id)kbEdit=null;
+   bl.outerHTML=blockHtml(b,'',libQ.trim().toLowerCase(),HOME);kpack();return;
+  }
   if(/https?:\/\//.test(t)&&!el.querySelector('a.blink'))el.innerHTML=b?drawText(b,activeId()):linkText(t);
  },0);
 });
