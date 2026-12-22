@@ -1551,8 +1551,8 @@ function renderTasks(c){
  const pct=(a,b)=>b?Math.round(a/b*100):0;
  const blocks=!ags?blocksOf(L)+'<input class="addtk" id="addtk" placeholder="+ Task">'
   :ags.map((a,i)=>{
-   const M=L.filter(t=>(ags.includes(t.agent)?t.agent:ags[0])===a),md=M.filter(t=>t.done).length,shut=!!tshut[c.id+'|'+i];
-   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(agName(c,a))}</span><span class="agc">${md} of ${M.length} done</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
+   const M=L.filter(t=>(ags.includes(t.agent)?t.agent:ags[0])===a),md=M.filter(t=>t.done).length,ms=M.filter(t=>t.star).length,shut=!!tshut[c.id+'|'+i];
+   return `<section class="agrp${shut?' agshut':''}"><button class="agh" data-agt="${i}" aria-expanded="${!shut}"><span class="agn">${esc(agName(c,a))}</span><span class="agc">${md} of ${M.length} done${ms?` · ⭐ ${ms}`:''}</span><span class="agv" aria-hidden="true"></span><span class="prog"><i style="width:${pct(md,M.length)}%"></i></span></button>
     ${shut?'':`<div class="agb">${blocksOf(M)}<input class="addtk" data-agent="${i}" placeholder="+ Task"></div>`}</section>`;
   }).join('');
  $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}"><h1>${esc(c.name)}</h1><div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done${ns?` · ⭐ ${ns}`:''}</p>

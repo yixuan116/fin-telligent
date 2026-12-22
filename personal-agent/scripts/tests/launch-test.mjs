@@ -118,14 +118,32 @@ try{
  await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
  check("star: a click marks it, ⭐ after the text",sl.star&&sl.text===SNAME+"⭐"&&sl.pressed==="true"&&sl.glyph==="★",sl);
  check("star: the count line shows ⭐ 1",/^\d+ of \d+ done · ⭐ 1$/.test(await pc()),await pc());
+ const agcs=()=>ev(p,`[...document.querySelectorAll('.agrp .agc')].map(x=>x.textContent)`);
+ check("star: the open group's count shows ⭐ 1 right away, the others nothing",await (async()=>{const c=await agcs();return /^\d+ of \d+ done · ⭐ 1$/.test(c[0])&&c.slice(1).every(x=>!/⭐/.test(x))})(),await agcs());
  await wait(2500);
  check("star: saved as star true",(await savedStar())===true);
  await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
  sl=await sline();
  check("star: survives a reload",sl&&sl.star&&sl.pressed==="true"&&/ · ⭐ 1$/.test(await pc()),[sl,await pc()]);
  await p.clickOn('.agrp [data-agt="0"]');await wait(400);
- check("star: the folded card shows nothing new",await ev(p,`(()=>{const g=document.querySelector('.agrp');return g.classList.contains('agshut')&&!/⭐/.test(g.textContent)})()`));
- await p.clickOn('.agrp [data-agt="0"]');await wait(400);
+ const fold=()=>ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp')];return {shut:g.map(x=>x.classList.contains('agshut')),c:g.map(x=>x.querySelector('.agc').textContent),h:g.map(x=>Math.round(x.getBoundingClientRect().height)),lh:g.map(x=>{const e=x.querySelector('.agc');return Math.round(e.getBoundingClientRect().height/parseFloat(getComputedStyle(e).lineHeight||16))}),sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,over:(()=>{const v=document.getElementById('canvas');return v.scrollWidth>v.clientWidth})(),cardOver:g.some(x=>x.scrollWidth>x.clientWidth+1),pc:document.querySelector('.tasks > .pc').textContent}})()`);
+ const starSum=k=>k.c.reduce((a,x)=>a+(+(x.match(/⭐ (\d+)/)||[0,0])[1]),0);
+ const totalStars=k=>+(k.pc.match(/⭐ (\d+)/)||[0,0])[1];
+ await ev(p,`localStorage.setItem('shsf-tagent-shut',JSON.stringify({'launch|0':1,'launch|1':1,'launch|2':1}));true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
+ if(!(await ev(p,`!!document.querySelector('.agrp')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
+ let fk=await fold();
+ check("star card: the folded Calendar card shows ⭐ 1 after its count",fk.shut.every(Boolean)&&/^\d+ of \d+ done · ⭐ 1$/.test(fk.c[0]),fk);
+ check("star card: a folded group with no star shows no star",fk.c.slice(1).every(x=>/^\d+ of \d+ done$/.test(x)),fk);
+ check("star card: the card counts add up to the total under the title",starSum(fk)===totalStars(fk)&&totalStars(fk)===1,fk);
+ check("star card: the count stays on one line, cards keep one height",fk.lh.every(n=>n===1)&&fk.h.every(h=>h===fk.h[0]),fk);
+ check("star card: 1440px, nothing overflows",fk.sw<=fk.cw&&!fk.over&&!fk.cardOver,fk);
+ await p.shot((process.env.PA_SHOTS||SP)+"/launch-star-cards-1440.png");
+ await p.emulate({width:390,height:844});await wait(500);fk=await fold();
+ check("star card: 390px, ⭐ 1 on the folded card, one line, nothing overflows",/ · ⭐ 1$/.test(fk.c[0])&&fk.lh[0]===1&&fk.sw<=390&&!fk.over&&!fk.cardOver,fk);
+ await p.shot((process.env.PA_SHOTS||SP)+"/launch-star-cards-390.png");
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
+ await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
+ if(!(await ev(p,`!!document.querySelector('.agrp:not(.agshut)')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
  await p.emulate({width:390,height:844});await wait(500);
  sl=await sline();
  check("phone: the star toggle shows without hover",sl&&sl.op==="1",sl);
@@ -134,6 +152,7 @@ try{
  await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
  await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
  check("star: a second click takes it off",!sl.star&&sl.text===SNAME&&sl.pressed==="false"&&!/⭐/.test(await pc()),[sl,await pc()]);
+ check("star: the group's count drops the ⭐ right away",(await agcs()).every(x=>!/⭐/.test(x)),await agcs());
  await wait(2500);
  await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
  check("star: off survives a reload, the field taken away",!(await sline()).star&&(await savedStar())==='none');
