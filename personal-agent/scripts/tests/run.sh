@@ -34,7 +34,7 @@ rm -rf $RUN && mkdir -p $RUN/dev
 # The databases and buckets keep their production names, because the
 # suites name them so; every command, here and in the suites, runs with --local against
 # .run/wr, and the ids below are made up, so nothing can reach the live ones.
-cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/search $P/pipeline $P/thought $P/targets $P/mcp $P/gesture $P/shared $RUN/dev/
+cp -R $P/.assetsignore $P/index.html $P/sw.js $P/cat.svg $P/raccoon.svg $P/icon-*.png $P/manifest.json $P/worker.js $P/search $P/pipeline $P/thought $P/targets $P/mcp $P/gesture $P/shared $P/holiday $RUN/dev/
 cp $T/stub/reader.js $RUN/dev/thought/server/reader.js
 cp $T/stub/model.js $RUN/dev/shared/model.js
 print -r -- 'name = "personal-agent-test"
@@ -154,6 +154,8 @@ load_state; run targets-test
 load_state; run gesture-test
 # 🪄 offline: one online visit, then the same profile with no network.
 load_state; run gesture-offline-test
+# 📅 Calendar's seasonal effect: faked dates, the previews, offline; the fixture state.
+load_state; run holiday-test
 
 print "\n== results"
 print -l $RESULTS

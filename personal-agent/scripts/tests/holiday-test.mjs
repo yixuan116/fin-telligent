@@ -1,0 +1,257 @@
+/* 📅 Calendar's seasonal effect (holiday/fx.js), with the browser's date
+   faked: a Date that runs from a chosen moment, set in the page and then
+   Calendar opened again, the way the effect reads the date.
+
+   - every range's first and last day gives its effect; Nov 30, Jan 6,
+     Jan 15 and Jan 17 give nothing, no canvas and no greeting; the pure
+     function agrees for every day of a leap year; midnight turns it over
+   - Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027
+   - ?fx= previews at 1440px and 390px on Calendar, on none of the other
+     six pages; anything else is ignored and nothing is stored
+   - during each effect a day opens, an edit saves, the area scrolls and the
+     chat box takes text, on the local test account only
+   - the layout is the same with and without the greeting, which covers
+     nothing; the canvas covers #canvas only
+   - leaving Calendar removes the canvas and stops the loop; a hidden page
+     pauses it and the fireworks carry on, not again, when it returns
+   - reduced motion shows the greeting and no canvas
+   - after one online visit the app opens offline with the effect, and
+     opens even when the effect's file cannot load
+
+   Screenshots go to HOLIDAY_SHOTS when it is set (to be kept), else .run/. */
+import { launch } from "../cdp.mjs";
+import { rmSync, mkdirSync } from "node:fs";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+const SHOTS=process.env.HOLIDAY_SHOTS||SP;mkdirSync(SHOTS,{recursive:true});
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<200;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
+const NO_NET=["--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=<-loopback>"];
+
+const CAL='#tabs [data-id="cal"]';
+const OTHERS=[["Launch",'#tabs [data-id="launch"]'],["Home Base",'#tabs [data-id="c1795812602618608"]'],["Targets","#tabs [data-targets]"],["Sweet Spot","#tabs [data-pipe]"],["Train of Thought","#tabs [data-thought]"],["🪄","#tabs [data-gesture]"]];
+const st=p=>ev(p,`window.paHoliday?{...paHoliday.state(),dom:document.querySelectorAll('.hfx-canvas').length,greets:document.querySelectorAll('.hfx-greet').length}:null`);
+/* A Date that starts at iso (local time) and runs on from there. */
+const fake=(p,iso)=>ev(p,`(()=>{const R=window.__RealDate||Date;window.__RealDate=R;const off=new R(${JSON.stringify(iso)}).getTime()-R.now();
+ class F extends R{constructor(...a){a.length?super(...a):super(R.now()+off)}static now(){return R.now()+off}}window.Date=F;return new Date().toString()})()`);
+const realDate=p=>ev(p,`(()=>{if(window.__RealDate)window.Date=window.__RealDate;return true})()`);
+const click=async(p,sel)=>{await p.eval(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({block:'nearest',inline:'nearest'});true`);await wait(60);return p.clickOn(sel)};
+/* Leave Calendar for Launch, and come back: Calendar opens, the date is read. */
+const reopen=async p=>{await click(p,OTHERS[0][1]);await wait(250);await click(p,CAL);await wait(400)};
+const setup=async p=>{
+ await ev(p,`window.__errs=window.__errs||[];if(!window.__errOn){window.__errOn=1;addEventListener('error',e=>__errs.push(e.message||String(e)));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)))};
+  /* 🪄 asks for the camera: here there is none. */
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{throw new Error('no camera in this test')}}});true`);
+ for(let k=0;k<60&&!(await ev(p,`!!window.paHoliday&&!!document.querySelector('${CAL}')`));k++)await wait(100);
+};
+const view=async(p,v)=>{if(await ev(p,`!!document.querySelector('[data-vw=${v}]')&&document.querySelector('[data-vw=${v}]').getAttribute('aria-pressed')!=='true'`)){await click(p,`[data-vw=${v}]`);await wait(250)}};
+const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
+
+const prof=SP+"/chrome-prof-holiday";rmSync(prof,{recursive:true,force:true});
+let b=await launch(prof,{size:"1440,900"});
+try{
+ const p=await b.page("about:blank");
+ await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
+ await setup(p);
+ await click(p,CAL);await wait(300);await view(p,"month");
+
+ /* ---- the pure function, every day of 2028 (a leap year) ---- */
+ const table=await ev(p,`(()=>{const out=[];for(let d=new Date(2028,0,1);d.getFullYear()===2028;d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1))out.push([d.getMonth()+1,d.getDate(),paHoliday.effectFor(d)]);return out})()`);
+ const expect=(m,d)=>m===12?(d===24||d===25?"christmas":d===31?"newyear":"snow"):m===1?(d===1?"newyear":d>=2&&d<=5?"snow":d===16?"birthday":null):null;
+ const wrong=table.filter(([m,d,f])=>f!==expect(m,d));
+ check("effectFor: every day of 2028 maps to its effect, nothing outside the ranges",table.length===366&&!wrong.length,wrong.slice(0,5));
+
+ /* ---- each range's first and last day, and the days just outside ---- */
+ const DAYS=[["2026-12-01","snow"],["2026-12-23","snow"],["2026-12-24","christmas","Merry Christmas, A&Y"],["2026-12-25","christmas","Merry Christmas, A&Y"],
+  ["2026-12-26","snow"],["2026-12-30","snow"],["2026-12-31","newyear","Happy New Year 2027"],["2027-01-01","newyear","Happy New Year 2027"],
+  ["2027-01-02","snow"],["2027-01-05","snow"],["2027-01-16","birthday","Happy Birthday, Yixuan"],
+  ["2026-11-30",null],["2027-01-06",null],["2027-01-15",null],["2027-01-17",null]];
+ for(const [day,fx,g] of DAYS){
+  await fake(p,day+"T12:00:00");await reopen(p);await wait(150);
+  const s=await st(p);
+  if(fx)check(`${day}: ${fx}, its canvas running${g?`, "${g}"`:", no greeting"}`,s.effect===fx&&s.canvas&&s.dom===1&&s.running&&s.greeting===(g||"")&&s.greets===(g?1:0),s);
+  else check(`${day}: nothing, no canvas and no greeting`,s.effect===null&&!s.canvas&&s.dom===0&&s.greets===0&&!s.running,s);
+ }
+ check("New Year: Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027",await(async()=>{const r=[];for(const d of["2026-12-31T20:00:00","2027-01-01T09:00:00"]){await fake(p,d);await reopen(p);r.push(await ev(p,`document.querySelector('.hfx-greet')?.textContent`))}return r.every(x=>x==="Happy New Year 2027")||r})());
+ check("New Year in another year: Dec 31, 2030 reads Happy New Year 2031",(await fake(p,"2030-12-31T10:00:00"),await reopen(p),await ev(p,`document.querySelector('.hfx-greet')?.textContent`))==="Happy New Year 2031");
+ /* Midnight while Calendar stays open. */
+ await fake(p,"2026-12-23T23:59:57");await reopen(p);
+ const before=(await st(p)).effect;await wait(4500);const after=await st(p);
+ check("midnight, Calendar left open: Dec 23 snow turns into Christmas by itself",before==="snow"&&after.effect==="christmas"&&after.greeting==="Merry Christmas, A&Y"&&after.dom===1,[before,after]);
+ await fake(p,"2027-01-16T23:59:58");await reopen(p);await wait(3500);
+ check("midnight: the birthday ends, its canvas and greeting gone",(await st(p)).effect===null&&(await st(p)).dom===0&&(await st(p)).greets===0,await st(p));
+ /* A sync or a re-render keeps the one greeting and the effect running on. */
+ await fake(p,"2026-12-24T10:00:00");await reopen(p);await wait(500);
+ const s0=await st(p);
+ await ev(p,`render();render();window.paHoliday.sync();true`);await click(p,'[data-vw=week]');await wait(200);await click(p,'[data-vw=month]');await wait(300);
+ await ev(p,`window.dispatchEvent(new Event('resize'));true`);await wait(200);
+ const s1=await st(p);
+ check("re-renders and view switches: one greeting, still there, the effect not restarted",s1.greets===1&&s1.dom===1&&s1.greeting==="Merry Christmas, A&Y"&&s1.t>s0.t&&s1.frames>s0.frames,[s0,s1]);
+ check("christmas: about one flake in six is a gold sparkle",s1.flakes===80&&s1.sparkles>=12&&s1.sparkles<=15,s1);
+ await realDate(p);
+
+ /* ---- the previews, at 1440 and 390 ---- */
+ for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
+  if(phone)await p.emulate({width:w,height:h,dpr:3,mobile:true});
+  for(const fx of ["snow","christmas","newyear","birthday"]){
+   await p.goto(`${B}/?fx=${fx}`);await wait(900);await setup(p);
+   /* On a day with no effect of its own: the preview alone shows. */
+   await fake(p,"2027-07-15T12:00:00");
+   await click(p,CAL);await wait(200);await reopen(p);
+   if(!phone)await view(p,"month");
+   const s=await st(p);
+   const greet={snow:"",christmas:"Merry Christmas, A&Y",newyear:"Happy New Year 2028",birthday:"Happy Birthday, Yixuan"}[fx];
+   check(`${w}px ?fx=${fx}: runs on Calendar on any day${greet?`, "${greet}"`:""}`,s.effect===fx&&s.preview===fx&&s.canvas&&s.running&&s.greeting===greet,s);
+   if(fx==="snow"||fx==="christmas")check(`${w}px ${fx}: ${phone?40:80} flakes`,s.flakes===(phone?40:80),s);
+   /* Where it sits: over #canvas only, never the tab bar, the ticker or the dock. */
+   const g=await ev(p,`(()=>{const R=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+    const cv=document.querySelector('.hfx-canvas'),c=document.querySelector('#canvas');
+    const css=cv&&getComputedStyle(cv);
+    return {cv:R(cv),area:R(c),top:R(document.querySelector('header.top')),ticker:R(document.querySelector('#ticker')),dock:R(document.querySelector('#dock')),
+     pe:css&&css.pointerEvents,hidden:cv&&cv.getAttribute('aria-hidden'),dpr:cv&&cv.width/cv.getBoundingClientRect().width,
+     greet:R(document.querySelector('.hfx-greet')),h1:R(document.querySelector('#canvas .mhead h1')),
+     buttons:[...document.querySelectorAll('#canvas .mhead button,#canvas .vsw button')].map(R)}})()`);
+   check(`${w}px ${fx}: the canvas is #canvas's box, clear of the tab bar, ticker and dock; pointer-events none, aria-hidden, pixel ratio at most 2`,
+    g.cv&&Math.abs(g.cv.left-g.area.left)<1&&Math.abs(g.cv.top-g.area.top)<1&&g.cv.right<=g.area.right+1&&g.cv.bottom<=g.area.bottom+1&&!overlap(g.cv,g.top)&&!overlap(g.cv,g.dock)&&(!g.ticker.height||!overlap(g.cv,g.ticker))&&g.pe==="none"&&g.hidden==="true"&&g.dpr<=2.01,g);
+   if(greet)check(`${w}px ${fx}: the greeting is beside or above the title, inside the area, over no title, ticker or button`,
+    g.greet&&!overlap(g.greet,g.h1)&&!g.buttons.some(x=>overlap(g.greet,x))&&(!g.ticker.height||!overlap(g.greet,g.ticker))&&g.greet.top>=g.area.top&&g.greet.right<=g.area.right&&g.greet.left>=g.area.left&&Math.abs((g.greet.top+g.greet.bottom)/2-(g.h1.top+g.h1.bottom)/2)<80,g);
+   await wait(fx==="newyear"?700:fx==="birthday"?900:1200);
+   await p.shot(`${SHOTS}/holiday-${fx}-${w}.png`);
+   if(fx==="birthday"){const s3=await st(p);check(`${w}px birthday: confetti and its one burst`,s3.confetti>0&&s3.bursts===1,s3)}
+   const fontOk=await ev(p,`(()=>{const e=document.querySelector('.hfx-greet');if(!e)return true;const c=getComputedStyle(e);return /Cormorant|var|serif/.test(c.fontFamily)&&parseFloat(c.fontSize)>=9&&parseFloat(c.opacity)>0.8})()`);
+   check(`${w}px ${fx}: the greeting is in the A&Y serif, readable size`,fontOk);
+   /* While it runs: a day opens, an edit saves, the area scrolls, the chat takes text. */
+   const title=`Seasonal check ${w}-${["snow","christmas","newyear","birthday"].indexOf(fx)}`;
+   const day=await ev(p,`(()=>{const d=[...document.querySelectorAll('#canvas [data-day]')].find(e=>e.getBoundingClientRect().height>0&&(e.classList.contains('day')||e.classList.contains('wd')));if(!d)return null;d.scrollIntoView({block:'center'});const r=d.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+Math.min(r.height/2,14),k:d.dataset.day}})()`);
+   const hit=await ev(p,`(()=>{const e=document.elementFromPoint(${day.x},${day.y});return !!e&&!!e.closest('[data-day]')&&!e.closest('.hfx-canvas')})()`);
+   check(`${w}px ${fx}: a click on a day reaches the day, not the canvas`,hit);
+   await p.click(day.x,day.y);await wait(400);
+   const opened=await ev(p,`!!document.querySelector('[data-act=new]')`);
+   if(opened){await click(p,'[data-act=new]');await wait(200);await ev(p,`document.querySelector('#et').focus();true`);await p.type(title);await click(p,'[data-act=save]');await wait(300)}
+   let saved=false;for(let k=0;k<30&&!saved;k++){saved=await ev(p,`fetch('/api/state',{cache:'no-store'}).then(r=>r.json()).then(d=>JSON.stringify(d.state.events||[]).includes(${JSON.stringify(title)}))`);if(!saved)await wait(250)}
+   check(`${w}px ${fx}: a day cell opens and a new plan saves to the (local) account`,opened&&saved,{opened,saved,day});
+   const s2=await st(p);
+   check(`${w}px ${fx}: the effect ran on through the edit and its re-renders`,s2.effect===fx&&s2.dom===1&&s2.running&&s2.greets===(greet?1:0),s2);
+   if(phone)await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);await wait(300);
+   const findSc=`(()=>{const c=document.querySelector('#canvas');const sc=[c,...c.querySelectorAll('*')].find(e=>!e.closest('.agenda:not(.up)')&&e.scrollHeight>e.clientHeight+20&&(e===c||/auto|scroll/.test(getComputedStyle(e).overflowY))&&e.getBoundingClientRect().height>100);if(!sc)return {none:true};sc.scrollTop=0;const r=sc.getBoundingClientRect(),a=c.getBoundingClientRect();window.__sc=sc;const top=Math.max(r.top,a.top,0),bot=Math.min(r.bottom,a.bottom,innerHeight);return {x:(Math.max(r.left,a.left)+Math.min(r.right,a.right))/2,y:(top+bot)/2,cls:String(sc.className),r:[r.top,r.bottom,a.top,a.bottom]}})()`;
+   let scr=await ev(p,findSc);let sv='';
+   if(scr.none){sv=await ev(p,`document.querySelector('[data-vw=month][aria-pressed=true]')?'month':document.querySelector('[data-vw=week][aria-pressed=true]')?'week':''`);await view(p,'day');scr=await ev(p,findSc);if(scr.none){await view(p,'year');scr=await ev(p,findSc)}}
+   /* A phone with a short screen: the month no longer fits. */
+   let shrunk=false;if(scr.none&&phone){shrunk=true;await view(p,sv||'month');sv='';await p.emulate({width:w,height:520,dpr:3,mobile:true});await wait(300);scr=await ev(p,findSc)}
+   const cover=scr.none?'':await ev(p,`(()=>{const e=document.elementFromPoint(${scr.x},${scr.y});return e?String(e.className)+'|'+(e.closest('.agenda')?'agenda':'')+'|'+String(window.__sc&&window.__sc.className)+'|'+window.__sc.scrollHeight+'/'+window.__sc.clientHeight:''})()`);
+   if(scr.none)check(`${w}px ${fx}: something to scroll on Calendar`,false,"nothing scrollable, Day view included");
+   else{await p.mouse("mouseWheel",scr.x,scr.y,{deltaX:0,deltaY:400});await wait(400);
+    check(`${w}px ${fx}: the wheel scrolls the calendar through the canvas`,await ev(p,`window.__sc.scrollTop>0`),cover);
+    await ev(p,`window.__sc.scrollTop=0;true`);}
+   if(sv)await view(p,sv);
+   if(shrunk){await p.emulate({width:w,height:h,dpr:3,mobile:true});await wait(300)}
+   await ev(p,`document.querySelector('#q').value='';true`);
+   await click(p,'#q');await p.type("hello there");
+   check(`${w}px ${fx}: the chat box takes text`,await ev(p,`document.activeElement===document.querySelector('#q')&&document.querySelector('#q').value==='hello there'`),await ev(p,`[document.activeElement&&document.activeElement.id,document.querySelector('#q').value]`));
+   await ev(p,`document.querySelector('#q').value='';document.querySelector('#q').blur();true`);
+   /* On none of the other six pages. */
+   const seen=[];
+   for(const [name,sel] of OTHERS){
+    if(!(await ev(p,`!!document.querySelector('${sel}')`))){seen.push(name+": no tab");continue}
+    await click(p,sel);await wait(350);
+    const o=await st(p);
+    if(o.dom||o.greets||o.effect||o.running)seen.push({name,o});
+   }
+   check(`${w}px ?fx=${fx}: on none of Launch, Home Base, Targets, Sweet Spot, Train of Thought, 🪄`,!seen.length,seen);
+   await click(p,CAL);await wait(400);
+   check(`${w}px ?fx=${fx}: back on Calendar, it shows again`,(await st(p)).effect===fx&&(await st(p)).dom===1);
+   check(`${w}px ?fx=${fx}: nothing stored on this device`,await ev(p,`!JSON.stringify({...localStorage}).includes('${fx}')||!Object.keys(localStorage).some(k=>/fx|holiday/i.test(k)||/(^|\\W)(snow|christmas|newyear|birthday)(\\W|$)/.test(localStorage[k]))`));
+   await realDate(p);
+  }
+  if(phone)await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+ }
+ /* An unknown preview is ignored, and today's own date still counts. */
+ await p.goto(`${B}/?fx=fireworks`);await wait(900);await setup(p);
+ await fake(p,"2027-07-15T12:00:00");await reopen(p);
+ check("?fx=fireworks is ignored: nothing on a plain July day",(await st(p)).effect===null&&(await st(p)).preview===null&&(await st(p)).dom===0);
+ await fake(p,"2026-12-10T12:00:00");await reopen(p);
+ check("?fx=fireworks: the date's own effect still shows (snow on Dec 10)",(await st(p)).effect==="snow");
+
+ /* ---- the layout, with and without the greeting ---- */
+ for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
+  if(phone)await p.emulate({width:w,height:h,dpr:3,mobile:true});
+  await p.goto(`${B}/`);await wait(900);await setup(p);
+  const views=phone?["week","month","day","year"]:["month","week","day","year"];
+  for(const v of views){
+   await click(p,CAL);await view(p,v);
+   const snap=`(()=>{const c=document.querySelector('#canvas');c.scrollTop=0;return [...c.querySelectorAll('.mhead,.mhead h1,.mhead .nav button,.vsw button,.dow span,[data-day],.ygrid > *')].slice(0,80).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.left*10)/10,Math.round(r.top*10)/10,Math.round(r.width*10)/10,Math.round(r.height*10)/10].join(',')}).join(' ')})()`;
+   await fake(p,"2027-07-15T12:00:00");await reopen(p);await view(p,v);
+   const plain=await ev(p,snap);const n0=(await st(p)).greets;
+   await fake(p,"2026-12-24T12:00:00");await reopen(p);await view(p,v);await wait(200);
+   const withG=await ev(p,snap);const n1=(await st(p)).greets;
+   check(`${w}px ${v}: every title, button and day sits where it does without the greeting`,n0===0&&n1===1&&plain===withG&&plain.length>20,{n0,n1,diff:plain===withG?"":[plain.slice(0,200),withG.slice(0,200)]});
+  }
+  await realDate(p);
+  if(phone)await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+ }
+
+ /* ---- leaving, hiding, coming back ---- */
+ await p.goto(`${B}/?fx=newyear`);await wait(900);await setup(p);await click(p,CAL);await wait(300);
+ await reopen(p);await wait(1800);
+ const a=await st(p);
+ await click(p,OTHERS[0][1]);await wait(300);
+ const f1=await ev(p,`paHoliday.state().frames`);await wait(600);const left=await st(p);
+ check("leaving Calendar: canvas and greeting removed, the loop stopped",a.running&&a.dom===1&&!left.running&&left.dom===0&&left.greets===0&&left.effect===null&&left.frames===f1,{a,left});
+ await click(p,CAL);await wait(1800);
+ const h0=await st(p);
+ await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>'hidden'});document.dispatchEvent(new Event('visibilitychange'));true`);
+ await wait(150);const h1=await st(p);await wait(800);const h2=await st(p);
+ check("a hidden page pauses: no frames, the clock stopped, the canvas kept",h0.running&&!h1.running&&h1.frames===h2.frames&&h1.t===h2.t&&h2.dom===1,{h0,h1,h2});
+ await ev(p,`delete document.hidden;delete document.visibilityState;document.dispatchEvent(new Event('visibilitychange'));true`);
+ await wait(600);const h3=await st(p);
+ check("back from hidden: it continues where it was, the fireworks not started again",h3.running&&h3.effect==="newyear"&&h3.frames>h2.frames&&h3.t>=h2.t&&h3.bursts>=h2.bursts&&h3.bursts>=1,{h2,h3});
+ /* Past the 30 seconds: no more bursts, gold dust instead. */
+ await ev(p,`paHoliday.state().t`);
+ const tNow=(await st(p)).t;await wait(Math.max(0,(31.5-tNow)*1000));
+ const late1=await st(p);await wait(5500);const late2=await st(p);
+ check("New Year after 30 s: gold dust, no more bursts",late1.dust>0&&late2.bursts===late1.bursts,{late1,late2});
+ await ev(p,`delete document.hidden;true`);
+ const errs=await ev(p,`window.__errs||[]`);
+ check("no page errors on the way",!errs.length,errs);
+ await b.close();b=null;
+
+ /* ---- reduced motion: the greeting alone ---- */
+ const rprof=SP+"/chrome-prof-holiday-rm";rmSync(rprof,{recursive:true,force:true});
+ const rb=await launch(rprof,{size:"1440,900",extra:["--force-prefers-reduced-motion"]});
+ try{
+  const r=await rb.page("about:blank");
+  await r.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
+  for(const fx of ["christmas","snow"]){
+   await r.goto(`${B}/?fx=${fx}`);await wait(900);await setup(r);await click(r,CAL);await wait(500);
+   const s=await st(r);
+   check(`reduced motion, ${fx}: ${fx==="snow"?"nothing (snow has no greeting)":"the greeting"}, no canvas, no loop`,await ev(r,`matchMedia('(prefers-reduced-motion: reduce)').matches`)&&s.effect===fx&&!s.canvas&&s.dom===0&&!s.running&&s.greeting===(fx==="snow"?"":"Merry Christmas, A&Y"),s);
+   if(fx==="christmas")await r.shot(`${SHOTS}/holiday-reduced-christmas-1440.png`);
+  }
+ }finally{await rb.close();rmSync(rprof,{recursive:true,force:true})}
+
+ /* ---- offline: one online visit, then no network at all ---- */
+ const oprof=SP+"/chrome-prof-holiday-off";rmSync(oprof,{recursive:true,force:true});
+ let ob=await launch(oprof,{size:"1300,900"});
+ try{
+  let o=await ob.page("about:blank");
+  await o.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);
+  await ev(o,`navigator.serviceWorker.ready.then(()=>true)`);
+  for(let k=0;k<80&&!(await ev(o,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);if(await c.match('/holiday/fx.js'))return true}return false})()`));k++)await wait(250);
+  check("online visit: /holiday/fx.js is kept for offline",await ev(o,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);if(await c.match('/holiday/fx.js'))return true}return false})()`));
+  await wait(800);
+  await ob.close();
+  ob=await launch(oprof,{size:"1300,900",extra:NO_NET});
+  o=await ob.page("about:blank");
+  await o.goto(`${B}/?fx=snow`);await wait(2000);
+  check("offline: the network really is off",await ev(o,`fetch('/api/state',{cache:'no-store'}).then(()=>false,()=>true)`));
+  await setup(o);await click(o,CAL);await wait(600);
+  const s=await st(o);
+  check("offline: the app opens on Calendar and the effect runs",await ev(o,`!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0`)&&s&&s.effect==="snow"&&s.dom===1&&s.running,s);
+  /* The effect's file gone from the kept copy: the app opens all the same. */
+  await ev(o,`(async()=>{for(const k of await caches.keys())await (await caches.open(k)).delete('/holiday/fx.js');return true})()`);
+  await o.goto(`${B}/`);await wait(2000);
+  check("offline, the effect's file missing: the app still opens on Calendar, no effect",await ev(o,`!window.paHoliday&&!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0&&!document.querySelector('.hfx-canvas')`));
+ }finally{await ob.close();rmSync(oprof,{recursive:true,force:true})}
+}catch(e){bad++;console.log("FAIL","threw",String(e&&e.stack||e).slice(0,600))}
+finally{if(b)await b.close();rmSync(prof,{recursive:true,force:true})}
+console.log(`${ok} passed, ${bad} failed`);

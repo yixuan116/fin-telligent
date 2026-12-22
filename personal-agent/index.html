@@ -2314,7 +2314,8 @@ function render(){
  c.type==='calendar'
   ?(viewMode==='week'?renderWeek():viewMode==='day'?renderDay():viewMode==='year'?renderYear():renderCal())
   :c.type==='tasks'?renderTasks(c):c.type==='mind'?renderMind(c):renderPage(c);
-
+ /* Calendar's seasonal effect (holiday/fx.js) starts or stops with the tab. */
+ try{window.paHoliday&&window.paHoliday.sync()}catch(e){}
 }
 
 /* A tab may take the conversation over while it is open (Train of
@@ -3047,6 +3048,7 @@ render();renderMsgs();pull();healIcons();
 <script src="thought/ui.js"></script>
 <script src="targets/ui.js"></script>
 <script type="module" src="gesture/ui.js"></script>
+<script src="holiday/fx.js" defer></script>
 <!-- Offline loading for 🪄 (sw.js): nothing on the page changes. -->
 <script>if('serviceWorker' in navigator)addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));</script>
 </body>
