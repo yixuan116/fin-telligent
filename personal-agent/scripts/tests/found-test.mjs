@@ -45,7 +45,7 @@ try{
  if(!(await ev(p,`document.body.classList.contains('pipe-open')`)))await p.clickOn('[data-pipe]');await wait(1200);
  if(await ev(p,`!!document.querySelector('[data-pp=view][data-v=table][aria-pressed=false]')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(500);}
  const heads=await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent.trim())`);
- check("Table: Found via column right after Full name",heads[0]==="Full name"&&heads[1]==="Found via",heads);
+ check("Table: Found via column right after Full name and 状态",heads[0]==="Full name"&&heads[1]==="状态"&&heads[2]==="Found via",heads);
  const tagOf=n=>ev(p,`(()=>{const tr=[...document.querySelectorAll('.pt tbody tr[data-row]')].find(r=>r.querySelector('[data-pe$=":full_name"]').textContent.trim()===${JSON.stringify(n)});const t=tr&&tr.querySelector('td.pfv .ptag');return t?{t:t.textContent,c:getComputedStyle(t).color,fs:getComputedStyle(t).fontSize}:null})()`);
  const tg=await tagOf("Dana Lee");
  check("shown as a small grey tag",tg&&tg.t==="Referral"&&parseFloat(tg.fs)<=12,tg);

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS people (
   role                  TEXT CHECK (role IN ('finance', 'recruiter', 'business')),   -- the role the app reads; null: not known
   legacy_role           TEXT,             -- the role before 0002 (hm, poster, recruiter, signal); '' when made after
   tag_label             TEXT,             -- a business person's own function, up to 12 characters
+  status                TEXT NOT NULL DEFAULT '未联系',   -- the latest write, never in field_sources
   field_sources         TEXT NOT NULL DEFAULT '{}',
   created_at            INTEGER NOT NULL,
   updated_at            INTEGER NOT NULL,
@@ -31,6 +32,7 @@ CREATE TABLE IF NOT EXISTS people (
 --   ALTER TABLE people ADD COLUMN found_via TEXT;
 -- connection, is_signal and the signals table: migrations/0001-signals.sql.
 -- role, legacy_role, tag_label and companies: migrations/0002-company-main-line.sql.
+-- status and status_options: migrations/0003-status.sql.
 CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -68,6 +70,13 @@ CREATE TABLE IF NOT EXISTS companies (
   is_agency  INTEGER NOT NULL DEFAULT 0,   -- 1: a search or staffing firm, shown as Headhunter
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
+);
+
+-- Statuses typed by hand, oldest first; the three presets are not rows.
+CREATE TABLE IF NOT EXISTS status_options (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  label      TEXT NOT NULL UNIQUE,
+  created_at INTEGER NOT NULL
 );
 
 -- Columns added by hand in the table: a name each, one value per person.

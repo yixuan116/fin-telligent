@@ -21,14 +21,16 @@
  * again. Only what delete_item or delete_section removed can be restored.
  * Sweet Spot's signals are not items: add_signal and delete_signal write
  * them; nor are work emails, which add_email, update_email and delete_email
- * write through the page's own rules in pipeline/server/api.js. A person's avatar is the photo the page shows: the same field and
+ * write through the page's own rules in pipeline/server/api.js. A person's
+ * status is the one field set by the latest write: it goes through the
+ * page's own setStatus, is never in by_hand and is never refused. A person's avatar is the photo the page shows: the same field and
  * the same place in R2 as one put in by hand.
  * The version kept in mcp_versions is in another database than the row, so
  * it is written first, and taken back if the write does not happen.
  */
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
-import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail } from "../../pipeline/server/api.js";
+import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail, setStatus, statusOptions, STATUS_PRESETS, STATUS_MAX } from "../../pipeline/server/api.js";
 
 const PAGES = [
   { id: "targets", name: "🎯 Targets", type: "targets" },
@@ -66,7 +68,8 @@ const KINDS = {
       role_type: z.enum([...ROLES, "", "hm", "poster", "signal"]).nullable().transform(roleOf), tag_label: lineNull(12),
       connection: z.enum(["1st", "follow", "none"]).nullable(), avatar: z.string().min(1).nullable(),
       reports_to: ref, reports_to_confidence: z.enum(["confirmed", "inferred"]),
-      name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000)
+      name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000),
+      status: line(STATUS_MAX)
     }).partial()
   },
   post: {
@@ -259,7 +262,7 @@ export async function getPage(env, user, { canvas_id, from, to, offset = 0, limi
   const sections = people ? await companySections(env, all) : f ? fixed
     : (await liveTopics(env, user)).map((t) => ({ id: "topic:" + t.id, name: t.title }));
   return { ...page, sections, ...(people ? { role_sections: fixed } : {}), total: all.length, offset, ...(next < all.length ? { next_offset: next } : {}), items,
-    ...(people ? { signals: (await liveSignals(env)).map(signalOut) } : {}) };
+    ...(people ? { statuses: [...STATUS_PRESETS, ...(await statusOptions(env))], signals: (await liveSignals(env)).map(signalOut) } : {}) };
 }
 
 /* ---- writing ---- */
@@ -311,7 +314,7 @@ function twin(env, kind, v) {
 
 /** Check every record first, then insert them in one batch. */
 async function insertAll(env, user, kind, list, origin, where = () => "") {
-  const k = KINDS[kind], rows = [], seen = new Set(), images = new Map();
+  const k = KINDS[kind], rows = [], seen = new Set(), images = new Map(), statuses = new Map();
   for (const [i, raw] of list.entries()) {
     const at = where(i);
     let f;
@@ -324,8 +327,9 @@ async function insertAll(env, user, kind, list, origin, where = () => "") {
       rows.push({ user_id: user, topic_id: topic.id, title: f.title });
       continue;
     }
-    const { avatar, ...plain } = f, v = await resolveRefs(env, user, kind, plain);
+    const { avatar, status, ...plain } = f, v = await resolveRefs(env, user, kind, plain);
     if (avatar != null) images.set(rows.length, avatarOf(avatar));
+    if (status) statuses.set(rows.length, status);
     const key = k.needs.concat(kind === "person" ? ["company"] : []).map((x) => String(v[x] ?? "").toLowerCase()).join("\n");
     const same = await twin(env, kind, v);
     if (same && same.deleted_at) throw new Refused(`${at}that one was deleted before, so it is not made again; restore_item brings it back if it was deleted here (item_id ${idOut(kind, same.id)})`);
@@ -350,6 +354,8 @@ async function insertAll(env, user, kind, list, origin, where = () => "") {
   /* A sheet's drawing has its place in R2 named by its id, as the module does. */
   if (kind === "sheet") await db.batch(made.map((r) => db.prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2").bind(`thought/${user}/${r.id}.json`, r.id)));
   await env.DB.batch(made.map((r) => logRow(env, user, now, "add", k.page, { item_id: idOut(kind, r.id), title: k.label(r) })));
+  /* A status given with a new person, as the page sets one. */
+  for (const [i, st] of statuses) made[i] = (await setStatus(env, made[i].id, st)) || made[i];
   return made.map((r) => withAvatar(itemOf(kind, r), r, origin));
 }
 
@@ -383,7 +389,21 @@ async function sectionValue(env, f, sid, field) {
   return { company: hit.company.trim() };
 }
 
-async function changeRow(env, user, { kind, k, rowId, row }, f, origin) {
+/** A person's status goes through the page's setStatus, after any other
+    field: the latest write wins, so it is never refused for by_hand. */
+async function changeRow(env, user, hit, f, origin) {
+  if (hit.kind !== "person" || f.status === undefined) return changeFields(env, user, hit, f, origin);
+  const { status, ...rest } = f;
+  if (Object.keys(rest).length) await changeFields(env, user, hit, rest, origin);
+  let row = await liveRow(env, user, "person", hit.rowId);
+  if (!row) throw new Refused("item_id: no item with that id");
+  if (status && status.toLowerCase() !== String(row.status).toLowerCase()) {
+    const before = row;
+    row = await logged(env, user, Date.now(), "update", hit.k.page, { item_id: idOut("person", hit.rowId), title: hit.k.label(row), before }, () => setStatus(env, hit.rowId, status));
+  }
+  return withAvatar(itemOf("person", row), row, origin);
+}
+async function changeFields(env, user, { kind, k, rowId, row }, f, origin) {
   if (!Object.keys(f).length) throw new Refused("Invalid input: send at least one field to change");
   const now = Math.max(Date.now(), row.updated_at + 1), db = env[k.db];
   const log = { item_id: idOut(kind, rowId), title: k.label({ ...row, ...f }), before: row };

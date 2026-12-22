@@ -16,6 +16,12 @@
  *      none, on person + hiring_for).
  * Deletes are soft: deleted_at is set and the row stays.
  *
+ * Status is the one field outside these rules: it changes over time, so
+ * the latest write wins, from the page, an agent or MCP alike, and it is
+ * never in field_sources. setStatus is its only writer; the bulk import
+ * and a create never set it, so a person starts, and stays, at 未联系
+ * until someone picks another.
+ *
  * Signals (who put whose post in my feed) are only read here; they are
  * written through MCP (mcp/server/pages.js).
  */
@@ -63,6 +69,42 @@ export function roleIn(v, before) {
 }
 
 const db = (env) => env.PIPELINE_DB;
+
+/* ---- status: a preset, one typed before, or new text ----
+   The presets are not stored; status_options holds the typed ones, oldest
+   first, each label once. The page keeps the colours. */
+export const STATUS_PRESETS = ["未联系", "已发待回", "有来有回"];
+export const STATUS_MAX = 40;
+export const statusText = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+/** The labels typed by hand, oldest first. */
+export async function statusOptions(env) {
+  const { results } = await db(env).prepare("SELECT label FROM status_options ORDER BY created_at, id").all();
+  return results.map((r) => r.label);
+}
+/** Set a person's status, the latest write winning. New text becomes an
+    option; one that is there already, in any case, is reused. Empty text
+    changes nothing. The row as it stands after, or null for no live person. */
+export async function setStatus(env, id, raw) {
+  const v = statusText(raw);
+  if (v.length > STATUS_MAX) throw new Bad(`status must be ${STATUS_MAX} characters at most`);
+  const row = await getRow(env, "people", id);
+  if (!row || row.deleted_at) return null;
+  if (!v) return row;
+  const same = (x) => x.toLowerCase() === v.toLowerCase();
+  let label = STATUS_PRESETS.find(same);
+  if (!label) {
+    const hit = (await statusOptions(env)).find(same);
+    label = hit || v;
+  }
+  if (label === row.status) return row;
+  const stmts = [];
+  if (!STATUS_PRESETS.includes(label)) {
+    stmts.push(db(env).prepare("INSERT INTO status_options (label, created_at) VALUES (?1, ?2) ON CONFLICT(label) DO NOTHING").bind(label, Date.now()));
+  }
+  stmts.push(db(env).prepare("UPDATE people SET status = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL RETURNING *").bind(label, Math.max(Date.now(), row.updated_at + 1), id));
+  const out = (await db(env).batch(stmts)).at(-1).results[0];
+  return out ? roleOut(out) : null;
+}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -185,6 +227,16 @@ async function update(env, table, id, input, by) {
   return { status: 200, body: { row: shape(out), kept } };
 }
 
+/** A person's PATCH: status through setStatus, every other field by update's rules. */
+async function updatePerson(env, id, body, by) {
+  const { status, ...rest } = body;
+  if (status === undefined) return update(env, "people", id, body, by);
+  const row = await setStatus(env, id, status);
+  if (!row) return { status: 404, body: { error: "not found" } };
+  if (!Object.keys(clean("people", rest)).length) return { status: 200, body: { row: shape(row), kept: [] } };
+  return update(env, "people", id, rest, by);
+}
+
 /** The record an agent write is about, deleted or not. */
 async function findExisting(env, table, v) {
   if (table === "people") {
@@ -245,7 +297,7 @@ async function list(env) {
     db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
   ]);
   const emails = await db(env).prepare("SELECT e.id, e.person_id, e.email, e.source, e.created_by, e.created_at FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id").all();
-  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env), companies: await companyList(env) };
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env), companies: await companyList(env), status_options: await statusOptions(env) };
 }
 /** Companies with facts of their own: {key, name, is_agency}. */
 export async function companyList(env) {
@@ -426,18 +478,19 @@ export async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts, columns, values, emails, signals, companies] = await db(env).batch([
+  const [people, posts, columns, values, emails, signals, companies, statuses] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
     db(env).prepare("SELECT * FROM posts ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id"),
     db(env).prepare("SELECT * FROM person_emails ORDER BY id"),
     db(env).prepare("SELECT * FROM signals ORDER BY id"),
-    db(env).prepare("SELECT * FROM companies ORDER BY key")
+    db(env).prepare("SELECT * FROM companies ORDER BY key"),
+    db(env).prepare("SELECT * FROM status_options ORDER BY id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results, companies: companies.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results, companies: companies.results, status_options: statuses.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
@@ -448,7 +501,7 @@ export async function backupPipeline(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, people: people.results.length, posts: posts.results.length, emails: emails.results.length };
+  return { key, people: people.results.length, posts: posts.results.length, emails: emails.results.length, status_options: statuses.results.length };
 }
 
 /** /api/pipeline... : to anyone but an admin session it does not exist. */
@@ -500,7 +553,7 @@ export async function pipeline(request, env, url) {
     const id = Number(parts[1]);
     if (parts.length === 2 && Number.isInteger(id)) {
       let r;
-      if (m === "PATCH") r = await update(env, table, id, body, by);
+      if (m === "PATCH") r = table === "people" ? await updatePerson(env, id, body, by) : await update(env, table, id, body, by);
       else if (m === "DELETE") r = await softDelete(env, table, id);
       else return json({ error: "method not allowed" }, 405);
       return json(r.body, r.status);

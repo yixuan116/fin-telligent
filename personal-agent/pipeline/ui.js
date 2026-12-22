@@ -28,7 +28,7 @@ const VIEWS = { table: "Table", org: "Org chart", signal: "Signal network" };
 let admin = false, on = false, view = "table", pick = [], order = "newest", query = "";
 /* The header filters, ticked values per filter; none ticked or all ticked means everyone. */
 let filt = { role: [], type: [] };
-let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [], companies: [] }, panel = null;
+let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [], companies: [], status_options: [] }, panel = null;
 /* The one table row shown in full (all emails, all posts), or null. */
 let openRow = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
@@ -388,6 +388,27 @@ document.addEventListener("pointerdown", (ev) => { if (fpop && !fpop.contains(ev
 addEventListener("resize", () => { if (fpop && !narrow.matches) closeFilt(); });
 main.addEventListener("scroll", () => { if (fpop && !narrow.matches) closeFilt(); }, { passive: true });
 
+/* ---- status: a dot in its colour, then the label in ink ----
+   The presets in their order, with their colours (null: a hollow grey
+   dot); then my own, oldest first, each keeping the colour of its turn. */
+const STATUS_PRESETS = [["未联系", null], ["已发待回", "#FFC94D"], ["有来有回", "#6FD3A8"]];
+const STATUS_MINE = ["#7CB8FF", "#B79CFF", "#FF9F94", "#D9829B"];
+const STATUS_MAX = 40;
+const statusList = () => [...STATUS_PRESETS.map((x) => x[0]), ...(P.status_options || [])];
+function statusColor(s) {
+  const pre = STATUS_PRESETS.find((x) => x[0] === s);
+  if (pre) return pre[1];
+  const i = (P.status_options || []).indexOf(s);
+  return i < 0 ? null : STATUS_MINE[i % STATUS_MINE.length];
+}
+const statusChip = (s) => { const c = statusColor(s); return `<span class="pstv"><i class="pdot${c ? "" : " hollow"}"${c ? ` style="background:${c}"` : ""} aria-hidden="true"></i><span class="pstl">${esc(s)}</span></span>`; };
+/* A label already in the list, in any case, is that one; anything else is new. */
+function setStatusOf(id, v) {
+  const known = statusList().find((s) => s.toLowerCase() === v.toLowerCase());
+  if (!known) P.status_options = [...(P.status_options || []), v];
+  set("people", id, { status: known || v });
+}
+
 /* ---- table: people grouped by company, one row per person ---- */
 const valOf = (cid, pid) => { const v = (P.values || []).find((x) => x.column_id === cid && x.person_id === pid); return v ? v.value : ""; };
 function table() {
@@ -401,6 +422,7 @@ function table() {
   const row = (p) => {
     const ps = postsOf(p.id), es = emailsOf(p.id);
     const who = `<td class="pcn"><div class="pnm"><label class="pav-wrap" title="Photo">${avatar(p)}<input type="file" accept="image/*" data-ppph="${p.id}" hidden></label><span class="pe pev${p.name_incomplete ? " inc" : ""}" data-pe="people:${p.id}:full_name">${p.full_name ? esc(p.full_name) : '<span class="mut">Name</span>'}</span></div></td>
+      <td class="pst" data-pe="people:${p.id}:status">${statusChip(p.status || "未联系")}</td>
       <td class="pfv" data-pe="people:${p.id}:found_via">${p.found_via ? `<span class="ptag">${esc(p.found_via)}</span>` : ""}</td>
       <td data-pe="people:${p.id}:title">${val(esc(titleOf(p)))}</td><td class="prl">${roleTag(p, true)}</td><td data-pe="people:${p.id}:company">${val(esc(p.company))}</td>`;
     const em = (e, i) => `<div class="pent" data-em="${e.id}">${val(e.email ? esc(e.email) : '<span class="mut">Email</span>')}${e.source ? `<span class="ptag">${esc(e.source)}</span>` : ""}${i === 0 ? more(es.length) : ""}<button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove email" title="Remove">×</button></div>`;
@@ -422,7 +444,7 @@ function table() {
   };
   const grip = (k) => `<span class="pcr" data-ck="${k}" aria-hidden="true"></span>`;
   const th = (k, label) => `<th data-ck="${k}">${label}${grip(k)}</th>`;
-  const keys = ["name", "found", "title", "role", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "conn", "act"];
+  const keys = ["name", "status", "found", "title", "role", "company", "email", "hiring", "date", "link", ...cols.map((c) => "c" + c.id), "conn", "act"];
   /* A company heads its people; a headhunter's header says so. */
   const rows = companyOrder().map(([k, n]) => {
     const mine = ppl.filter((p) => norm(p.company) === k).sort(byDate);
@@ -430,7 +452,7 @@ function table() {
     return `<tr class="pgrp" data-co="${esc(k)}"><th colspan="${keys.length}" scope="colgroup"><span class="pgn">${esc(n || "Company TBD")}</span>${isAgency(k) ? agencyTag() : ""}<span class="pgc">${mine.length}</span></th></tr>${mine.map(row).join("")}`;
   }).join("");
   const thf = (k, label, f) => `<th data-ck="${k}"><span class="pthf">${label}${fIcon(f)}</span>${grip(k)}</th>`;
-  const head = th("name", "Full name") + th("found", "Found via") + th("title", "Title") + thf("role", "Role", "role") + thf("company", "Company", "type") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
+  const head = th("name", "Full name") + th("status", "状态") + th("found", "Found via") + th("title", "Title") + thf("role", "Role", "role") + thf("company", "Company", "type") + th("email", "Work email") + th("hiring", "Hiring for") + th("date", "Date") + th("link", "Link")
     + cols.map((c) => `<th data-ck="c${c.id}"><span class="pch" data-pp="colname" data-id="${c.id}">${esc(c.name)}</span>${grip("c" + c.id)}</th>`).join("") + th("conn", "Connection")
     + `<th class="pxh" data-ck="act"><button class="padc" data-pp="addcol">+ Column</button></th>`;
   return [`<div class="ptools">${order2}</div>`, `<div class="ptw"><table class="pt"><colgroup>${keys.map((k) => `<col data-ck="${k}">`).join("")}</colgroup><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`];
@@ -441,7 +463,7 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 210, found: 130, title: 190, role: 96, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
+const DEFAULT_W = { name: 210, status: 120, found: 130, title: 190, role: 96, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
@@ -552,23 +574,26 @@ const foundList = () => offer(["LinkedIn post", "LinkedIn suggested", "X post"],
 /* The Source box is a box you type in with a short list under it: click
    or arrow + Enter to pick; anything else typed is kept as typed. The list
    floats over the page, because table cells clip what spills out. */
-function sourceCombo(inp, list = sourceList, whole = false) {
-  /* whole: the full list on opening, narrowed only once something is typed. */
+function sourceCombo(inp, list = sourceList, whole = false, { render = esc, max = 8 } = {}) {
+  /* whole: the full list on opening, narrowed only once something is typed.
+     render draws an entry (status: its dot too); max caps the list. */
   let el = null, items = [], at = -1, typed = !whole;
   const close = () => { if (el) { el.remove(); el = null; } at = -1; };
   /* A pick is a change, as if typed (a box that saves on change saves it). */
   const choose = (v) => { inp.value = v; close(); inp.dispatchEvent(new Event("change", { bubbles: true })); };
   const paint = () => {
     const q = typed ? inp.value.trim().toLowerCase() : "";
-    items = list().filter((s) => !q || s.toLowerCase().includes(q)).filter((s) => s !== inp.value.trim()).slice(0, 8);
+    items = list().filter((s) => !q || s.toLowerCase().includes(q)).filter((s) => s !== inp.value.trim()).slice(0, max);
     if (!items.length) { close(); return; }
     if (!el) { el = document.createElement("div"); el.className = "psrcl"; el.setAttribute("role", "listbox"); document.body.appendChild(el);
       el.addEventListener("pointerdown", (e) => e.preventDefault());
       el.addEventListener("click", (e) => { const o = e.target.closest("[data-i]"); if (o) { choose(items[+o.dataset.i]); inp.focus(); } }); }
     if (at >= items.length) at = items.length - 1;
-    el.innerHTML = items.map((s, i) => `<div class="psrco${i === at ? " on" : ""}" role="option" data-i="${i}" aria-selected="${i === at}">${esc(s)}</div>`).join("");
+    el.innerHTML = items.map((s, i) => `<div class="psrco${i === at ? " on" : ""}" role="option" data-i="${i}" aria-selected="${i === at}">${render(s)}</div>`).join("");
     const r = inp.getBoundingClientRect();
-    el.style.left = Math.round(r.left) + "px"; el.style.top = Math.round(r.bottom + 4) + "px"; el.style.minWidth = Math.max(160, Math.round(r.width)) + "px";
+    el.style.top = Math.round(r.bottom + 4) + "px"; el.style.minWidth = Math.max(160, Math.round(r.width)) + "px";
+    /* Under the box, kept inside the screen when the box is near its edge. */
+    el.style.left = Math.round(Math.max(12, Math.min(r.left, innerWidth - el.offsetWidth - 12))) + "px";
   };
   inp.addEventListener("focus", () => { at = -1; typed = !whole; paint(); });
   inp.addEventListener("click", () => { if (!el) paint(); });
@@ -649,9 +674,12 @@ function editCell(spec, el) {
   const inp = document.createElement("input");
   inp.className = "pin"; inp.type = f === "post_date" ? "date" : "text"; inp.value = cur;
   inp.setAttribute("aria-label", t === "cv" ? ((P.columns.find((c) => c.id === +f) || {}).name || "Value") : f.replace("_", " "));
+  /* Status: an empty box over the whole list, the current one as its hint. */
+  const st = f === "status";
+  if (st) { inp.value = ""; inp.placeholder = cur; inp.maxLength = STATUS_MAX; inp.setAttribute("aria-label", "状态"); }
   el.replaceChildren(inp);
-  /* Found via: the same box with a short list as a work email's source. */
-  const combo = f === "found_via" ? sourceCombo(inp, foundList, true) : null;
+  /* Found via and status: the same box with a short list as a work email's source. */
+  const combo = f === "found_via" ? sourceCombo(inp, foundList, true) : st ? sourceCombo(inp, statusList, true, { render: statusChip, max: 200 }) : null;
   inp.focus();
   if (inp.type === "text") inp.setSelectionRange(inp.value.length, inp.value.length);
   let done = false;
@@ -659,6 +687,8 @@ function editCell(spec, el) {
     if (done) return; done = true;
     if (combo) combo.close();
     const v = inp.value.trim();
+    /* Empty changes nothing: a person always has a status. */
+    if (st) { const s = v.replace(/\s+/g, " ").slice(0, STATUS_MAX); if (!keep || !s || s === cur) draw(); else setStatusOf(id, s); return; }
     if (!keep || v === cur) { draw(); return; }
     if (t === "newpost") { if (v) addPost(id, { [f]: v }); else draw(); return; }
     if (t === "cv") { setVal(+f, id, v); return; }
@@ -666,6 +696,8 @@ function editCell(spec, el) {
   };
   inp.addEventListener("keydown", (e) => { if (combo && combo.key(e)) return; if (e.key === "Enter") { e.preventDefault(); finish(true); } else if (e.key === "Escape") { e.preventDefault(); finish(false); } });
   inp.addEventListener("blur", () => finish(true));
+  /* A status picked from the list is saved at once. */
+  if (st) inp.addEventListener("change", () => finish(true));
 }
 
 /* ---- org chart: one tree per chosen company, its recruiters in it ----

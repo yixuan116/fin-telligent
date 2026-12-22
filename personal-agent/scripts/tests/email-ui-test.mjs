@@ -37,7 +37,7 @@ try{
  await wait(600);
  if(await ev(p,`!!document.querySelector('.otrees')`)){await p.clickOn('[data-pp=view][data-v=table]');await wait(500);}
  const row=(pid)=>`tr[data-row="${pid}"]`;
- check("Work email column after Company",await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent).slice(0,7).join('|')==='Full name|Found via|Title|Role|Company|Work email|Hiring for'`));
+ check("Work email column after Company",await ev(p,`[...document.querySelectorAll('.pt thead th')].map(t=>t.textContent).slice(0,8).join('|')==='Full name|状态|Found via|Title|Role|Company|Work email|Hiring for'`));
  check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length===new Set([...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>r.dataset.row)).size`));
  const hs=await ev(p,`[...new Set([...document.querySelectorAll('.pt tbody tr[data-row]')].map(r=>Math.round(r.getBoundingClientRect().height)))]`);
  check("every closed row the same height",hs.length===1,hs);
