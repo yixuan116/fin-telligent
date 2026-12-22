@@ -6,13 +6,13 @@
  * besides that it watches the body (the tab, and the modules' *-open
  * classes) and the page's visibility itself. It never touches the data.
  *
- *   Dec 1–23, Dec 26–30, Jan 2–5   snow
- *   Dec 24–25                       christmas   (snow with gold sparkles)
+ *   Dec 1–23, Dec 26–30, Jan 2–5   stars       (twinkling stars, shooting stars on rainbow arcs)
+ *   Dec 24–25                       christmas   (the same sky, with its greeting)
  *   Dec 31 – Jan 1                  newyear     (thin fireworks, then gold dust)
  *   Jan 16                          birthday    (champagne and pearl confetti)
  *   any other date                  nothing: no canvas, no greeting
  *
- * ?fx=snow|christmas|newyear|birthday shows that effect on any day, on
+ * ?fx=stars|christmas|newyear|birthday shows that effect on any day, on
  * Calendar only; it is read from the address, never stored.
  *
  * One transparent canvas, pointer-events none and aria-hidden, fixed over
@@ -33,25 +33,42 @@ const FX = {
   maxStep: 0.1,           // s: a longer gap between frames (a stall) moves things this much at most
   /* Two palettes: white and pearl vanish on a light page, so there they
      take a soft grey blue or champagne tone, with an edge. */
-  light: { snow: ["#9fb0c4", "#aebcce", "#c3b28c"], edge: "#8797ab", gold: "#b48d3c", champagne: "#c6a86c",
+  light: { gold: "#b48d3c", champagne: "#c6a86c",
            pearl: "#e9e3d6", silver: "#8f99a6", dust: "#b8954a" },
-  dark:  { snow: ["#ffffff", "#f4efe6", "#dfe5ee"], edge: "#cfd6e0", gold: "#d9b968", champagne: "#e8d6a8",
+  dark:  { gold: "#d9b968", champagne: "#e8d6a8",
            pearl: "#f4efe6", silver: "#c8ccd2", dust: "#dcc184" },
-  snow: {
-    phone: 40, desktop: 80,
-    radius: [1.1, 2.6],
-    fall: [12, 30],             // px/s
-    sway: [6, 18],              // px either way
-    swayPeriod: [5, 11],        // s
-    wind: 3,                    // px/s, the slight sideways drift
-    alphaLight: [0.4, 0.7],
-    alphaDark: [0.3, 0.6]
-  },
-  christmas: {
-    sparkleShare: 1 / 6,
-    sparkleSize: [2.4, 4.2],    // half the star's span
-    twinkle: [1.6, 3.2],        // s per twinkle
-    alpha: [0.35, 0.75]
+  /* The starry sky: stars, and Christmas the same, only with its greeting. */
+  stars: {
+    phone: 42, desktop: 75,
+    pointShare: 0.6,            // four-point stars; the rest are tiny round dots
+    pointRadius: [3, 12],       // px
+    sizeSkew: 2.6,              // > 1: mostly small, a few large
+    waist: 0.12,                // how far in the sides curve (0 a cross, 1 a square)
+    dotRadius: [0.8, 1.6],
+    life: [2.5, 5],             // s: fade in, peak, fade out
+    gap: [0.2, 1.2],            // s unseen before it appears somewhere else
+    peak: 0.9,                  // opacity at its brightest
+    largeFrom: 8,               // px: from this radius a star is large,
+    largePeak: 0.6,             //   and peaks only this bright, so a number under it stays readable
+    grow: 0.18,                 // larger by this share at its peak
+    drift: 4,                   // px/s, down
+    colors: [["#C9A24B", 0.3], ["#E0B84F", 0.3], ["#D9BC78", 0.2], ["#A9B1BC", 0.2]],
+    shooting: {
+      first: 1000,              // ms after Calendar opens
+      every: [2000, 3500],      // ms from one to the next
+      fly: 1.8,                 // s across the area
+      radius: 8,
+      color: "#E0B84F", tailColor: "#C9A24B", glow: "#D9BC78",
+      alpha: 0.95,
+      tail: 0.3,                // share of the path the tail covers, fading out
+      tailWidth: 2.2, tailSteps: 20,
+      edgeFade: 0.06,           // share of the flight it fades in and out over
+      inset: 0.05,              // start and end this share in from the area's edges
+      bend: [0.16, 0.26],       // the arc's control point off the chord, as a share of its length
+      minBend: 0.08,            // never flatter than this: always an arc
+      margin: 10,               // px: the whole arc, its top above all, stays this far inside
+      sparkle: { every: 0.035, life: 1.6, radius: [1, 2.2], fall: [10, 26], spread: 5, alpha: 0.8, color: "#D9BC78" }
+    }
   },
   newyear: {
     burstEvery: [4000, 6000],   // ms
@@ -85,7 +102,7 @@ const FX = {
   }
 };
 
-const EFFECTS = ["snow", "christmas", "newyear", "birthday"];
+const EFFECTS = ["stars", "christmas", "newyear", "birthday"];
 
 /* The date's effect, or null. Pure: the same date gives the same answer. */
 function effectFor(date) {
@@ -93,11 +110,11 @@ function effectFor(date) {
   if (m === 12) {
     if (d === 24 || d === 25) return "christmas";
     if (d === 31) return "newyear";
-    return "snow";                       // 1–23 and 26–30
+    return "stars";                      // 1–23 and 26–30
   }
   if (m === 1) {
     if (d === 1) return "newyear";
-    if (d >= 2 && d <= 5) return "snow";
+    if (d >= 2 && d <= 5) return "stars";
     if (d === 16) return "birthday";
   }
   return null;
@@ -147,7 +164,8 @@ let t = 0;               // s the effect has run, hidden time not counted
 let frames = 0, bursts = 0, nextBurst = 0, burstDone = false;
 let W = 0, H = 0, dpr = 1, rectT = 0, rect = null;
 let pal = FX.light, dark = false, palT = 0;
-let flakes = [], sparks = [], dust = [], confetti = [];
+let stars = [], sparks = [], dust = [], confetti = [];
+let shot = null, trail = [], nextShot = 0, bag = [], lastDir = "", shots = 0, flown = [];
 let midnight = 0;
 let greet = null, greetText = "";
 let ro = null;
@@ -222,23 +240,25 @@ function fit() {
   const ow = W, oh = H;
   W = w; H = h; dpr = nd;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
-  if (ow && oh) for (const p of [...flakes, ...confetti, ...dust]) { p.x = (p.x / ow) * W; p.y = (p.y / oh) * H; }
+  if (ow && oh) for (const p of [...stars, ...confetti, ...dust]) { p.x = (p.x / ow) * W; p.y = (p.y / oh) * H; }
 }
 
 /* ---- the pieces ---- */
-function newFlake(anywhere) {
-  const c = FX.snow, x = Math.random() * W;
-  return { x, y: anywhere ? Math.random() * H : -6, r: rnd(c.radius), v: rnd(c.fall), a: rnd(c.sway), per: rnd(c.swayPeriod),
-    ph: Math.random() * Math.PI * 2, k: Math.random(), alpha: Math.random(), sparkle: false, tw: rnd(FX.christmas.twinkle), size: rnd(FX.christmas.sparkleSize) };
+function starColor() {
+  let u = Math.random();
+  for (const [c, w] of FX.stars.colors) { if ((u -= w) < 0) return c; }
+  return FX.stars.colors[0][0];
 }
-function seedSnow(withSparkles) {
-  const n = isPhone() ? FX.snow.phone : FX.snow.desktop;
-  flakes = Array.from({ length: n }, () => newFlake(true));
-  if (withSparkles) {
-    const k = Math.round(n * FX.christmas.sparkleShare);
-    for (let i = 0; i < k; i++) flakes[Math.floor((i * n) / k)].sparkle = true;
-  }
+/* A star somewhere in the area, part way through its life when the sky is
+   first filled, so they never all fade together. */
+function newStar(first) {
+  const c = FX.stars, point = Math.random() < c.pointShare;
+  const r = point ? c.pointRadius[0] + (c.pointRadius[1] - c.pointRadius[0]) * Math.pow(Math.random(), c.sizeSkew) : rnd(c.dotRadius);
+  const life = rnd(c.life);
+  return { x: Math.random() * W, y: Math.random() * H, r, point, color: starColor(), life,
+    age: first ? Math.random() * life : -rnd(c.gap), peak: point && r >= c.largeFrom ? c.largePeak : c.peak };
 }
+function seedStars() { stars = Array.from({ length: isPhone() ? FX.stars.phone : FX.stars.desktop }, () => newStar(true)); }
 function newDust(anywhere) {
   const c = FX.newyear.dust;
   return { x: Math.random() * W, y: anywhere ? Math.random() * H : -4, r: rnd(c.radius), v: rnd(c.fall), a: rnd([4, 10]), per: rnd([6, 12]),
@@ -259,49 +279,146 @@ function burst(x, y, o, colors) {
   bursts++;
 }
 
-/* A soft round flake, drawn once per colour and size class, then stamped. */
+/* A soft round dot, drawn once per colour, then stamped. */
 const sprites = new Map();
-function flakeSprite(color, edge) {
-  const key = color + (edge || "");
+function softDot(color) {
+  const key = color;
   if (sprites.has(key)) return sprites.get(key);
   const s = document.createElement("canvas"), R = 16;
   s.width = s.height = R * 2;
   const g = s.getContext("2d"), grad = g.createRadialGradient(R, R, 0, R, R, R);
   grad.addColorStop(0, color); grad.addColorStop(0.55, color); grad.addColorStop(1, "rgba(0,0,0,0)");
   g.fillStyle = grad; g.beginPath(); g.arc(R, R, R, 0, Math.PI * 2); g.fill();
-  if (edge) { g.strokeStyle = edge; g.globalAlpha = 0.55; g.lineWidth = 2; g.beginPath(); g.arc(R, R, R * 0.6, 0, Math.PI * 2); g.stroke(); }
   sprites.set(key, s);
   return s;
 }
 
 /* ---- each frame ---- */
-function drawSnow(dt, withSparkles) {
-  const c = FX.snow, al = dark ? c.alphaDark : c.alphaLight;
-  for (let i = 0; i < flakes.length; i++) {
-    const f = flakes[i];
-    f.y += f.v * dt;
-    f.x += c.wind * dt;
-    const sx = f.x + Math.sin((t / f.per) * Math.PI * 2 + f.ph) * f.a;
-    if (f.y > H + 8) { const sp = f.sparkle; flakes[i] = newFlake(false); flakes[i].sparkle = sp; continue; }
-    if (f.x > W + 24) f.x -= W + 48;
-    if (f.sparkle && withSparkles) {
-      /* A small four-pointed star in warm gold that gently twinkles. */
-      const tw = 0.5 + 0.5 * Math.sin((t / f.tw) * Math.PI * 2 + f.ph);
-      const a = FX.christmas.alpha[0] + (FX.christmas.alpha[1] - FX.christmas.alpha[0]) * tw, s = f.size * (0.8 + 0.25 * tw);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = pal.gold;
-      ctx.beginPath();
-      ctx.moveTo(sx, f.y - s); ctx.lineTo(sx + s * 0.22, f.y - s * 0.22); ctx.lineTo(sx + s, f.y); ctx.lineTo(sx + s * 0.22, f.y + s * 0.22);
-      ctx.lineTo(sx, f.y + s); ctx.lineTo(sx - s * 0.22, f.y + s * 0.22); ctx.lineTo(sx - s, f.y); ctx.lineTo(sx - s * 0.22, f.y - s * 0.22);
-      ctx.closePath(); ctx.fill();
-      ctx.globalAlpha = a * 0.25;
-      ctx.drawImage(flakeSprite(pal.champagne), sx - s * 1.3, f.y - s * 1.3, s * 2.6, s * 2.6);
-      continue;
-    }
-    const col = pal.snow[Math.floor(f.k * pal.snow.length)];
-    ctx.globalAlpha = al[0] + (al[1] - al[0]) * f.alpha;
-    ctx.drawImage(flakeSprite(col, dark ? null : pal.edge), sx - f.r * 1.5, f.y - f.r * 1.5, f.r * 3, f.r * 3);
+/* A four-point star: four quadratic sides, each pulled in towards the centre. */
+function starPath(x, y, r) {
+  const k = r * FX.stars.waist;
+  ctx.beginPath();
+  ctx.moveTo(x, y - r);
+  ctx.quadraticCurveTo(x + k, y - k, x + r, y);
+  ctx.quadraticCurveTo(x + k, y + k, x, y + r);
+  ctx.quadraticCurveTo(x - k, y + k, x - r, y);
+  ctx.quadraticCurveTo(x - k, y - k, x, y - r);
+  ctx.closePath();
+}
+
+/* ---- shooting stars: one quadratic arc each, eight directions in a
+   shuffled round before any repeats ---- */
+const DIRS = ["lr", "rl", "tb", "bt", "dr", "dl", "ur", "ul"];
+function nextDir() {
+  if (!bag.length) {
+    bag = DIRS.slice();
+    for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+    if (bag[bag.length - 1] === lastDir) [bag[0], bag[bag.length - 1]] = [bag[bag.length - 1], bag[0]];
   }
+  return (lastDir = bag.pop());
+}
+const qb = (a, b, c, u) => (1 - u) * (1 - u) * a + 2 * u * (1 - u) * b + u * u * c;
+/* The arc for one direction in a w by h area: start, control, end. Left
+   and right rise like a rainbow; up and down bow to either side; the
+   diagonals too. Then it is moved, or flattened a little, until all of it,
+   its top above all, is inside. */
+function planShot(dir, w, h) {
+  const o = FX.stars.shooting, i = o.inset, j = (a, b) => rnd([a, b]);
+  let a, b, up = false;
+  if (dir === "lr" || dir === "rl") { a = [i, j(0.5, 0.8)]; b = [1 - i, j(0.5, 0.8)]; up = true; }
+  else if (dir === "tb" || dir === "bt") { a = [j(0.25, 0.75), i]; b = [j(0.25, 0.75), 1 - i]; }
+  else if (dir === "dr" || dir === "ul") { a = [i + j(0, 0.15), i + j(0, 0.15)]; b = [1 - i - j(0, 0.15), 1 - i - j(0, 0.15)]; }
+  else { a = [1 - i - j(0, 0.15), i + j(0, 0.15)]; b = [i + j(0, 0.15), 1 - i - j(0, 0.15)]; }
+  if (dir === "rl" || dir === "bt" || dir === "ul" || dir === "ur") [a, b] = [b, a];
+  let p0 = [a[0] * w, a[1] * h], p2 = [b[0] * w, b[1] * h];
+  const dx = p2[0] - p0[0], dy = p2[1] - p0[1], len = Math.hypot(dx, dy) || 1;
+  let nx = -dy / len, ny = dx / len;
+  if (up ? ny > 0 : Math.random() < 0.5) { nx = -nx; ny = -ny; }
+  let bend = rnd(o.bend), p1, box;
+  const m = o.margin;
+  for (let k = 0; k < 8; k++) {
+    p1 = [(p0[0] + p2[0]) / 2 + nx * bend * len, (p0[1] + p2[1]) / 2 + ny * bend * len];
+    box = arcBox(p0, p1, p2);
+    if (box.right - box.left <= w - 2 * m && box.bottom - box.top <= h - 2 * m) break;
+    bend = Math.max(o.minBend, bend * 0.8);
+  }
+  const sx = box.left < m ? m - box.left : box.right > w - m ? w - m - box.right : 0;
+  const sy = box.top < m ? m - box.top : box.bottom > h - m ? h - m - box.bottom : 0;
+  for (const p of [p0, p1, p2]) { p[0] += sx; p[1] += sy; }
+  return { dir, p0, p1, p2, bend, box: arcBox(p0, p1, p2) };
+}
+function arcBox(p0, p1, p2) {
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (let k = 0; k <= 48; k++) {
+    const u = k / 48, x = qb(p0[0], p1[0], p2[0], u), y = qb(p0[1], p1[1], p2[1], u);
+    if (x < left) left = x; if (x > right) right = x; if (y < top) top = y; if (y > bottom) bottom = y;
+  }
+  return { left, right, top, bottom };
+}
+
+function drawStars(dt) {
+  const c = FX.stars, o = c.shooting;
+  /* The sky: each star its own clock. */
+  for (let i = 0; i < stars.length; i++) {
+    const s = stars[i];
+    s.age += dt;
+    s.y += c.drift * dt;
+    if (s.age >= s.life) { stars[i] = newStar(false); continue; }
+    if (s.y > H + s.r) s.y -= H + 2 * s.r;
+    if (s.age <= 0) continue;
+    const k = Math.sin(Math.PI * (s.age / s.life));
+    ctx.globalAlpha = s.peak * Math.pow(k, 1.4);
+    ctx.fillStyle = s.color;
+    if (s.point) { starPath(s.x, s.y, s.r * (1 + c.grow * Math.pow(k, 6))); ctx.fill(); }
+    else { ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill(); }
+  }
+  /* A shooting star, now and then. */
+  if (!shot && t * 1000 >= nextShot) {
+    shot = planShot(nextDir(), W, H); shot.age = 0; shot.emit = 0;
+    shots++; flown.push({ dir: shot.dir, p0: shot.p0, p1: shot.p1, p2: shot.p2, bend: shot.bend, box: shot.box, w: W, h: H });
+    if (flown.length > 16) flown.shift();
+    nextShot += rnd(o.every);
+  }
+  if (shot) {
+    shot.age += dt;
+    const u = Math.min(1, shot.age / o.fly), at = (v) => [qb(shot.p0[0], shot.p1[0], shot.p2[0], v), qb(shot.p0[1], shot.p1[1], shot.p2[1], v)];
+    const fade = Math.min(1, u / o.edgeFade, (1 - u) / o.edgeFade);
+    /* The tail follows the curve back, thinning and fading. */
+    const from = Math.max(0, u - o.tail), n = o.tailSteps;
+    ctx.lineCap = "round"; ctx.strokeStyle = o.tailColor;
+    for (let k = 0; k < n; k++) {
+      const v0 = from + ((u - from) * k) / n, v1 = from + ((u - from) * (k + 1)) / n, q = (k + 1) / n;
+      const A = at(v0), B = at(v1);
+      ctx.globalAlpha = o.alpha * fade * q * q;
+      ctx.lineWidth = o.tailWidth * (0.25 + 0.75 * q);
+      ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    }
+    const h = at(u);
+    ctx.globalAlpha = o.alpha * fade * 0.35;
+    ctx.drawImage(softDot(o.glow), h[0] - o.radius * 1.6, h[1] - o.radius * 1.6, o.radius * 3.2, o.radius * 3.2);
+    ctx.globalAlpha = o.alpha * fade;
+    ctx.fillStyle = o.color;
+    starPath(h[0], h[1], o.radius); ctx.fill();
+    /* Champagne sparkles left behind, falling. */
+    const sp = o.sparkle;
+    shot.emit += dt;
+    while (shot.emit >= sp.every && u < 1) {
+      shot.emit -= sp.every;
+      trail.push({ x: h[0] + (Math.random() - 0.5) * 2 * sp.spread, y: h[1] + (Math.random() - 0.5) * 2 * sp.spread, v: rnd(sp.fall), r: rnd(sp.radius), age: 0 });
+    }
+    if (u >= 1) shot = null;
+  }
+  const keep = [], sp = o.sparkle;
+  ctx.fillStyle = sp.color;
+  for (const p of trail) {
+    p.age += dt;
+    if (p.age >= sp.life) continue;
+    p.y += p.v * dt;
+    ctx.globalAlpha = sp.alpha * (1 - p.age / sp.life);
+    starPath(p.x, p.y, p.r); ctx.fill();
+    keep.push(p);
+  }
+  trail = keep;
 }
 
 function drawSparks(dt) {
@@ -345,7 +462,7 @@ function drawNewYear(dt) {
       const sx = p.x + Math.sin((t / p.per) * Math.PI * 2 + p.ph) * p.a;
       const tw = 0.55 + 0.45 * Math.sin((t / p.tw) * Math.PI * 2 + p.ph);
       ctx.globalAlpha = p.alpha * tw * fin;
-      ctx.drawImage(flakeSprite(pal.dust), sx - p.r * 1.5, p.y - p.r * 1.5, p.r * 3, p.r * 3);
+      ctx.drawImage(softDot(pal.dust), sx - p.r * 1.5, p.y - p.r * 1.5, p.r * 3, p.r * 3);
     }
   }
 }
@@ -387,8 +504,7 @@ function frame(now) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, W, H);
-  if (effect === "snow") drawSnow(dt, false);
-  else if (effect === "christmas") drawSnow(dt, true);
+  if (effect === "stars" || effect === "christmas") drawStars(dt);
   else if (effect === "newyear") drawNewYear(dt);
   else if (effect === "birthday") drawBirthday(dt);
   raf = requestAnimationFrame(frame);
@@ -414,9 +530,9 @@ function start(fx) {
   setPalette();
   rect = null; W = H = 0; fit();
   t = 0; frames = 0; bursts = 0; last = 0; rectT = palT = 0;
-  sparks = []; dust = []; confetti = []; flakes = [];
-  nextBurst = FX.newyear.firstBurst; burstDone = false;
-  if (fx === "snow" || fx === "christmas") seedSnow(fx === "christmas");
+  sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null; shots = 0; flown = []; bag = []; lastDir = "";
+  nextBurst = FX.newyear.firstBurst; burstDone = false; nextShot = FX.stars.shooting.first;
+  if (fx === "stars" || fx === "christmas") seedStars();
   if (fx === "birthday") confetti = Array.from({ length: isPhone() ? FX.birthday.phone : FX.birthday.desktop }, () => newConfetti(true));
   if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe($("#canvas")); }
   resume();
@@ -438,7 +554,7 @@ function stop() {
   if (greet) greet.remove();
   greetText = "";
   effect = null;
-  sparks = []; dust = []; confetti = []; flakes = [];
+  sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null;
   if (ro) { ro.disconnect(); ro = null; }
   clearTimeout(midnight); midnight = 0;
 }
@@ -497,7 +613,12 @@ window.paHoliday = {
   sync: () => { try { sync(); } catch {} },
   effectFor, greetingFor,
   state: () => ({ effect, running: !!raf, canvas: !!cv && cv.isConnected, greeting: greet && greet.isConnected ? greet.textContent : "",
-    t, frames, bursts, preview, sparkles: flakes.filter((f) => f.sparkle).length, flakes: flakes.length, confetti: confetti.length, dust: dust.length, dark })
+    t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
+    stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
+    shots, shooting: !!shot, sparkles: trail.length, flown: flown.slice(), w: W, h: H }),
+  /* Which look an effect draws: stars and christmas share one. */
+  look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : fx === "birthday" ? FX.birthday : null),
+  planShot: (dir, w, h) => planShot(dir, w, h)
 };
 
 } catch (e) {
