@@ -139,6 +139,18 @@ const freshId = (state, more = []) => {
 };
 const titleOf = (x) => String(x.title || x.text || (x.t === "img" ? "Image" : "Untitled")).slice(0, 120);
 
+/* A task list that names agents (Launch) files every task under one of
+   them: there is no default group, so an add must name one, and an update
+   may move a task to another but never leave it without. A list with no
+   agents takes none, as before. */
+const hasAgents = (c) => Array.isArray(c.agents) && c.agents.length > 0;
+function agentOk(c, v) {
+  if (hasAgents(c) && typeof v === "string" && c.agents.includes(v)) return;
+  throw new Refused(hasAgents(c)
+    ? `Invalid input: agent: ${v === undefined || v === null || v === "" ? "required" : "unknown"}; must be one of ${c.agents.join(", ")}`
+    : "Invalid input: agent: must be one of (this canvas has none)");
+}
+
 /* The fields laid over the item, by the page's own rules: an event has a
    time or a tmode, a tick carries its day, and an empty optional is absent. */
 function apply(state, c, base, f) {
@@ -153,8 +165,7 @@ function apply(state, c, base, f) {
     if (f.done === true && !o.doneAt) o.doneAt = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date());
     if (f.done === false && f.doneAt === undefined) delete o.doneAt;
     if (f.star === false) delete o.star;
-    if (f.agent !== undefined && !(Array.isArray(c.agents) && c.agents.includes(f.agent)))
-      throw new Refused(`Invalid input: agent: must be one of ${(c.agents || []).join(", ") || "(this canvas has none)"}`);
+    if (f.agent !== undefined) agentOk(c, f.agent);
   } else {
     if (base.t === "img" && (f.t || f.text !== undefined || f.done !== undefined)) throw new Refused("Invalid input: t: a picture can only be moved to another section (s)");
     const secs = sectionsOf(state, c);
@@ -235,6 +246,7 @@ function addItem(env, { canvas_id, ...fields }) {
     const c = canvasOf(state, canvas_id), f = check(INPUT[c.type], fields), list = listOf(state, c).slice();
     const missing = NEEDS[c.type].filter((k) => f[k] === undefined);
     if (missing.length) throw new Refused(`Invalid input: ${missing.join(", ")}: required`);
+    if (c.type === "tasks" && hasAgents(c)) agentOk(c, f.agent);
     const newId = freshId(state);
     const secs = sectionsOf(state, c);
     const blank = c.type === "calendar" ? { id: newId, date: "", time: null, tmode: "none", title: "", big: false }
@@ -252,6 +264,7 @@ function addItem(env, { canvas_id, ...fields }) {
 function updateItem(env, { item_id, ...fields }) {
   return write(env, (state) => {
     const { c, at, item: before } = need(find(state, item_id));
+    if (c.type === "tasks" && "agent" in fields) agentOk(c, fields.agent);
     const f = check(INPUT[c.type], fields);
     if (!Object.keys(f).length) throw new Refused("Invalid input: send at least one field to change");
     const item = apply(state, c, before, f), list = listOf(state, c).slice();
@@ -441,7 +454,7 @@ const ITEM_FIELDS = {
   group: z.string().describe("Tasks: the section heading it sits under"),
   done: z.boolean().describe("Tasks, and todo blocks on a page: true or false"),
   doneAt: z.string().describe("Tasks: the day it was done, YYYY-MM-DD; today if left out"),
-  agent: z.string().describe("Tasks: one of the canvas's agents, from get_canvas"),
+  agent: z.string().describe("Tasks: one of the canvas's agents, from get_canvas. Required for Launch: every Launch item names its group, there is no default, and it can be moved to another group but never left without one"),
   star: z.boolean().describe("Tasks: true highlights it"),
   t: z.string().describe("Pages: h (heading), p (text), todo or li (bullet)"),
   s: z.string().describe("Pages with sections, and Train of Thought: a section id, from get_canvas"),

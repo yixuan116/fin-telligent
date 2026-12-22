@@ -40,7 +40,11 @@ for(const [n,name,a,f] of [
  ["time and tmode","add_item",{canvas_id:"cal",title:"x",date:"2026-12-20",time:"10:00",tmode:"tbd"},"tmode"],["missing title","add_item",{canvas_id:"cal",date:"2026-12-20"},"title"],
  ["script link","add_item",{canvas_id:"cal",title:"x",date:"2026-12-20",link:"javascript:1"},"link"],["wrong canvas field","add_item",{canvas_id:"launch",text:"x",date:"2026-12-20"},"date"],
  ["unknown field","add_item",{canvas_id:"cal",title:"x",date:"2026-12-20",colour:"red"},"colour"],["own id refused","add_item",{canvas_id:"cal",title:"x",date:"2026-12-20",id:2},"id"],
- ["wrong type","add_item",{canvas_id:"launch",text:5},"text"],["unknown agent","add_item",{canvas_id:"launch",text:"x",agent:"nobody"},"agent"],["no canvas","add_item",{canvas_id:"nope",text:"x"},"canvas_id"],
+ ["wrong type","add_item",{canvas_id:"launch",text:5},"text"],["unknown agent","add_item",{canvas_id:"launch",text:"x",agent:"nobody"},"agent: unknown; must be one of 📅 A&Y Calendar, 🏹 Sweet Spot, 🚂 Train of Thought"],
+ ["Launch add without an agent","add_item",{canvas_id:"launch",text:"x"},"agent: required; must be one of 📅 A&Y Calendar, 🏹 Sweet Spot, 🚂 Train of Thought"],
+ ["Launch add with an empty agent","add_item",{canvas_id:"launch",text:"x",agent:""},"agent: required"],
+ ["clearing a Launch item's agent","update_item",{item_id:1796000000000040,agent:""},"agent: required; must be one of"],
+ ["moving a Launch item to an unknown agent","update_item",{item_id:1796000000000040,agent:"nobody"},"agent: unknown; must be one of"],["no canvas","add_item",{canvas_id:"nope",text:"x"},"canvas_id"],
  ["shared id (event 1, block 1)","update_item",{item_id:1,title:"x"},"item_id"],["no such item","delete_item",{item_id:99999},"item_id"],["nothing to change","update_item",{item_id:2},"field"],["restore of a live item","restore_item",{item_id:2},"not deleted"]
 ]){const r=await tool(name,a);check("refused: "+n,r.err&&String(r.v).includes(f),r)}
 check("refusals wrote nothing",(await state()).updatedAt===at0&&sql("SELECT count(*) n FROM mcp_versions")[0].n===0);
@@ -51,6 +55,13 @@ check("event has the page's own shape",JSON.stringify(ev)===JSON.stringify({id:e
 const up=(await tool("update_item",{item_id:ev.id,tmode:"tbd",notes:""})).v.item;
 check("update: time to tbd, notes gone",up.time===null&&up.tmode==="tbd"&&!("notes" in up)&&up.title===ev.title,up);
 check("earlier version kept whole",sql(`SELECT record FROM mcp_versions WHERE action='update'`)[0].record===JSON.stringify(ev));
+/* Launch: an add names its group and lands in it; a move to another group is fine. */
+const inSS=(await tool("add_item",{canvas_id:"launch",text:"MCP into Sweet Spot",agent:"🏹 Sweet Spot"})).v.item;
+check("add with a valid group lands in that group",inSS&&inSS.agent==="🏹 Sweet Spot"&&(await state()).state.tasks.launch.find(t=>t.id===inSS.id)?.agent==="🏹 Sweet Spot",inSS);
+const toTT=(await tool("update_item",{item_id:inSS.id,agent:"🚂 Train of Thought"})).v.item;
+check("update to another valid group moves it",toTT&&toTT.agent==="🚂 Train of Thought",toTT);
+check("the field says agent is required for Launch",/Required for Launch/.test(JSON.stringify(tl.result.tools.find(t=>t.name==="add_item").inputSchema.properties.agent)));
+await tool("delete_item",{item_id:inSS.id});
 const tk=(await state()).state.tasks.launch[5];
 const dn=(await tool("update_item",{item_id:tk.id,done:true})).v.item;check("tick carries a day",/^\d{4}-\d\d-\d\d$/.test(dn.doneAt),dn);
 const un=(await tool("update_item",{item_id:tk.id,done:false})).v.item;check("untick drops it",!("doneAt" in un)&&un.done===false,un);
@@ -145,7 +156,7 @@ const last=await tool("delete_section",{section_id:"k1"});
 check("delete_section: a page keeps its last section",await ids()==="k1"&&last.err&&String(last.v).includes("at least one"),last);
 
 /* several writers at once */
-const race=await Promise.all([1,2,3,4].map(i=>tool("add_item",{canvas_id:"launch",text:"race "+i})));
+const race=await Promise.all([1,2,3,4].map(i=>tool("add_item",{canvas_id:"launch",text:"race "+i,agent:"📅 A&Y Calendar"})));
 const rs=(await state()).state.tasks.launch.filter(t=>/^race/.test(t.text)).length,rw=race.filter(r=>!r.err).length;
 check("racing adds: every one reported saved is there",rs===rw&&rw>=1,{rs,rw});
 check("log rows match saved writes",sql("SELECT count(*) n FROM mcp_versions WHERE title LIKE 'race%'")[0].n===rw);

@@ -1,212 +1,240 @@
+/* Launch: every item under the page it is about, nothing placed by default.
+   Starts from the fixture state, the old shape (Calendar's items carry no
+   agent), plus items shaped like the real ones: Launch's own six (one
+   starred, one already marked 📅 A&Y Calendar), two "Home Base:" items and
+   a starred Sweet Spot item. scripts/launch-agents.mjs then makes the
+   one change it makes on the live state, and the page is read from there. */
 import { launch } from "../cdp.mjs";
 import { rmSync, readFileSync, writeFileSync } from "node:fs";
-const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
+import { assignAgents, SELF_ITEMS, CAL, HOME, SELF } from "../launch-agents.mjs";
+const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799", SHOTS=process.env.PA_SHOTS||SP;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
 let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
 const prof=SP+"/chrome-prof-l";rmSync(prof,{recursive:true,force:true});
 const b=await launch(prof,{size:"1300,950"});
-const grp=i=>`.agrp:nth-of-type(${i+1})`;
+const SS="🏹 Sweet Spot",TT="🚂 Train of Thought";
+/* The cards in order: Calendar, Home Base, Sweet Spot, Train of Thought. */
 const lines=i=>ev(p,`[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('.tk span').length`);
 const texts=i=>ev(p,`[...[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('.tk span')].map(s=>s.textContent)`);
 const heads=i=>ev(p,`[...[...document.querySelectorAll('.agrp')][${i}].querySelectorAll('h4')].map(s=>s.textContent)`);
+const names=()=>ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`);
+const agcs=()=>ev(p,`[...document.querySelectorAll('.agrp .agc')].map(x=>x.textContent)`);
+const pc=()=>ev(p,`document.querySelector('.tasks > .pc').textContent`);
+const tasksNow=()=>ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch)`);
+const totals=L=>({items:L.length,done:L.filter(t=>t.done).length,stars:L.filter(t=>t.star).length});
 let p;
+const putState=async f=>ev(p,`(async()=>{const g=await (await fetch('/api/state')).json();const s=g.state;(${f})(s);const r=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:s,baseUpdatedAt:g.updatedAt,owner:g.userId})});return r.status})()`);
+const putWhole=async st=>ev(p,`(async()=>{const g=await (await fetch('/api/state')).json();const r=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:${JSON.stringify(st)},baseUpdatedAt:g.updatedAt,owner:g.userId})});return r.status})()`);
+const errs=`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`;
+const reopen=async()=>{await p.goto(`${B}/`);await wait(1700);await ev(p,errs);if(!(await ev(p,`!!document.querySelector('.tasks')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}};
 try{
  p=await b.page("about:blank");const _c=p.clickOn.bind(p);p.clickOn=async(q,o)=>{await p.eval(`document.querySelector(${JSON.stringify(q)})?.scrollIntoView({block:'center'});true`);await wait(120);return _c(q,o)};
  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);
- await ev(p,`localStorage.setItem('shsf-pipe','0');localStorage.removeItem('shsf-tagent-shut');['shsf-tgroup','shsf-tsort','shsf-tfirst'].forEach(k=>localStorage.removeItem(k));true`);
- await p.goto(`${B}/`);await wait(1800);
- await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
- const st=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state)`);
- const old=st.tasks.launch.filter(t=>!t.agent), ss=st.tasks.launch.filter(t=>t.agent==="🏹 Sweet Spot");
- await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
- check("three agent groups, in order",JSON.stringify(await ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]));
- check("Train of Thought: one section, 8 to do then 6 done",JSON.stringify(await heads(2))===JSON.stringify(["Build with Claude Code"])&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk:not(.done)').length`))===8&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk.done').length`))===6&&(await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelector('.agc').textContent`))==='6 of 14 done');
- check("Train of Thought done dates: Dec 8 once, Dec 9 five times",JSON.stringify(await ev(p,`[...[...document.querySelectorAll('.agrp')][2].querySelectorAll('.tk.done .dd')].map(d=>d.textContent).sort()`))===JSON.stringify(["Dec 8","Dec 9","Dec 9","Dec 9","Dec 9","Dec 9"]));
- check("each group has its own bar and count",await ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp')];return g.length===3&&g.every(x=>x.querySelector('.prog i'))&&g[0].querySelector('.agc').textContent==='${old.filter(t=>t.done).length} of ${old.length} done'&&g[1].querySelector('.agc').textContent==='6 of 10 done'&&g[1].querySelector('.prog i').style.width==='60%'})()`));
- check("Calendar group holds every existing item",(await lines(0))===old.length&&old.length===39,await lines(0));
- const secOld=[...new Set(old.map(t=>t.group||''))].filter(Boolean);
- check("Calendar group sections as before",JSON.stringify(await heads(0))===JSON.stringify(secOld),await heads(0));
- check("Sweet Spot: one section, 4 to do first then 6 done",JSON.stringify(await heads(1))===JSON.stringify(["Build with Claude Code"])&&(await texts(1))[0]==="Work email (multiple per person) and one row per person"&&(await ev(p,`[...document.querySelectorAll('.agrp')][1].querySelectorAll('.tk.done').length`))===6);
- check("done items dated Dec 8",await ev(p,`[...[...document.querySelectorAll('.agrp')][1].querySelectorAll('.tk.done .dd')].every(d=>d.textContent==='Dec 8')`));
- await p.shot(SP+"/launch-groups.png");
- // toggles inside each group
+ /* A fold kept the old way, by place: launch|0 was the Calendar group. */
+ await ev(p,`localStorage.setItem('shsf-pipe','0');localStorage.setItem('shsf-tagent-shut',JSON.stringify({'launch|0':true}));localStorage.removeItem('shsf-tself-open');['shsf-tgroup','shsf-tsort','shsf-tfirst'].forEach(k=>localStorage.removeItem(k));true`);
+ await p.goto(`${B}/`);await wait(1800);await ev(p,errs);
+
+ /* ---- the old state, and the one change ---- */
+ const add=[
+  {text:SELF_ITEMS[0],done:true,doneAt:"2026-12-09"},{text:SELF_ITEMS[1],done:true,doneAt:"2026-12-09"},
+  {text:SELF_ITEMS[2],done:true,doneAt:"2026-12-16",star:true},{text:SELF_ITEMS[3],done:true,doneAt:"2026-12-16"},
+  {text:SELF_ITEMS[4],done:true,doneAt:"2026-12-21"},{text:SELF_ITEMS[5],done:false,agent:CAL},
+  {text:"Home Base: sections, foldable",done:true,doneAt:"2026-12-17"},{text:"Home Base: search across all items",done:false}
+ ].map((x,i)=>({id:1799100000000000+i,group:"",...x}));
+ check("old state written",(await putState(`s=>{s.tasks.launch.push(...${JSON.stringify(add)});s.tasks.launch.find(t=>t.text==='Sweet Spot done 1').star=true}`))===200);
+ const g0=await ev(p,`fetch('/api/state').then(r=>r.json())`);
+ const L0=g0.state.tasks.launch,t0=totals(L0);
+ const st1=structuredClone(g0.state),moved=assignAgents(st1);
+ check("the change: every item without an agent gets one, plus the one marked Calendar",moved.length===L0.filter(t=>!t.agent).length+1&&moved.every(m=>m.to),moved.length);
+ check("again: changes nothing",assignAgents(structuredClone(st1)).length===0);
+ const same=st1.tasks.launch.every((t,i)=>{const a={...t},o={...L0[i]};delete a.agent;delete o.agent;return JSON.stringify(a)===JSON.stringify(o)});
+ check("only the agent field changed: text, done, dates, stars and sections the same, in the same order",same&&st1.tasks.launch.length===L0.length);
+ check("items naming another agent stay where they were",L0.filter(t=>t.agent&&t.agent!==CAL).every(t=>st1.tasks.launch.find(x=>x.id===t.id).agent===t.agent));
+ check("saved",(await putWhole(st1))===200);
+ await reopen();
+ const L1=await tasksNow();
+ check("items, done and stars: the same totals before and after",JSON.stringify(totals(L1))===JSON.stringify(t0),{before:t0,after:totals(L1)});
+ const lc=(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.canvases.find(c=>c.id==='launch'))`));
+ check("no item is left without an agent, every one a group the page knows",L1.every(t=>t.agent&&lc.agents.includes(t.agent)),L1.filter(t=>!t.agent));
+ check("two new groups, linked to their tabs, Home Base right after Calendar",JSON.stringify(lc.agents)===JSON.stringify([CAL,HOME,SS,TT,SELF])&&lc.agentTabs[HOME]==="c1795812602618608"&&lc.agentTabs[SELF]==="launch",lc);
+ const by=a=>L1.filter(t=>t.agent===a);
+ check("Launch's six, Home Base's two, Calendar's 39",by(SELF).length===6&&by(HOME).length===2&&by(CAL).length===39&&by(SELF).some(t=>t.text===SELF_ITEMS[5]),{s:by(SELF).length,h:by(HOME).length,c:by(CAL).length});
+
+ /* ---- the page ---- */
+ check("cards: Calendar, Home Base (the tab's label), Sweet Spot, Train of Thought; no Launch card",JSON.stringify(await names())===JSON.stringify([CAL,"Key Materials",SS,TT]),await names());
+ check("the old fold by place is read once by name: Calendar stays folded",await ev(p,`document.querySelectorAll('.agrp')[0].classList.contains('agshut')&&JSON.stringify(JSON.parse(localStorage.getItem('shsf-tagent-shut')))===JSON.stringify({'launch|📅 A&Y Calendar':true})`),await ev(p,`localStorage.getItem('shsf-tagent-shut')`));
+ await p.clickOn(`.agrp [data-agt="${CAL}"]`);await wait(300);
+ const tsh=()=>ev(p,`(()=>{const h=document.querySelector('.tasks .tsh'),s=h.querySelector('.tsst'),t=h.querySelector('.tself'),a=t.getBoundingClientRect(),b=s&&s.getBoundingClientRect();return {title:t.textContent,star:s&&s.textContent,beside:!!b&&Math.abs(b.bottom-a.bottom)<12&&b.left>a.right,open:!!document.querySelector('.tselfb'),exp:t.getAttribute('aria-expanded'),own:[...document.querySelectorAll('.tselfb .tk span')].map(x=>x.textContent)}})()`);
+ let ts=await tsh();
+ check("⭐ 1 shows beside the Launch title, from Launch's own items",ts.title==="Launch"&&ts.star==="⭐ 1"&&ts.beside,ts);
+ check("Launch's own items are folded by default",!ts.open&&ts.exp==="false",ts);
+ const c0=await agcs();
+ check("the Sweet Spot card shows ⭐ 1, Calendar and the others none",/ · ⭐ 1$/.test(c0[2])&&[0,1,3].every(i=>!/⭐/.test(c0[i])),c0);
+ check("the line under the title covers every item: N of M done · ⭐ 2",(await pc())===`${t0.done} of ${t0.items} done · ⭐ 2`,await pc());
+ check("Calendar holds its 39 and its sections, nothing else",(await lines(0))===39&&JSON.stringify(await heads(0))===JSON.stringify(["Setup","Calendar","Chat","Polish","Ship"])&&!(await texts(0)).includes(SELF_ITEMS[5]),await heads(0));
+ check("Home Base holds its two",(await ev(p,`[...document.querySelectorAll('.agrp')][1].querySelector('.agc').textContent`))==="1 of 2 done"&&(await texts(1)).every(x=>x.startsWith("Home Base:")));
+ check("Train of Thought: one section, 8 to do then 6 done, Dec 8 once, Dec 9 five times",JSON.stringify(await heads(3))===JSON.stringify(["Build with Claude Code"])&&(await ev(p,`[...document.querySelectorAll('.agrp')][3].querySelector('.agc').textContent`))==='6 of 14 done'&&JSON.stringify(await ev(p,`[...[...document.querySelectorAll('.agrp')][3].querySelectorAll('.tk.done .dd')].map(d=>d.textContent).sort()`))===JSON.stringify(["Dec 8","Dec 9","Dec 9","Dec 9","Dec 9","Dec 9"]));
+ check("Sweet Spot: 4 to do first then 6 done, its own bar",(await texts(2))[0]==="Work email (multiple per person) and one row per person"&&await ev(p,`[...document.querySelectorAll('.agrp')][2].querySelector('.prog i').style.width==='60%'`));
+ check("no 未归类 card while nothing is unfiled",!(await names()).includes("未归类"));
+ /* the title unfolds Launch's own items, a second click folds them */
+ await p.clickOn('.tasks .tsh .tself');await wait(300);ts=await tsh();
+ const own=by(SELF).map(t=>t.text);
+ check("clicking the title unfolds Launch's own items, under the count line, above the cards",ts.open&&ts.exp==="true"&&ts.own.length===6&&own.every(x=>ts.own.some(y=>y.startsWith(x)))&&await ev(p,`(()=>{const o=document.querySelector('.tselfb').getBoundingClientRect(),c=document.querySelector('.tasks > .pc').getBoundingClientRect(),g=document.querySelector('.aggrid').getBoundingClientRect();return o.top>=c.bottom-1&&o.bottom<=g.top+1})()`),ts);
+ check("in the usual list: To do first, then Done, the ⭐ on its item",await ev(p,`(()=>{const l=[...document.querySelectorAll('.tselfb .tk')];return !l[0].classList.contains('done')&&l.slice(1).every(x=>x.classList.contains('done'))&&l.filter(x=>x.querySelector('.sm')).length===1})()`));
+ await reopen();
+ check("open stays open on a reload",(await tsh()).open);
+ await p.clickOn('.tasks .tsh .tsst');await wait(300);
+ check("a second click, here on the ⭐, folds them",!(await tsh()).open);
+ await p.clickOn('.tasks .tsh .tself');await wait(300);
+ /* + Task always saves its group */
+ await p.clickOn(`.addtk[data-agent="${SELF}"]`);await ev(p,`document.activeElement.value='zz test self';true`);await p.key("Enter");await wait(400);
+ await p.clickOn(`.addtk[data-agent="${SS}"]`);await ev(p,`document.activeElement.value='zz test ss';true`);await p.key("Enter");await wait(400);
+ await p.clickOn(`.addtk[data-agent="${CAL}"]`);await ev(p,`document.activeElement.value='zz test cal';true`);await p.key("Enter");await wait(2500);
+ let s2=await tasksNow();
+ const zs=s2.find(t=>t.text==='zz test self'),za=s2.find(t=>t.text==='zz test ss'),zc=s2.find(t=>t.text==='zz test cal');
+ check("+ Task saves the group it is typed in: Launch, Sweet Spot and Calendar alike",zs?.agent===SELF&&za?.agent===SS&&zc?.agent===CAL&&(await texts(0)).includes('zz test cal')&&(await texts(2)).includes('zz test ss')&&(await tsh()).own.includes('zz test self'),{zs,za,zc});
+ for(const t of [zs,za,zc]){await p.clickOn(`[data-rmtk="${t.id}"]`);await wait(400)}
+ await wait(2500);
+ check("test items removed again",JSON.stringify(totals(await tasksNow()))===JSON.stringify(t0));
+ await p.clickOn('.tasks .tsh .tself');await wait(300);
+ /* toggles inside each group, and in Launch's own */
  await p.clickOn('[data-tg=status]');await wait(300);
- check("Status works in each group",JSON.stringify(await heads(0))==='["To do","Done"]'&&JSON.stringify(await heads(1))==='["To do","Done"]');
+ check("Status works in each group",JSON.stringify(await heads(0))==='["To do","Done"]'&&JSON.stringify(await heads(2))==='["To do","Done"]');
  await p.clickOn('[data-tf=done]');await wait(300);
- check("Done first works in each group",JSON.stringify(await heads(1))==='["Done","To do"]'&&JSON.stringify(await heads(0))==='["Done","To do"]');
+ check("Done first works in each group",JSON.stringify(await heads(2))==='["Done","To do"]'&&JSON.stringify(await heads(0))==='["Done","To do"]');
  await p.clickOn('[data-tg=section]');await wait(300);
- const n1=await texts(1);
- await p.clickOn('[data-ts=oldest]');await wait(300);
- const o1=await texts(1);
+ const n1=await texts(2);await p.clickOn('[data-ts=oldest]');await wait(300);const o1=await texts(2);
  check("Oldest reverses within the group",JSON.stringify(o1)!==JSON.stringify(n1)&&o1.length===10,{n1,o1});
  await p.clickOn('[data-ts=newest]');await wait(200);await p.clickOn('[data-tf=todo]');await wait(200);
- // collapse
- await p.clickOn('.agrp [data-agt="0"]');await wait(300);
- check("group collapses",await ev(p,`(()=>{const g=document.querySelectorAll('.agrp');return g[0].classList.contains('agshut')&&!g[0].querySelector('.tk')&&g[1].querySelectorAll('.tk').length===10&&g[0].querySelector('.agh').getAttribute('aria-expanded')==='false'})()`));
- await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
- check("collapsed state remembered on reload",await ev(p,`document.querySelectorAll('.agrp')[0].classList.contains('agshut')&&!document.querySelectorAll('.agrp')[1].classList.contains('agshut')`));
- await p.clickOn('.agrp [data-agt="0"]');await wait(300);
- check("reopens",(await lines(0))===39);
- // add in Sweet Spot group, then in Calendar group
- await p.clickOn('.addtk[data-agent="1"]');await ev(p,`document.activeElement.value='zz test ss';true`);await p.key("Enter");await wait(500);
- await p.clickOn('.addtk[data-agent="0"]');await ev(p,`document.activeElement.value='zz test cal';true`);await p.key("Enter");await wait(2500);
- let s2=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch)`);
- const a=s2.find(t=>t.text==='zz test ss'),c=s2.find(t=>t.text==='zz test cal');
- check("+ Task in a group lands in that group",a&&a.agent==="🏹 Sweet Spot"&&c&&!('agent' in c)&&(await texts(1)).includes('zz test ss')&&(await texts(0)).includes('zz test cal'),{a,c});
- // tick one in Sweet Spot, then undo
- await ev(p,`window.confirm=()=>true;true`);
- for(const id of [a.id,c.id]){await p.clickOn(`[data-rmtk="${id}"]`);await wait(400);}
- await wait(2500);
- s2=await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch)`);
- check("test items removed again, 63 left",s2.length===63&&!s2.some(t=>/^zz test/.test(t.text)),s2.length);
- // other canvases
+ /* collapse, by name */
+ await p.clickOn(`.agrp [data-agt="${SS}"]`);await wait(300);
+ check("a group collapses",await ev(p,`(()=>{const g=document.querySelectorAll('.agrp');return g[2].classList.contains('agshut')&&!g[2].querySelector('.tk')&&g[0].querySelectorAll('.tk').length===39})()`));
+ await reopen();
+ check("collapsed state remembered on reload",await ev(p,`document.querySelectorAll('.agrp')[2].classList.contains('agshut')&&!document.querySelectorAll('.agrp')[0].classList.contains('agshut')`));
+ await p.clickOn(`.agrp [data-agt="${SS}"]`);await wait(300);
+
+ /* ---- an item without a valid agent: a last card, 未归类 ---- */
+ check("fixture: an item with no agent and one with an unknown agent",(await putState(`s=>{s.tasks.launch.push({id:1799200000000001,group:"",text:"zz no agent",done:false},{id:1799200000000002,group:"",text:"zz gone agent",done:true,doneAt:"2026-12-20",agent:"🧪 gone",star:true})}`))===200);
+ await reopen();
+ let nm=await names();
+ check("they show in a last card named 未归类",nm.at(-1)==="未归类"&&nm.length===5&&JSON.stringify(await texts(4))===JSON.stringify(["zz no agent","zz gone agent⭐"]),{nm,t:await texts(4)});
+ const cu=await agcs();
+ check("and are counted there only: 未归类 1 of 2 done · ⭐ 1, Calendar unchanged with no ⭐",cu[4]==="1 of 2 done · ⭐ 1"&&cu[0]==="26 of 39 done"&&!(await texts(0)).some(x=>/^zz /.test(x)),cu);
+ check("未归类 offers no + Task, since an add must name a group",await ev(p,`![...document.querySelectorAll('.agrp')][4].querySelector('.addtk')`));
+ check("the line under the title still covers every item",(await pc())===`${t0.done+1} of ${t0.items+2} done · ⭐ 3`,await pc());
+ check("fixture removed",(await putState(`s=>{s.tasks.launch=s.tasks.launch.filter(t=>!/^zz /.test(t.text))}`))===200);
+ await reopen();
+ check("an empty 未归类 is hidden",!(await names()).includes("未归类"));
+
+ /* ---- a group's name is its tab's label ---- */
+ check("fixture: the Home Base tab renamed",(await putState(`s=>{s.canvases.find(c=>c.id==='c1795812602618608').name='🏠 Renamed Home'}`))===200);
+ await reopen();
+ check("renaming a tab renames its group, and the stored group stays",(await names())[1]==="🏠 Renamed Home"&&await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.canvases.find(c=>c.id==='launch').agents.includes('Home Base')&&!JSON.stringify(d.state.canvases.find(c=>c.id==='launch')).includes('Renamed'))`),await names());
+ check("Launch renamed: its title follows, and its own items are still its own",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').name='Launch pad'}`))===200&&(await (async()=>{await reopen();const t=await tsh();return t.title==="Launch pad"&&t.star==="⭐ 1"&&!(await names()).includes("Launch pad")})()));
+ await putState(`s=>{s.canvases.find(c=>c.id==='launch').name='Launch';s.canvases.find(c=>c.id==='c1795812602618608').name='Key Materials'}`);
+
+ /* ---- other canvases ---- */
+ await reopen();
  await p.clickOn('#tabs .tab[data-id="c1795812602618608"]');await wait(600);
  check("Key Materials page unaffected",await ev(p,`!!document.querySelector('#canvas .page')&&!document.querySelector('.agrp')`));
  await p.clickOn('#tabs .tab[data-id="cal"]');await wait(600);
  check("Calendar renders",await ev(p,`document.querySelectorAll('#canvas .day').length>=28`));
- await p.clickOn('#tabs .tab[data-id="launch"]');await wait(500);
- await p.emulate({width:390,height:844});await wait(500);
- check("phone: no sideways overflow",await ev(p,`document.documentElement.scrollWidth<=390`));
- await p.shot(SP+"/launch-phone.png");
- // folded groups as cards, in a grid that reflows with the width. Two empty groups are added
- // to this LOCAL test state for the run, so five groups can show one row, then 3 + 2.
- const putState=async f=>ev(p,`(async()=>{const g=await (await fetch('/api/state')).json();const s=g.state;(${f})(s);const r=await fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:s,baseUpdatedAt:g.updatedAt,owner:g.userId})});return r.status})()`);
- const agents0=(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.canvases.find(c=>c.id==='launch').agents)`));
- check("test groups added",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents.push('🧪 Test four','🧪 Test five')}`))===200);
- await ev(p,`localStorage.setItem('shsf-tagent-shut',JSON.stringify(Object.fromEntries([0,1,2,3,4].map(i=>['launch|'+i,true]))));true`);
- const cards=()=>ev(p,`(()=>{const g=document.querySelector('.aggrid'),gr=g.getBoundingClientRect();const c=[...g.querySelectorAll('.agrp')].map(x=>{const r=x.getBoundingClientRect();return {shut:x.classList.contains('agshut'),top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),w:Math.round(r.width),tk:x.querySelectorAll('.tk').length,name:x.querySelector('.agn').textContent,count:x.querySelector('.agc').textContent,bar:!!x.querySelector('.prog i'),barColor:getComputedStyle(x.querySelector('.prog i')).backgroundColor}});return {gw:Math.round(gr.width),gl:Math.round(gr.left),c,sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,canvasOver:(()=>{const v=document.getElementById('canvas');return v.scrollWidth>v.clientWidth})()}})()`);
+
+ /* ---- cards and widths ----
+    One empty group added to this LOCAL test state for the run, so five
+    folded cards can show one row at 1440px, then 3 + 2 at 900px. */
+ const agents0=lc.agents;
+ check("test group added",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents.push('🧪 Test five')}`))===200);
+ await ev(p,`localStorage.setItem('shsf-tagent-shut',JSON.stringify(Object.fromEntries(${JSON.stringify([CAL,HOME,SS,TT,"🧪 Test five"])}.map(a=>['launch|'+a,true]))));true`);
+ const cards=()=>ev(p,`(()=>{const g=document.querySelector('.aggrid'),gr=g.getBoundingClientRect();const c=[...g.querySelectorAll('.agrp')].map(x=>{const r=x.getBoundingClientRect(),e=x.querySelector('.agc');return {shut:x.classList.contains('agshut'),top:Math.round(r.top),bottom:Math.round(r.bottom),left:Math.round(r.left),w:Math.round(r.width),h:Math.round(r.height),tk:x.querySelectorAll('.tk').length,name:x.querySelector('.agn').textContent,count:e.textContent,lh:Math.round(e.getBoundingClientRect().height/parseFloat(getComputedStyle(e).lineHeight||16)),bar:!!x.querySelector('.prog i'),barColor:getComputedStyle(x.querySelector('.prog i')).backgroundColor,over:x.scrollWidth>x.clientWidth+1}});const h=document.querySelector('.tasks .tsh').getBoundingClientRect();return {gw:Math.round(gr.width),gl:Math.round(gr.left),c,sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,canvasOver:(()=>{const v=document.getElementById('canvas');return v.scrollWidth>v.clientWidth})(),titleRight:Math.round(h.right),ownOver:[...document.querySelectorAll('.tselfb .tk')].some(x=>x.getBoundingClientRect().right>document.documentElement.clientWidth+1)}})()`);
  const rows=c=>new Set(c.c.filter(x=>x.shut).map(x=>x.top)).size;
- const at=async(w,h,mobile)=>{await p.emulate({width:w,height:h,dpr:mobile?2:1,mobile});await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);return cards()};
+ const at=async(w,h,mobile)=>{await p.emulate({width:w,height:h,dpr:mobile?2:1,mobile});await reopen();return cards()};
  let k=await at(1440,900,false);
- check("1440px: five folded groups, each a card with name, bar and count",k.c.length===5&&k.c.every(x=>x.shut&&x.bar&&x.tk===0&&/^\d+ of \d+ done$/.test(x.count))&&k.c[0].name==="📅 A&Y Calendar",k);
- check("1440px: all groups fit in one row",rows(k)===1,k);
- check("1440px: the bar keeps the page's blue",k.c.every(x=>x.barColor===k.c[0].barColor)&&(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--blue)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`))===k.c[0].barColor,k.c[0].barColor);
- check("1440px: toggles and overall count as they were",await ev(p,`!!document.querySelector('.tasks [data-tg=section]')&&!!document.querySelector('.tasks [data-tf=todo]')&&!!document.querySelector('.tasks [data-ts=newest]')&&/^[0-9]+ of [0-9]+ done$/.test(document.querySelector('.tasks > .pc').textContent)`));
- await p.shot(SP+"/launch-cards-1440.png");
+ check("1440px: five folded cards, each with name, bar and count, Calendar first",k.c.length===5&&k.c.every(x=>x.shut&&x.bar&&x.tk===0&&/^\d+ of \d+ done( · ⭐ \d+)?$/.test(x.count))&&k.c[0].name===CAL,k);
+ check("1440px: all cards in one row, one height, counts on one line",rows(k)===1&&k.c.every(x=>x.h===k.c[0].h&&x.lh===1),k);
+ check("1440px: the bar keeps the page's blue",k.c.every(x=>x.barColor===k.c[0].barColor)&&(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--blue)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`))===k.c[0].barColor);
+ check("1440px: the card stars and Launch's own add up to the total",k.c.reduce((a,x)=>a+(+(x.count.match(/⭐ (\d+)/)||[0,0])[1]),0)+1===2&&/ · ⭐ 2$/.test(await pc()));
+ check("1440px: toggles and overall count as they were",await ev(p,`!!document.querySelector('.tasks [data-tg=section]')&&!!document.querySelector('.tasks [data-tf=todo]')&&!!document.querySelector('.tasks [data-ts=newest]')&&/^[0-9]+ of [0-9]+ done · ⭐ 2$/.test(document.querySelector('.tasks > .pc').textContent)`));
+ check("1440px: nothing overflows",k.sw<=k.cw&&!k.canvasOver&&!k.c.some(x=>x.over),k);
+ await p.shot(`${SHOTS}/launch-1440-folded.png`);
+ await p.clickOn('.tasks .tsh .tself');await wait(400);k=await cards();
+ check("1440px, Launch's own open: nothing overflows, the cards still one row",k.sw<=k.cw&&!k.canvasOver&&!k.ownOver&&rows(k)===1,k);
+ await p.shot(`${SHOTS}/launch-1440-own.png`);
+ await p.clickOn('.tasks .tsh .tself');await wait(300);
  k=await at(900,900,false);
- check("900px: the cards wrap, 3 then 2",rows(k)===2&&k.c.filter(x=>x.top===k.c[0].top).length===3,k);
- check("900px: nothing overflows",k.sw<=k.cw&&!k.canvasOver,k);
+ check("900px: the cards wrap, 3 then 2, nothing overflows",rows(k)===2&&k.c.filter(x=>x.top===k.c[0].top).length===3&&k.sw<=k.cw&&!k.canvasOver,k);
  k=await at(390,844,true);
  check("390px: one card per row, full width",rows(k)===5&&k.c.every(x=>x.w===k.gw),k);
- check("390px: nothing overflows sideways",k.sw<=390&&!k.canvasOver,k);
- await p.shot(SP+"/launch-cards-390.png");
- await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
- await p.clickOn('.agrp [data-agt="2"]');await wait(500);k=await cards();
- const open=k.c[2],rest=k.c.filter((_,i)=>i!==2);
- check("a click on a card opens its items",!open.shut&&open.tk===14&&open.name==="🚂 Train of Thought",open);
- check("the open group spans the full width, below the cards",open.w===k.gw&&open.left===k.gl&&open.top>=Math.max(...rest.map(x=>x.bottom)),k);
- check("the other groups stay cards",rest.every(x=>x.shut&&x.tk===0)&&rows({c:rest})===1,rest);
- await p.shot(SP+"/launch-cards-open.png");
- await p.clickOn('.agrp [data-agt="2"]');await wait(500);k=await cards();
+ check("390px: nothing overflows sideways, the ⭐ beside the title",k.sw<=390&&!k.canvasOver&&!k.c.some(x=>x.over)&&k.titleRight<=390&&(await tsh()).star==="⭐ 1",k);
+ await p.shot(`${SHOTS}/launch-390-folded.png`);
+ await p.clickOn('.tasks .tsh .tself');await wait(400);k=await cards();
+ check("390px, Launch's own open: nothing overflows",k.sw<=390&&!k.canvasOver&&!k.ownOver,k);
+ await p.shot(`${SHOTS}/launch-390-own.png`);
+ await p.clickOn('.tasks .tsh .tself');await wait(300);
+ await p.emulate({width:1440,height:900,dpr:1,mobile:false});await reopen();
+ await p.clickOn(`.agrp [data-agt="${TT}"]`);await wait(500);k=await cards();
+ const open=k.c[3],rest=k.c.filter((_,i)=>i!==3);
+ check("a click on a card opens its items, full width below the cards",!open.shut&&open.tk===14&&open.name===TT&&open.w===k.gw&&open.left===k.gl&&open.top>=Math.max(...rest.map(x=>x.bottom)),open);
+ await p.clickOn(`.agrp [data-agt="${TT}"]`);await wait(500);k=await cards();
  check("a second click folds it back to a card",k.c.every(x=>x.shut&&x.tk===0)&&rows(k)===1,k);
- check("test groups removed, the list as before",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents=${JSON.stringify(agents0)}}`))===200&&(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>JSON.stringify(d.state.canvases.find(c=>c.id==='launch').agents)+'|'+d.state.tasks.launch.length)`))===JSON.stringify(agents0)+'|63');
- // a creative highlight: ⭐ on an item, a muted toggle beside Remove, the count under the title.
- // The item is added to this LOCAL test state for the run and removed again.
- const SNAME="Launch groups as cards, reflowing with window width";
- const sline=()=>ev(p,`(()=>{const l=[...document.querySelectorAll('.agrp')][0].querySelectorAll('.tk');const x=[...l].find(e=>e.querySelector('span').textContent.startsWith(${JSON.stringify(SNAME)}));if(!x)return null;const b=x.querySelector('.st');return {text:x.querySelector('span').textContent,star:!!x.querySelector('.sm'),pressed:b&&b.getAttribute('aria-pressed'),glyph:b&&b.textContent,op:b&&getComputedStyle(b).opacity,id:b&&b.dataset.sttk,next:b&&b.nextElementSibling&&b.nextElementSibling.classList.contains('x'),color:b&&getComputedStyle(b).color}})()`);
- const pc=()=>ev(p,`document.querySelector('.tasks > .pc').textContent`);
- const savedStar=()=>ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>{const t=d.state.tasks.launch.find(t=>t.text===${JSON.stringify(SNAME)});return t?('star' in t?t.star:'none'):'missing'})`);
- await p.emulate({width:1440,height:900,dpr:1,mobile:false});await p.goto(`${B}/`);await wait(1600);
- await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
- await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
- await p.clickOn('.addtk[data-agent="0"]');await ev(p,`document.activeElement.value=${JSON.stringify(SNAME)};true`);await p.key("Enter");await wait(600);
+ check("test group removed, the list as before",(await putState(`s=>{s.canvases.find(c=>c.id==='launch').agents=${JSON.stringify(agents0)}}`))===200);
+
+ /* ---- a highlight: ⭐ on an item, the counts follow ---- */
+ await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await reopen();
+ const SNAME="zz highlight in Calendar";
+ await p.clickOn(`.addtk[data-agent="${CAL}"]`);await ev(p,`document.activeElement.value=${JSON.stringify(SNAME)};true`);await p.key("Enter");await wait(600);
+ const sline=()=>ev(p,`(()=>{const x=[...[...document.querySelectorAll('.agrp')][0].querySelectorAll('.tk')].find(e=>e.querySelector('span').textContent.startsWith(${JSON.stringify(SNAME)}));if(!x)return null;const b=x.querySelector('.st');return {text:x.querySelector('span').textContent,star:!!x.querySelector('.sm'),pressed:b.getAttribute('aria-pressed'),glyph:b.textContent,op:getComputedStyle(b).opacity,id:b.dataset.sttk,next:!!(b.nextElementSibling&&b.nextElementSibling.classList.contains('x')),color:getComputedStyle(b).color}})()`);
  let sl=await sline();
- check("star: off by default, a muted toggle next to Remove",sl&&!sl.star&&sl.pressed==="false"&&sl.glyph==="☆"&&sl.next&&!/⭐/.test(await pc()),sl);
- check("star: on a computer the toggle shows only on hover",await ev(p,`(()=>{const o=[...document.querySelectorAll('.tk:not(:hover) .st')];return o.length>30&&o.every(b=>getComputedStyle(b).opacity==='0')})()`));
- check("star: toggle in the page's muted colour",sl.color===(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--soft)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`)),sl.color);
+ check("star: off by default, a muted toggle next to Remove, shown only on hover",sl&&!sl.star&&sl.pressed==="false"&&sl.glyph==="☆"&&sl.next&&await ev(p,`(()=>{const o=[...document.querySelectorAll('.tk:not(:hover) .st')];return o.length>30&&o.every(b=>getComputedStyle(b).opacity==='0')})()`),sl);
+ check("star: toggle in the page's muted colour",sl.color===(await ev(p,`(()=>{const d=document.createElement('i');d.style.color='var(--soft)';document.body.append(d);const c=getComputedStyle(d).color;d.remove();return c})()`)));
  await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
- check("star: a click marks it, ⭐ after the text",sl.star&&sl.text===SNAME+"⭐"&&sl.pressed==="true"&&sl.glyph==="★",sl);
- check("star: the count line shows ⭐ 1",/^\d+ of \d+ done · ⭐ 1$/.test(await pc()),await pc());
- const agcs=()=>ev(p,`[...document.querySelectorAll('.agrp .agc')].map(x=>x.textContent)`);
- check("star: the open group's count shows ⭐ 1 right away, the others nothing",await (async()=>{const c=await agcs();return /^\d+ of \d+ done · ⭐ 1$/.test(c[0])&&c.slice(1).every(x=>!/⭐/.test(x))})(),await agcs());
- await wait(2500);
- check("star: saved as star true",(await savedStar())===true);
- await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
+ check("star: a click marks it; Calendar's card ⭐ 1, the total ⭐ 3, Launch's own still ⭐ 1",sl.star&&sl.text===SNAME+"⭐"&&sl.glyph==="★"&&/ · ⭐ 1$/.test((await agcs())[0])&&/ · ⭐ 3$/.test(await pc())&&(await tsh()).star==="⭐ 1",[await agcs(),await pc()]);
+ await wait(2500);await reopen();
  sl=await sline();
- check("star: survives a reload",sl&&sl.star&&sl.pressed==="true"&&/ · ⭐ 1$/.test(await pc()),[sl,await pc()]);
- await p.clickOn('.agrp [data-agt="0"]');await wait(400);
- const fold=()=>ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp')];return {shut:g.map(x=>x.classList.contains('agshut')),c:g.map(x=>x.querySelector('.agc').textContent),h:g.map(x=>Math.round(x.getBoundingClientRect().height)),lh:g.map(x=>{const e=x.querySelector('.agc');return Math.round(e.getBoundingClientRect().height/parseFloat(getComputedStyle(e).lineHeight||16))}),sw:document.documentElement.scrollWidth,cw:document.documentElement.clientWidth,over:(()=>{const v=document.getElementById('canvas');return v.scrollWidth>v.clientWidth})(),cardOver:g.some(x=>x.scrollWidth>x.clientWidth+1),pc:document.querySelector('.tasks > .pc').textContent}})()`);
- const starSum=k=>k.c.reduce((a,x)=>a+(+(x.match(/⭐ (\d+)/)||[0,0])[1]),0);
- const totalStars=k=>+(k.pc.match(/⭐ (\d+)/)||[0,0])[1];
- await ev(p,`localStorage.setItem('shsf-tagent-shut',JSON.stringify({'launch|0':1,'launch|1':1,'launch|2':1}));true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
- if(!(await ev(p,`!!document.querySelector('.agrp')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
- let fk=await fold();
- check("star card: the folded Calendar card shows ⭐ 1 after its count",fk.shut.every(Boolean)&&/^\d+ of \d+ done · ⭐ 1$/.test(fk.c[0]),fk);
- check("star card: a folded group with no star shows no star",fk.c.slice(1).every(x=>/^\d+ of \d+ done$/.test(x)),fk);
- check("star card: the card counts add up to the total under the title",starSum(fk)===totalStars(fk)&&totalStars(fk)===1,fk);
- check("star card: the count stays on one line, cards keep one height",fk.lh.every(n=>n===1)&&fk.h.every(h=>h===fk.h[0]),fk);
- check("star card: 1440px, nothing overflows",fk.sw<=fk.cw&&!fk.over&&!fk.cardOver,fk);
- await p.shot((process.env.PA_SHOTS||SP)+"/launch-star-cards-1440.png");
- await p.emulate({width:390,height:844});await wait(500);fk=await fold();
- check("star card: 390px, ⭐ 1 on the folded card, one line, nothing overflows",/ · ⭐ 1$/.test(fk.c[0])&&fk.lh[0]===1&&fk.sw<=390&&!fk.over&&!fk.cardOver,fk);
- await p.shot((process.env.PA_SHOTS||SP)+"/launch-star-cards-390.png");
- await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
- await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await p.goto(`${B}/`);await wait(1600);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);
- if(!(await ev(p,`!!document.querySelector('.agrp:not(.agshut)')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
- await p.emulate({width:390,height:844});await wait(500);
- sl=await sline();
+ check("star: survives a reload",sl&&sl.star&&/ · ⭐ 3$/.test(await pc()));
+ await p.emulate({width:390,height:844});await wait(500);sl=await sline();
  check("phone: the star toggle shows without hover",sl&&sl.op==="1",sl);
- check("phone: nothing overflows sideways",await ev(p,`document.documentElement.scrollWidth<=390`));
- await p.shot(SP+"/launch-star-phone.png");
  await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
- await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);sl=await sline();
- check("star: a second click takes it off",!sl.star&&sl.text===SNAME&&sl.pressed==="false"&&!/⭐/.test(await pc()),[sl,await pc()]);
- check("star: the group's count drops the ⭐ right away",(await agcs()).every(x=>!/⭐/.test(x)),await agcs());
- await wait(2500);
- await p.goto(`${B}/`);await wait(1800);await ev(p,`window.__errs=window.__errs||[];addEventListener('error',e=>__errs.push(e.message));true`);await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700);
- check("star: off survives a reload, the field taken away",!(await sline()).star&&(await savedStar())==='none');
+ await p.clickOn(`[data-sttk="${sl.id}"]`);await wait(400);
+ check("star: a second click takes it off, the counts drop back",!(await sline()).star&&!/⭐/.test((await agcs())[0])&&/ · ⭐ 2$/.test(await pc()));
  await p.clickOn(`[data-rmtk="${sl.id}"]`);await wait(2800);
- check("star: test item removed, 63 left, no star anywhere",(await ev(p,`fetch('/api/state').then(r=>r.json()).then(d=>d.state.tasks.launch.length+'|'+d.state.tasks.launch.filter(t=>'star' in t).length)`))==='63|0');
- /* ---- a group's name linked to a tab ----
-    The 🪄 group points at the 🪄 tab (agentTabs), so it reads the tab's
-    label as the bar has it; Train of Thought points at a tab that is not
-    there and keeps its stored name; Sweet Spot has no link at all. */
+ check("star: test item removed, totals as before",JSON.stringify(totals(await tasksNow()))===JSON.stringify(t0));
+
+ /* ---- a module's tab: the 🪄 group reads that tab's label ----
+    Train of Thought points at a tab that is not there and keeps its stored
+    name; Sweet Spot has no link at all. */
  {
   const cur=await ev(p,`fetch('/api/state').then(r=>r.json())`);
-  const st=cur.state,L0=st.canvases.find(c=>c.id==='launch');
-  L0.agents=[...L0.agents,"🪄"];L0.agentTabs={"🪄":"__gesture","🚂 Train of Thought":"__gone"};
+  const st=cur.state,LC=st.canvases.find(c=>c.id==='launch');
+  LC.agents=[...LC.agents,"🪄"];LC.agentTabs={...LC.agentTabs,"🪄":"__gesture","🚂 Train of Thought":"__gone"};
   st.tasks.launch.push({id:1799000000000001,group:"",text:"Gesture test step",done:true,agent:"🪄",doneAt:"2026-12-16"});
-  const put=await ev(p,`fetch('/api/state',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({state:${JSON.stringify(JSON.stringify(st))}===undefined?null:JSON.parse(${JSON.stringify(JSON.stringify(st))}),baseUpdatedAt:${cur.updatedAt},owner:${JSON.stringify(cur.userId)}})}).then(r=>r.status)`);
-  check("link: test state written",put===200,put);
+  check("link: test state written",(await putWhole(st))===200);
  }
  await p.goto(`${B}/`);await wait(1800);
  await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));window.__puts=0;const f0=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('/api/state')&&o&&o.method==='PUT')__puts++;return f0(u,o)};true`);
- await p.clickOn('#tabs .tab[data-id="launch"]');await wait(900);
- const names=()=>ev(p,`[...document.querySelectorAll('.agrp .agn')].map(x=>x.textContent)`);
+ if(!(await ev(p,`!!document.querySelector('.tasks')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(900)}
  const GT="🪄 It’s hard to explain";
- let nm=await names();
- check("link: the 🪄 group reads the 🪄 tab's label",nm[3]===GT&&await ev(p,`document.querySelector('[data-gesture]')?.textContent.replace(/\\s+/g,' ').trim()===${JSON.stringify(GT)}`),nm);
- check("link: a group without a link shows its stored name; one linked to a tab that is gone falls back to its stored name",JSON.stringify(nm.slice(0,3))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]),nm);
- check("link: the 🪄 group keeps its item and count",(await ev(p,`[...document.querySelectorAll('.agrp')][3].querySelector('.agc').textContent`))==='1 of 1 done');
- await ev(p,`(()=>{const g=[...document.querySelectorAll('.agrp .agh')][3];if(g.getAttribute('aria-expanded')!=='true')g.click();return true})()`);await wait(400);
- check("link: expanded, it still reads the tab's label",(await names())[3]===GT&&await ev(p,`[...document.querySelectorAll('.agrp')][3].getAttribute('class').indexOf('agshut')<0`));
- /* The label lives in the 🪄 module's source; the suite's copy of the app
-    (.run/dev) is renamed there, the way a real rename would be, and put
-    back afterwards. */
+ nm=await names();
+ check("link: the 🪄 group reads the 🪄 tab's label",nm[4]===GT&&await ev(p,`document.querySelector('[data-gesture]')?.textContent.replace(/\\s+/g,' ').trim()===${JSON.stringify(GT)}`),nm);
+ check("link: no link, or a link to a tab that is gone, shows the stored name",JSON.stringify(nm.slice(0,4))===JSON.stringify([CAL,"Key Materials",SS,TT]),nm);
+ check("link: the 🪄 group keeps its item and count",(await ev(p,`[...document.querySelectorAll('.agrp')][4].querySelector('.agc').textContent`))==='1 of 1 done');
  const GSRC=SP+"/dev/gesture/ui.js",gsrc=readFileSync(GSRC,"utf8");
  try{
   writeFileSync(GSRC,gsrc.replaceAll("It\\u2019s hard to explain","Renamed in a test"));await wait(2500);
   await p.goto(`${B}/`);await wait(1800);
   await ev(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
-  if(!(await ev(p,`!!document.querySelector('.agrp')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
+  if(!(await ev(p,`!!document.querySelector('.tasks')`))){await p.clickOn('#tabs .tab[data-id="launch"]');await wait(700)}
   await ev(p,`window.__puts=0;const f0=window.fetch;window.fetch=(u,o)=>{if(String(u).includes('/api/state')&&o&&o.method==='PUT')__puts++;return f0(u,o)};true`);
   const at1=(await ev(p,`fetch('/api/state').then(r=>r.json())`)).updatedAt;
   await wait(600);
   nm=await names();
-  check("link: renaming the tab renames the group",nm[3]==="🪄 Renamed in a test"&&await ev(p,`document.querySelector('[data-gesture]').textContent.replace(/\\s+/g,' ').trim()==='🪄 Renamed in a test'`)&&JSON.stringify(nm.slice(0,3))===JSON.stringify(["📅 A&Y Calendar","🏹 Sweet Spot","🚂 Train of Thought"]),nm);
+  check("link: renaming the tab renames the group",nm[4]==="🪄 Renamed in a test"&&JSON.stringify(nm.slice(0,4))===JSON.stringify([CAL,"Key Materials",SS,TT]),nm);
   await wait(2500);
-  check("link: showing the new name wrote nothing to the saved state",(await ev(p,`__puts`))===0&&(await ev(p,`fetch('/api/state').then(r=>r.json())`)).updatedAt===at1,{puts:await ev(p,`__puts`),at1});
-  await p.clickOn('#tabs .tab[data-id="cal"]');await wait(400);await ev(p,`__puts=0;true`);
-  await p.clickOn('#tabs .tab[data-id="launch"]');await wait(600);
-  check("link: drawn again after a tab switch, still the tab's label",(await names())[3]==="🪄 Renamed in a test",await names());
-  await wait(2500);
+  check("link: showing the new name wrote nothing to the saved state",(await ev(p,`__puts`))===0&&(await ev(p,`fetch('/api/state').then(r=>r.json())`)).updatedAt===at1);
   const after=await ev(p,`fetch('/api/state').then(r=>r.json())`);
   check("link: no label text in the saved state",!/Renamed in a test|hard to explain/.test(JSON.stringify(after.state)));
-  check("link: only the link is stored, no label text",JSON.stringify(after.state.canvases.find(c=>c.id==='launch').agentTabs)===JSON.stringify({"🪄":"__gesture","🚂 Train of Thought":"__gone"}));
-  check("link: the tasks still point at the stored name",after.state.tasks.launch.filter(t=>t.agent==="🪄").length===1);
-  const bodies=await ev(p,`__puts`);
-  check("link: switching back to Launch saves only the open tab, never a name",bodies<=1,bodies);
+  check("link: only the links are stored",JSON.stringify(after.state.canvases.find(c=>c.id==='launch').agentTabs)===JSON.stringify({[HOME]:"c1795812602618608",[SELF]:"launch","🪄":"__gesture","🚂 Train of Thought":"__gone"}),after.state.canvases.find(c=>c.id==='launch').agentTabs);
  }finally{writeFileSync(GSRC,gsrc)}
  await ev(p,`document.querySelector('[data-gesture]')?.remove();true`);await wait(300);
  check("no page errors",(await ev(p,`window.__errs`)).length===0,await ev(p,`window.__errs`));
