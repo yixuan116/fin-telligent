@@ -1,5 +1,7 @@
 /**
- * 📅 Calendar's seasonal effect: a soft layer that changes with the date.
+ * 📅 Calendar's seasonal effect: a soft layer that changes with the date,
+ * shown on Calendar and on any area that asks for it (🪄 does, through
+ * paHoliday.host(), see HOSTS below); one at a time, on whichever is open.
  *
  * Nothing of it lives in the page's own script or state, and it stores
  * nothing. The page calls paHoliday.sync() at the end of every render;
@@ -13,11 +15,14 @@
  *   any other date                  nothing: no canvas, no greeting
  *
  * ?fx=stars|christmas|newyear|birthday shows that effect on any day, on
- * Calendar only; it is read from the address, never stored.
+ * Calendar and the other hosts only; it is read from the address, never
+ * stored.
  *
- * One transparent canvas, pointer-events none and aria-hidden, fixed over
- * #canvas only: never the tab bar or the chat dock, and the phone's day
- * sheet and every menu sit above it. Movement is by elapsed time. With
+ * One transparent canvas, pointer-events none and aria-hidden. On Calendar
+ * it is fixed over #canvas only: never the tab bar or the chat dock, and
+ * the phone's day sheet and every menu sit above it. On another host it is
+ * the first child of the layer the host names, so everything else in that
+ * layer draws over it. Movement is by elapsed time. With
  * prefers-reduced-motion only the greeting shows.
  */
 (() => {
@@ -100,7 +105,8 @@ const FX = {
   greeting: {
     size: 19, phoneSize: 16, minSize: 11,  // px; it shrinks before it would crowd the title
     gap: 14,                                // px from the title and from the buttons
-    opacity: 0.92
+    opacity: 0.92,
+    top: 16                                 // px from the area's top, where a host puts it "top"
   }
 };
 
@@ -159,7 +165,31 @@ function darkPage() {
   return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 < 0.45;
 }
 
+/* ---- hosts: where the effect can show ----
+   Calendar is built in. Another area hands in its own:
+     { name, area, layer, open(), scale, fps, greet: "top", avoid() }
+   area: the element whose box the effect fills; layer: where its canvas
+   goes, as the first child; open(): is that area on screen now; scale:
+   the share of Calendar's counts of stars, confetti and dust; fps: a cap
+   on frames per second (0: none); avoid(): elements the greeting must
+   never cover. Calendar is asked first, so only one ever shows. */
+const CALENDAR = { name: "calendar", area: () => $("#canvas"), open: onCalendar, fixed: true, scale: 1, fps: 0, greet: "title" };
+const HOSTS = [CALENDAR];
+function addHost(h) {
+  if (!h || !h.name || HOSTS.some((x) => x.name === h.name)) return;
+  const el = h.area;
+  HOSTS.push({ name: String(h.name), area: typeof el === "function" ? el : () => el, layer: h.layer || el, open: h.open, fixed: false,
+    scale: h.scale > 0 ? h.scale : 1, fps: h.fps > 0 ? h.fps : 0, greet: "top", avoid: typeof h.avoid === "function" ? h.avoid : () => [] });
+  sync();
+}
+function openHost() {
+  for (const h of HOSTS) { try { if (h.open()) return h; } catch {} }
+  return null;
+}
+const count = (n) => Math.max(1, Math.round(n * (host ? host.scale : 1)));
+
 /* ---- state ---- */
+let host = null;         // where it shows now
 let effect = null;       // what is showing now
 let cv = null, ctx = null, raf = 0, last = 0;
 let t = 0;               // s the effect has run, hidden time not counted
@@ -172,8 +202,9 @@ let midnight = 0;
 let greet = null, greetText = "";
 let ro = null;
 
-/* ---- the greeting: one line beside the title, absolutely placed, so
-   nothing in the layout moves ---- */
+/* ---- the greeting: on Calendar one line beside the title, on another
+   host one line at the top centre; absolutely placed, so nothing in the
+   layout moves ---- */
 function makeGreet() {
   const el = document.createElement("span");
   el.className = "hfx-greet";
@@ -181,13 +212,14 @@ function makeGreet() {
   Object.assign(el.style, {
     position: "absolute", whiteSpace: "nowrap", pointerEvents: "none", margin: "0", padding: "0",
     font: `italic 500 ${FX.greeting.size}px/1.15 var(--fd,"Cormorant Garamond"),serif`,
-    letterSpacing: ".01em", color: "var(--gold,#a07c2a)", opacity: String(FX.greeting.opacity), zIndex: "1"
+    letterSpacing: ".01em", color: "var(--gold,#a07c2a)", opacity: String(FX.greeting.opacity), zIndex: host && !host.fixed ? "auto" : "1"
   });
   return el;
 }
 
 function placeGreet() {
   if (!greetText) { if (greet) greet.remove(); return; }
+  if (host && !host.fixed) { placeGreetTop(); return; }
   const head = document.querySelector("#canvas .mhead");
   if (!head) { if (greet) greet.remove(); return; }
   if (!greet) greet = makeGreet();
@@ -217,20 +249,52 @@ function placeGreet() {
   greet.style.top = Math.round(tr.top - hr.top - greet.offsetHeight - 2) + "px";
 }
 
+/* Another host: one line at the top centre of its area, in its layer just
+   above the canvas, so the rest of the layer draws over it; as large as
+   fits, and hidden rather than over anything it must avoid. */
+function placeGreetTop() {
+  const layer = host.layer, area = host.area();
+  if (!layer || !area) { if (greet) greet.remove(); return; }
+  if (!greet) greet = makeGreet();
+  if (greet.textContent !== greetText) greet.textContent = greetText;
+  const after = cv && cv.parentNode === layer ? cv : null;
+  if (greet.parentNode !== layer || greet.previousSibling !== after) after ? after.after(greet) : layer.prepend(greet);
+  const g = FX.greeting, w = area.clientWidth, lr = layer.getBoundingClientRect();
+  const avoid = host.avoid().filter(Boolean).map((e) => e.getBoundingClientRect());
+  greet.style.visibility = "";
+  for (let s = isPhone() ? g.phoneSize : g.size; s >= g.minSize; s--) {
+    greet.style.fontSize = s + "px";
+    const gw = greet.offsetWidth, gh = greet.offsetHeight;
+    if (gw > w - 2 * g.gap) continue;
+    const left = Math.round((w - gw) / 2), box = { left: lr.left + left, top: lr.top + g.top, right: lr.left + left + gw, bottom: lr.top + g.top + gh };
+    if (avoid.some((r) => r.width && box.left < r.right && r.left < box.right && box.top < r.bottom && r.top < box.bottom)) continue;
+    greet.style.left = left + "px";
+    greet.style.top = g.top + "px";
+    return;
+  }
+  greet.style.visibility = "hidden";
+}
+
 /* ---- the canvas ---- */
 function makeCanvas() {
   cv = document.createElement("canvas");
   cv.className = "hfx-canvas";
   cv.setAttribute("aria-hidden", "true");
-  Object.assign(cv.style, { position: "fixed", pointerEvents: "none", zIndex: String(FX.zIndex), left: "0", top: "0", width: "0", height: "0" });
-  document.body.appendChild(cv);
+  if (host.fixed) {
+    Object.assign(cv.style, { position: "fixed", pointerEvents: "none", zIndex: String(FX.zIndex), left: "0", top: "0", width: "0", height: "0" });
+    document.body.appendChild(cv);
+  } else {
+    /* First in its layer: everything after it draws over it. */
+    Object.assign(cv.style, { position: "absolute", pointerEvents: "none", left: "0", top: "0", width: "0", height: "0" });
+    host.layer.prepend(cv);
+  }
   ctx = cv.getContext("2d");
 }
 
 /* Fixed over #canvas, its exact box: resized with the window, the dock
    and a rotation. Things already falling keep their place, wrapped in. */
 function fit() {
-  const c = $("#canvas");
+  const c = host && host.area();
   if (!cv || !c) return;
   const r = c.getBoundingClientRect();
   const nd = Math.min(FX.dprMax, devicePixelRatio || 1);
@@ -238,7 +302,8 @@ function fit() {
   rect = { left: r.left, top: r.top, width: r.width, height: r.height };
   /* The area's own scrollbar stays clear. */
   const w = Math.max(0, c.clientWidth || r.width), h = Math.max(0, c.clientHeight || r.height);
-  Object.assign(cv.style, { left: r.left + "px", top: r.top + "px", width: w + "px", height: h + "px" });
+  if (host.fixed) Object.assign(cv.style, { left: r.left + "px", top: r.top + "px", width: w + "px", height: h + "px" });
+  else Object.assign(cv.style, { width: w + "px", height: h + "px" });
   const ow = W, oh = H;
   W = w; H = h; dpr = nd;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
@@ -260,7 +325,7 @@ function newStar(first) {
   return { x: Math.random() * W, y: Math.random() * H, r, point, color: starColor(), life,
     age: first ? Math.random() * life : -rnd(c.gap), peak: point && r >= c.largeFrom ? c.largePeak : c.peak };
 }
-function seedStars() { stars = Array.from({ length: isPhone() ? FX.stars.phone : FX.stars.desktop }, () => newStar(true)); }
+function seedStars() { stars = Array.from({ length: count(isPhone() ? FX.stars.phone : FX.stars.desktop) }, () => newStar(true)); }
 function newDust(anywhere) {
   const c = FX.newyear.dust;
   return { x: Math.random() * W, y: anywhere ? Math.random() * H : -4, r: rnd(c.radius), v: rnd(c.fall), a: rnd([4, 10]), per: rnd([6, 12]),
@@ -455,7 +520,7 @@ function drawNewYear(dt) {
   /* After the fireworks, light gold dust, faded in. */
   if (ms >= o.window) {
     const d = o.dust;
-    if (!dust.length) dust = Array.from({ length: isPhone() ? d.phone : d.desktop }, () => newDust(true));
+    if (!dust.length) dust = Array.from({ length: count(isPhone() ? d.phone : d.desktop) }, () => newDust(true));
     const fin = Math.min(1, (ms - o.window) / 1000 / d.fadeIn);
     for (let i = 0; i < dust.length; i++) {
       const p = dust[i];
@@ -497,6 +562,8 @@ function drawBirthday(dt) {
 function frame(now) {
   raf = 0;
   if (!cv || !effect || document.hidden) return;
+  /* A host's cap: a frame too soon is skipped, the next one asked for. */
+  if (host && host.fps && last && now - last < 1000 / host.fps - 2) { raf = requestAnimationFrame(frame); return; }
   const dt = last ? Math.min(FX.maxStep, Math.max(0, (now - last) / 1000)) : 0;
   last = now;
   t += dt; frames++;
@@ -535,8 +602,8 @@ function start(fx) {
   sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null; shots = 0; flown = []; bag = []; lastDir = "";
   nextBurst = FX.newyear.firstBurst; burstDone = false; nextShot = FX.stars.shooting.first;
   if (fx === "stars" || fx === "christmas") seedStars();
-  if (fx === "birthday") confetti = Array.from({ length: isPhone() ? FX.birthday.phone : FX.birthday.desktop }, () => newConfetti(true));
-  if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe($("#canvas")); }
+  if (fx === "birthday") confetti = Array.from({ length: count(isPhone() ? FX.birthday.phone : FX.birthday.desktop) }, () => newConfetti(true));
+  if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe(host.area()); }
   resume();
 }
 
@@ -554,6 +621,7 @@ function stop() {
   if (cv) cv.remove();
   cv = ctx = null;
   if (greet) greet.remove();
+  greet = null;   // made again for the next host, in its own layer
   greetText = "";
   effect = null;
   sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null;
@@ -561,7 +629,7 @@ function stop() {
   clearTimeout(midnight); midnight = 0;
 }
 
-/* At local midnight, while Calendar stays open, the date is read again. */
+/* At local midnight, while the host stays open, the date is read again. */
 function armMidnight() {
   clearTimeout(midnight);
   const n = today(), next = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1, 0, 0, 1);
@@ -570,17 +638,18 @@ function armMidnight() {
 
 /* What should show now, against what does. An effect already showing is
    left alone: a sync or a re-render never restarts it. */
-let wasOn = false;
 function sync() {
-  const on = onCalendar();
-  if (!on) { if (wasOn || effect || cv || greet) stop(); wasOn = false; return; }
-  if (!wasOn) { wasOn = true; recheck(); return; }   // Calendar just opened: read the date
+  const h = openHost();
+  if (!h) { if (host || effect || cv || greet) stop(); host = null; return; }
+  if (h !== host) { stop(); host = h; recheck(); return; }   // a host just opened: read the date
   placeGreet();
 }
 function recheck() {
-  if (!onCalendar()) { stop(); wasOn = false; return; }
+  const h = openHost();
+  if (!h) { stop(); host = null; return; }
+  if (h !== host) { stop(); host = h; }
   const fx = wanted();
-  if (!fx) { stop(); wasOn = true; return; }
+  if (!fx) { stop(); return; }
   if (fx !== effect) { start(fx); return; }
   /* Same effect, maybe a new date (Dec 31 to Jan 1): the greeting follows. */
   const g = greetingFor(fx, today());
@@ -592,7 +661,7 @@ function recheck() {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) { pause(); return; }
-  if (onCalendar()) { wasOn = true; recheck(); } else sync();
+  if (openHost()) recheck(); else sync();
 });
 addEventListener("pagehide", pause);
 addEventListener("resize", () => { if (effect) { fit(); placeGreet(); } });
@@ -610,11 +679,13 @@ const watch = () => {
 };
 if (document.body) watch(); else document.addEventListener("DOMContentLoaded", watch);
 
-/* What the page calls after each render, and what a test reads. */
+/* What the page calls after each render, what a host hands itself in
+   with, and what a test reads. */
 window.paHoliday = {
   sync: () => { try { sync(); } catch {} },
+  host: (h) => { try { addHost(h); } catch {} },
   effectFor, greetingFor,
-  state: () => ({ effect, running: !!raf, canvas: !!cv && cv.isConnected, greeting: greet && greet.isConnected ? greet.textContent : "",
+  state: () => ({ host: host ? host.name : null, fps: host ? host.fps : 0, effect, running: !!raf, canvas: !!cv && cv.isConnected, greeting: greet && greet.isConnected ? greet.textContent : "",
     t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
     stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
     shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
@@ -625,6 +696,8 @@ window.paHoliday = {
   /* The light and dark palettes New Year and the birthday draw from. */
   palettes: () => ({ light: FX.light, dark: FX.dark })
 };
+/* Hosts handed in before this file ran. */
+try { for (const h of window.paHolidayHosts || []) addHost(h); } catch {}
 
 } catch (e) {
   /* The effect is decoration: whatever goes wrong here, the page runs on. */

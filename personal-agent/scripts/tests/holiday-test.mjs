@@ -1,4 +1,4 @@
-/* 📅 Calendar's seasonal effect (holiday/fx.js), with the browser's date
+/* 📅 Calendar's seasonal effect (holiday/fx.js), on Calendar and on 🪄, with the browser's date
    faked: a Date that runs from a chosen moment, set in the page and then
    Calendar opened again, the way the effect reads the date.
 
@@ -6,8 +6,15 @@
      Jan 15 and Jan 17 give nothing, no canvas and no greeting; the pure
      function agrees for every day of a leap year; midnight turns it over
    - Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027
-   - ?fx= previews at 1440px and 390px on Calendar, on none of the other
-     six pages; anything else is ignored and nothing is stored
+   - ?fx= previews at 1440px and 390px on Calendar and on 🪄, on none of
+     the other five pages; anything else is ignored and nothing is stored
+   - on 🪄: the same effect, half the stars, at most 30 frames a second,
+     its canvas the 🪄 area's box and first in its stage, the greeting at
+     the top centre clear of the preview; eight shooting stars in a row fly
+     all eight directions on arcs; a date with no effect shows nothing;
+     switching between Calendar and 🪄 leaves one effect running; leaving
+     🪄 removes it; reduced motion and offline as on Calendar (the
+     animals, the dimming and the detection rate: gesture-test)
    - stars (and christmas, the same sky from one config, plus its greeting):
      75 or 42 stars, a shooting star within 4 s, eight in a row fly all
      eight directions, every path an arc wholly inside the area; ?fx=snow
@@ -35,7 +42,13 @@ const NO_NET=["--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=<-loopbac
 const CAL='#tabs [data-id="cal"]';
 /* Aurora: the stars' five, and the four the shooting stars take in turn. */
 const AUR=["#D9829B","#7CB8FF","#B79CFF","#6FD3A8","#FF9F94"],SEQ=["#B79CFF","#7CB8FF","#D9829B","#6FD3A8"];
-const OTHERS=[["Launch",'#tabs [data-id="launch"]'],["Home Base",'#tabs [data-id="c1795812602618608"]'],["Targets","#tabs [data-targets]"],["Sweet Spot","#tabs [data-pipe]"],["Train of Thought","#tabs [data-thought]"],["🪄","#tabs [data-gesture]"]];
+const OTHERS=[["Launch",'#tabs [data-id="launch"]'],["Home Base",'#tabs [data-id="c1795812602618608"]'],["Targets","#tabs [data-targets]"],["Sweet Spot","#tabs [data-pipe]"],["Train of Thought","#tabs [data-thought]"]];
+const GS="#tabs [data-gesture]";
+/* Where the effect sits on 🪄: the area, the stage, the preview, the status line. */
+const gsGeo=p=>ev(p,`(()=>{const R=e=>{if(!e)return null;const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width,height:r.height}};
+ const cv=document.querySelector('.hfx-canvas'),st=document.querySelector('.gs-stage');
+ return {cv:R(cv),area:R(document.querySelector('#gs-canvas')),first:!!cv&&st.firstElementChild===cv,greet:R(document.querySelector('.hfx-greet')),gvis:document.querySelector('.hfx-greet')?getComputedStyle(document.querySelector('.hfx-greet')).visibility:'',
+  cam:R(document.querySelector('.gs-cam')),status:R(document.querySelector('.gs-status')),top:R(document.querySelector('header.top')),dock:R(document.querySelector('#dock')),pe:cv&&getComputedStyle(cv).pointerEvents}})()`);
 const st=p=>ev(p,`window.paHoliday?{...paHoliday.state(),dom:document.querySelectorAll('.hfx-canvas').length,greets:document.querySelectorAll('.hfx-greet').length}:null`);
 /* A Date that starts at iso (local time) and runs on from there. */
 const fake=(p,iso)=>ev(p,`(()=>{const R=window.__RealDate||Date;window.__RealDate=R;const off=new R(${JSON.stringify(iso)}).getTime()-R.now();
@@ -165,7 +178,23 @@ try{
    await click(p,'#q');await p.type("hello there");
    check(`${w}px ${fx}: the chat box takes text`,await ev(p,`document.activeElement===document.querySelector('#q')&&document.querySelector('#q').value==='hello there'`),await ev(p,`[document.activeElement&&document.activeElement.id,document.querySelector('#q').value]`));
    await ev(p,`document.querySelector('#q').value='';document.querySelector('#q').blur();true`);
-   /* On none of the other six pages. */
+   /* On 🪄: the same effect, in its own area, half the stars. */
+   await click(p,GS);await wait(700);
+   let gq=await st(p);
+   const gg=await gsGeo(p);
+   check(`${w}px ?fx=${fx}: runs on 🪄 too${greet?`, "${greet}" at the top centre, clear of the preview and status line`:", no greeting"}`,gq.host==="gesture"&&gq.effect===fx&&gq.running&&gq.dom===1&&gq.greeting===greet&&gq.greets===(greet?1:0)&&
+    (!greet||gg.gvis==="visible"&&Math.abs((gg.greet.left+gg.greet.right)/2-(gg.area.left+gg.area.right)/2)<=1.5&&gg.greet.top>=gg.area.top&&!overlap(gg.greet,gg.cam)&&!overlap(gg.greet,gg.status)),{gq,gg});
+   check(`${w}px ?fx=${fx} on 🪄: the canvas is the 🪄 area's box, first in its stage, clear of the tab bar and dock, pointer-events none`,gg.cv&&gg.first&&Math.abs(gg.cv.left-gg.area.left)<1&&Math.abs(gg.cv.top-gg.area.top)<1&&Math.abs(gg.cv.right-gg.area.right)<1&&gg.cv.bottom<=gg.area.bottom+1&&!overlap(gg.cv,gg.top)&&!overlap(gg.cv,gg.dock)&&gg.pe==="none",gg);
+   if(fx==="stars"||fx==="christmas"){
+    check(`${w}px ${fx} on 🪄: half Calendar's stars (${phone?21:38})`,gq.stars===(phone?21:38),gq);
+    for(let k=0;k<60&&!gq.shooting;k++){await wait(80);gq=await st(p)}
+    await wait(800);gq=await st(p);
+    check(`${w}px ${fx} on 🪄: a shooting star in view in aurora colours, sparkles behind it`,gq.shooting&&gq.sparkles>2&&SEQ.includes(gq.shotColor)&&gq.starColors.every(c=>AUR.includes(c)),gq);
+   }else if(fx==="birthday")check(`${w}px birthday on 🪄: half the confetti (${phone?17:33})`,gq.confetti===(phone?17:33),gq);
+   else await wait(1800);
+   if(fx==="newyear")check(`${w}px newyear on 🪄: the fireworks burst`,(await st(p)).bursts>=1,await st(p));
+   await p.shot(`${SHOTS}/holiday-gesture-${fx}-${w}.png`);
+   /* On none of the other five pages. */
    const seen=[];
    for(const [name,sel] of OTHERS){
     if(!(await ev(p,`!!document.querySelector('${sel}')`))){seen.push(name+": no tab");continue}
@@ -173,7 +202,7 @@ try{
     const o=await st(p);
     if(o.dom||o.greets||o.effect||o.running)seen.push({name,o});
    }
-   check(`${w}px ?fx=${fx}: on none of Launch, Home Base, Targets, Sweet Spot, Train of Thought, 🪄`,!seen.length,seen);
+   check(`${w}px ?fx=${fx}: on none of Launch, Home Base, Targets, Sweet Spot, Train of Thought`,!seen.length,seen);
    await click(p,CAL);await wait(400);
    check(`${w}px ?fx=${fx}: back on Calendar, it shows again`,(await st(p)).effect===fx&&(await st(p)).dom===1);
    check(`${w}px ?fx=${fx}: nothing stored on this device`,await ev(p,`!JSON.stringify({...localStorage}).includes('${fx}')||!Object.keys(localStorage).some(k=>/fx|holiday/i.test(k)||/(^|\\W)(stars|christmas|newyear|birthday)(\\W|$)/.test(localStorage[k]))`));
@@ -239,7 +268,55 @@ try{
   check(`${w}px: every one an arc whose top, and all the rest, stays inside the Calendar area`,f.length===8&&curved&&inside,f.map(q=>({d:q.dir,box:q.box,w:q.w,h:q.h})));
   check(`${w}px: shooting stars in a row take the four colours in order, then again`,s.flown.slice(0,8).every((q,i)=>q.color===SEQ[i%4]),s.flown.slice(0,8).map(q=>q.color));
   check(`${w}px: the ninth starts a new round, not the same as the eighth`,s.flown.length>=9&&s.flown[8].dir!==s.flown[7].dir,s.flown.map(q=>q.dir));
+  check(`${w}px Calendar: uncapped, as before (over 40 frames a second here)`,s.host==="calendar"&&s.fps===0&&s.frames/s.t>40,{fps:s.frames/s.t});
+  /* The same on 🪄, across its own area. */
+  await click(p,GS);await wait(400);
+  let g=await st(p);for(let k=0;k<340&&g.shots<9;k++){await wait(100);g=await st(p)}
+  const gf=g.flown.slice(0,8),area=await ev(p,`(()=>{const m=document.querySelector('#gs-canvas');return [m.clientWidth,m.clientHeight]})()`);
+  check(`${w}px 🪄: eight shooting stars in a row fly all eight directions, on arcs wholly inside the 🪄 area, the colours in turn`,g.host==="gesture"&&gf.length===8&&new Set(gf.map(q=>q.dir)).size===8&&gf.every((q,i)=>{const L=Math.hypot(q.p2[0]-q.p0[0],q.p2[1]-q.p0[1]);return Math.abs((q.p2[0]-q.p0[0])*(q.p0[1]-q.p1[1])-(q.p0[0]-q.p1[0])*(q.p2[1]-q.p0[1]))/L>=0.08*L&&q.box.top>=0&&q.box.left>=0&&q.box.right<=q.w&&q.box.bottom<=q.h&&Math.abs(q.w-area[0])<2&&Math.abs(q.h-area[1])<2&&q.color===SEQ[i%4]}),{flown:gf.map(q=>({d:q.dir,box:q.box,w:q.w,h:q.h,c:q.color})),area});
+  check(`${w}px 🪄: the shooting stars as on Calendar: the arcs span the area`,gf.every(q=>Math.max(q.box.right-q.box.left,q.box.bottom-q.box.top)>=0.5*Math.min(q.w,q.h)),gf.map(q=>q.box));
+  check(`${w}px 🪄: at most 30 frames a second`,g.fps===30&&g.frames/g.t<=31.5,{fps:g.frames/g.t});
+  await click(p,CAL);await wait(300);
   if(phone)await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+ }
+
+ /* ---- 🪄 by date, and one effect at a time ---- */
+ {
+  await p.goto(`${B}/`);await wait(900);await setup(p);await click(p,CAL);await wait(300);
+  const gsDay=async iso=>{await fake(p,iso);await click(p,OTHERS[0][1]);await wait(200);await click(p,GS);await wait(500);return st(p)};
+  let s=await gsDay("2027-07-15T12:00:00");
+  check("🪄 on a day with no effect (Jul 15): no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0&&!s.running,s);
+  s=await gsDay("2027-01-06T12:00:00");
+  check("🪄 on Jan 6: no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0,s);
+  s=await gsDay("2026-12-10T12:00:00");
+  check("🪄 on Dec 10, a stars day: the stars, no greeting",s.host==="gesture"&&s.effect==="stars"&&s.dom===1&&s.greets===0&&s.running,s);
+  s=await gsDay("2026-12-24T12:00:00");
+  check("🪄 on Dec 24: christmas and its greeting",s.effect==="christmas"&&s.greeting==="Merry Christmas, A&Y"&&s.greets===1,s);
+  s=await gsDay("2027-01-01T12:00:00");
+  check("🪄 on Jan 1: New Year, Happy New Year 2027",s.effect==="newyear"&&s.greeting==="Happy New Year 2027",s);
+  s=await gsDay("2027-01-16T12:00:00");
+  check("🪄 on Jan 16: the birthday, Happy Birthday, Yixuan",s.effect==="birthday"&&s.greeting==="Happy Birthday, Yixuan",s);
+  /* Back and forth, quickly: never two canvases, two greetings or two loops. */
+  await fake(p,"2026-12-24T12:00:00");
+  const seen=[];
+  await ev(p,`window.__raf=0;if(!window.__rafW){window.__rafW=1;const r=requestAnimationFrame;window.requestAnimationFrame=f=>r(t=>{if(String(f).includes('host.fps'))__raf++;f(t)})}true`);
+  for(let i=0;i<6;i++){await click(p,i%2?CAL:GS);await wait(i===5?500:120);seen.push(await st(p))}
+  const last=seen.at(-1);
+  check("switching between Calendar and 🪄 six times: one canvas and one greeting at most, on the one open",seen.every(x=>x.dom<=1&&x.greets<=1)&&last.host==="calendar"&&last.dom===1&&last.greets===1,seen.map(x=>[x.host,x.dom,x.greets]));
+  const n0=await ev(p,`__raf`);await wait(1000);const n1=await ev(p,`__raf`);
+  check("and one loop: about one frame per display frame, not two",n1-n0>=30&&n1-n0<=75,{frames:n1-n0});
+  await click(p,GS);await wait(500);
+  const g0=await st(p);
+  await click(p,OTHERS[0][1]);await wait(400);const g1=await st(p);
+  check("leaving 🪄 for Launch: canvas and greeting removed, the loop stopped",g0.host==="gesture"&&g0.dom===1&&g1.dom===0&&g1.greets===0&&!g1.running&&g1.effect===null,{g0,g1});
+  await click(p,GS);await wait(500);
+  await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));true`);
+  await wait(150);const p1=await st(p);await wait(600);const p2=await st(p);
+  check("🪄, the page hidden: paused, the canvas kept",!p1.running&&p1.frames===p2.frames&&p2.dom===1,{p1,p2});
+  await ev(p,`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));true`);await wait(400);
+  check("🪄, visible again: it runs on",(await st(p)).running&&(await st(p)).host==="gesture");
+  await click(p,CAL);await wait(300);
+  await realDate(p);
  }
 
  /* ---- the layout, with and without the greeting ---- */
@@ -296,6 +373,10 @@ try{
    const s=await st(r);
    check(`reduced motion, ${fx}: ${fx==="stars"?"nothing (stars have no greeting)":"the greeting"}, no canvas, no loop`,await ev(r,`matchMedia('(prefers-reduced-motion: reduce)').matches`)&&s.effect===fx&&!s.canvas&&s.dom===0&&!s.running&&s.greeting===(fx==="stars"?"":"Merry Christmas, A&Y"),s);
    if(fx==="christmas")await r.shot(`${SHOTS}/holiday-reduced-christmas-1440.png`);
+   await click(r,GS);await wait(500);
+   const g=await st(r);
+   check(`reduced motion on 🪄, ${fx}: ${fx==="stars"?"nothing":"the greeting only"}, no canvas, no loop`,g.host==="gesture"&&g.effect===fx&&!g.canvas&&g.dom===0&&!g.running&&g.greeting===(fx==="stars"?"":"Merry Christmas, A&Y")&&g.greets===(fx==="stars"?0:1),g);
+   await click(r,CAL);await wait(300);
   }
  }finally{await rb.close();rmSync(rprof,{recursive:true,force:true})}
 
@@ -307,6 +388,9 @@ try{
   await o.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);
   await ev(o,`navigator.serviceWorker.ready.then(()=>true)`);
   for(let k=0;k<80&&!(await ev(o,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);if(await c.match('/holiday/fx.js'))return true}return false})()`));k++)await wait(250);
+  /* 🪄's answer from the server, kept on this device for offline, given time to reach the disk. */
+  for(let k=0;k<40&&!(await ev(o,`localStorage.getItem('gs-allowed')==='1'`));k++)await wait(100);
+  await wait(3000);
   check("online visit: /holiday/fx.js is kept for offline",await ev(o,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);if(await c.match('/holiday/fx.js'))return true}return false})()`));
   await wait(800);
   await ob.close();
@@ -317,10 +401,18 @@ try{
   await setup(o);await click(o,CAL);await wait(600);
   const s=await st(o);
   check("offline: the app opens on Calendar and the effect runs",await ev(o,`!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0`)&&s&&s.effect==="stars"&&s.dom===1&&s.running,s);
+  for(let k=0;k<30&&!(await ev(o,`!!document.querySelector('${GS}')`));k++)await wait(100);
+  await click(o,GS);await wait(700);
+  const og=await st(o);
+  check("offline: 🪄 opens, with the effect running in its area",await ev(o,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='block'&&document.querySelector('.gs-stage').firstElementChild===document.querySelector('.hfx-canvas')`)&&og.host==="gesture"&&og.effect==="stars"&&og.running&&og.dom===1,og);
+  await click(o,CAL);await wait(300);
   /* The effect's file gone from the kept copy: the app opens all the same. */
   await ev(o,`(async()=>{for(const k of await caches.keys())await (await caches.open(k)).delete('/holiday/fx.js');return true})()`);
   await o.goto(`${B}/`);await wait(2000);
   check("offline, the effect's file missing: the app still opens on Calendar, no effect",await ev(o,`!window.paHoliday&&!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0&&!document.querySelector('.hfx-canvas')`));
+  for(let k=0;k<30&&!(await ev(o,`!!document.querySelector('${GS}')`));k++)await wait(100);
+  await click(o,GS);await wait(700);
+  check("offline, the effect's file missing: 🪄 opens as today (no camera here: its status line says so), no effect",await ev(o,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='block'&&/^camera /.test(document.querySelector('.gs-state').textContent)&&!document.querySelector('.hfx-canvas')&&!document.querySelector('.hfx-greet')`),await ev(o,`[document.querySelectorAll('.gs-tok').length,document.querySelector('.gs-state')?.textContent]`));
  }finally{await ob.close();rmSync(oprof,{recursive:true,force:true})}
 }catch(e){bad++;console.log("FAIL","threw",String(e&&e.stack||e).slice(0,600))}
 finally{if(b)await b.close();rmSync(prof,{recursive:true,force:true})}

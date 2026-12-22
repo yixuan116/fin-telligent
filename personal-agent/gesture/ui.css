@@ -50,3 +50,7 @@ body.gesture-open .ticker{display:block!important;height:0;visibility:hidden}
 /* The line among the animals: the A&Y serif italic, muted, on one line. */
 .gs-tok.gs-line{width:auto;height:auto;border:0;border-radius:0;overflow:visible;white-space:nowrap;background:none;
   font:italic 500 var(--gs-line,18px)/1.2 var(--fd,"Cormorant Garamond"),serif;color:var(--soft);opacity:var(--gs-line-op,.85)}
+/* The holiday effect (holiday/fx.js) at the very back of the stage: it
+   dims with the animals while one is shown, and comes back with them. */
+.gs-stage>.hfx-canvas,.gs-stage>.hfx-greet{transition:opacity .4s ease}
+.gs-stage:has(>.gs-drift.dim)>.hfx-canvas,.gs-stage:has(>.gs-drift.dim)>.hfx-greet{opacity:var(--gs-fx-dim,.2)!important}

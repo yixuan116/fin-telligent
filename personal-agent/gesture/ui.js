@@ -104,6 +104,8 @@ function layout() {
   const w = fit(big, 1, 1, W, H);
   big.style.fontSize = Math.round(w * LAYOUT.emojiShare) + "px";
   big.style.setProperty("--gs-sway-px", (LAYOUT.swayPx * w) / tokSize() + "px");
+  /* The preview may have changed size: the holiday greeting checks it is still clear. */
+  if (window.paHoliday) window.paHoliday.sync();
 }
 /* As large as the margins allow, centred; into the preview's corner?
    Shrunk about the centre until it clears the preview's left edge or its
@@ -245,6 +247,17 @@ function goBack(g) {
 
 let allowed = false, on = false;
 const shown = () => allowed && on;
+
+/* ---- the holiday effect: Calendar's, from holiday/fx.js, on the same
+   dates. Its canvas goes first in the stage, behind the drift, the image
+   and the preview; its greeting at the top centre, clear of the preview
+   and the status line. Half Calendar's stars, confetti and dust, at most
+   30 frames a second, so the hands come first; it dims with the animals
+   (ui.css). If the file never loads, this is all there is of it. */
+const HOLIDAY = { name: "gesture", area: main, layer: $(".gs-stage", main), scale: 0.5, fps: 30, greet: "top",
+  open: () => shown() && main.getClientRects().length > 0, avoid: () => [corner] };
+main.style.setProperty("--gs-fx-dim", LAYOUT.dimOpacity);
+try { if (window.paHoliday && window.paHoliday.host) window.paHoliday.host(HOLIDAY); else (window.paHolidayHosts = window.paHolidayHosts || []).push(HOLIDAY); } catch {}
 
 /* ---- the tab ----
    Last on screen. Train of Thought keeps itself last in the bar's DOM, so

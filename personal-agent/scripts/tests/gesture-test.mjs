@@ -13,7 +13,10 @@
    The squid (wriggling fingers) and the octopus (fingers up, held still a
    full second) are one-hand gestures, either hand, never with two hands
    in view, shown as their system emoji. A pose gesture beside it still holds 500ms, as in Step 83,
-   and neither fires on the other's frames. No camera and
+   and neither fires on the other's frames. With Calendar's holiday effect
+   on 🪄 (holiday/fx.js): behind everything, dimmed with the animals, each
+   animal still only on its own frames, detection as fast as without it.
+   No camera and
    no CDN: getUserMedia gives a canvas stream, and window.__gestureLoader
    stands in for HandLandmarker and FaceDetector. */
 import { launch } from "../cdp.mjs";
@@ -365,6 +368,77 @@ try{
   const models=await ev(p,`performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\\.(task|tflite)$/.test(u))`);
   check("only the hand model is loaded, no face model, for a library of motions",models.length===1&&/hand_landmarker/.test(models[0]),models);
   await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ }
+
+ // ---- the holiday effect on 🪄 (holiday/fx.js, Calendar's own): behind
+ // everything, dimmed with the animals, never in the hands' way ----
+ {
+  const FAKE=iso=>`(()=>{const R=window.__RealDate||Date;window.__RealDate=R;const off=new R(${JSON.stringify(iso)}).getTime()-R.now();class F extends R{constructor(...a){a.length?super(...a):super(R.now()+off)}static now(){return R.now()+off}}window.Date=F;return true})()`;
+  const hs=()=>ev(p,`window.paHoliday?{...paHoliday.state(),dom:document.querySelectorAll('.hfx-canvas').length,greets:document.querySelectorAll('.hfx-greet').length}:null`);
+  const leave=async()=>{await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300)};
+  /* Detection calls a second, with the four animals drifting, no hands. */
+  const rate=async()=>{await ev(p,`__frame='none';true`);await wait(800);const a=await ev(p,`[__ts.length,performance.now()]`);await wait(4000);const z=await ev(p,`[__ts.length,performance.now()]`);return (z[0]-a[0])/((z[1]-a[1])/1000)};
+  await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,FAKE("2027-07-15T12:00:00"));
+  await p.clickOn('[data-gesture]');await wait(900);
+  let h=await hs();
+  check("🪄 on a day with no effect: no canvas, no greeting",h&&h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
+  const r0=await rate();
+  await leave();
+  await p.goto(`${B}/?fx=christmas`);await wait(1800);await ev(p,STUBS);
+  await p.clickOn('[data-gesture]');await wait(900);
+  h=await hs();
+  check("🪄 ?fx=christmas: the effect runs on 🪄, its greeting at the top",h.host==="gesture"&&h.effect==="christmas"&&h.running&&h.dom===1&&h.greets===1&&h.greeting==="Merry Christmas, A&Y",h);
+  const r1=await rate();
+  console.log(`detection frame rate on 🪄, 1440px: ${r0.toFixed(1)}/s without the effect, ${r1.toFixed(1)}/s with it`);
+  check("the detection frame rate with the effect is within 10% of the rate without it",r0>10&&Math.abs(r1-r0)<=0.1*r0,{without:r0,with:r1});
+  h=await hs();
+  check("🪄: the effect draws at most 30 frames a second",h.fps===30&&h.frames/h.t<=31.5&&h.frames/h.t>=15,{fps:h.frames/h.t});
+  const order=await ev(p,`(()=>{const s=document.querySelector('.gs-stage'),k=[...s.children],i=c=>k.findIndex(e=>e.matches(c));const cv=document.querySelector('.hfx-canvas'),cs=getComputedStyle(cv);
+   return {canvas:i('.hfx-canvas'),greet:i('.hfx-greet'),drift:i('.gs-drift'),img:i('.gs-img'),big:i('.gs-big'),inStage:cv.parentNode===s,cornerOut:!s.contains(document.querySelector('.gs-corner')),pe:cs.pointerEvents,gpe:getComputedStyle(document.querySelector('.hfx-greet')).pointerEvents,z:cs.zIndex,gz:getComputedStyle(document.querySelector('.hfx-greet')).zIndex}})()`);
+  check("🪄: the effect is first in the stage, behind the drifting animals and line, the image and the emoji, with the preview and status line above the stage; pointer-events none",order.inStage&&order.canvas===0&&order.greet===1&&order.drift>order.greet&&order.img>order.drift&&order.big>order.drift&&order.cornerOut&&order.pe==="none"&&order.gpe==="none"&&order.z==="auto"&&order.gz==="auto",order);
+  const op=()=>ev(p,`[+getComputedStyle(document.querySelector('.hfx-canvas')).opacity,+getComputedStyle(document.querySelector('.hfx-greet')).opacity]`);
+  await p.shot(SHOTS+"/gesture-holiday-1440-waiting.png");
+  /* Each animal's own frames, with the effect running: only its own animal. */
+  const ALL=["🦝","🐱","🦑","🐙"];
+  for(const [k,emoji] of [["motion","🦝"],["cat","🐱"],["squid","🦑"],["octopus","🐙"]]){
+   await ev(p,`__everOn=false;__seen.clear();__frame='${k}';true`);
+   let on=false;for(let i=0;i<40&&!on;i++){await wait(100);on=await ev(p,`!!document.querySelector('.gs-img.on,.gs-big.on')`)}
+   await wait(700);
+   const seen=await ev(p,`[...__seen]`),o=await op(),s=await hs();
+   check(`with the effect running, ${emoji}'s frames trigger ${emoji} only`,on&&seen.includes(emoji+" detected")&&!ALL.filter(x=>x!==emoji).some(x=>seen.includes(x+" detected")),seen);
+   check(`${emoji} shown: the effect dims to 20% with the animals, and keeps running`,Math.abs(o[0]-0.2)<0.02&&Math.abs(o[1]-0.2)<0.02&&s.running&&s.dom===1,{o,s});
+   if(k==="motion")await p.shot(SHOTS+"/gesture-holiday-1440-triggered.png");
+   await ev(p,`__frame='none';true`);
+   for(let i=0;i<40&&(await ev(p,`!!document.querySelector('.gs-img.on,.gs-big.on')`));i++)await wait(100);
+   await wait(600);
+   const back=await op();
+   check(`${emoji} faded out: the effect is back to full`,back[0]===1&&back[1]>0.9,back);
+  }
+  /* The greeting at the top centre, clear of the preview and the status line. */
+  for(const [W,H] of [[1440,900],[390,844]]){
+   if(W===390){await leave();await p.emulate({width:390,height:844});await p.clickOn('[data-gesture]');await wait(900)}
+   const g=await ev(p,`(()=>{const R=e=>{const r=e.getBoundingClientRect();return {left:r.left,top:r.top,right:r.right,bottom:r.bottom,width:r.width}};const m=R(document.querySelector('#gs-canvas')),gr=R(document.querySelector('.hfx-greet')),c=R(document.querySelector('.gs-cam')),s=R(document.querySelector('.gs-status')),cv=R(document.querySelector('.hfx-canvas'));const e=document.querySelector('.hfx-greet'),cs=getComputedStyle(e);
+    return {m,gr,c,s,cv,font:cs.fontFamily,italic:cs.fontStyle,color:cs.color,vis:cs.visibility,top:R(document.querySelector('header.top')),dock:R(document.querySelector('#dock'))}})()`);
+   const ov=(a,b)=>a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom;
+   check(`${W}px 🪄: the greeting one line at the top centre, the A&Y serif italic in muted gold, over neither the preview nor the status line`,g.vis==="visible"&&Math.abs((g.gr.left+g.gr.right)/2-(g.m.left+g.m.right)/2)<=1.5&&g.gr.top-g.m.top>=8&&g.gr.top-g.m.top<=24&&g.gr.bottom-g.gr.top<32&&/Cormorant/.test(g.font)&&g.italic==="italic"&&!ov(g.gr,g.c)&&!ov(g.gr,g.s),g);
+   check(`${W}px 🪄: the canvas is the 🪄 area's box, over neither the tab bar nor the dock`,Math.abs(g.cv.left-g.m.left)<1&&Math.abs(g.cv.top-g.m.top)<1&&Math.abs(g.cv.right-g.m.right)<1&&g.cv.bottom<=g.m.bottom+1&&!ov(g.cv,g.top)&&!ov(g.cv,g.dock),g);
+   if(W===390){
+    await p.shot(SHOTS+"/gesture-holiday-390-waiting.png");
+    await ev(p,`__frame='motion';true`);for(let i=0;i<30&&!(await ev(p,`!!document.querySelector('.gs-img.on')`));i++)await wait(100);await wait(700);
+    const o=await op();
+    check("390px 🪄: 🦝 shown, the effect dimmed to 20%",Math.abs(o[0]-0.2)<0.02,o);
+    await p.shot(SHOTS+"/gesture-holiday-390-triggered.png");
+    await ev(p,`__frame='none';true`);await wait(2400);
+   }
+  }
+  await leave();
+  h=await hs();
+  check("leaving 🪄 for Calendar: nothing of the effect left in 🪄's stage; Calendar's own, one canvas, takes over",h.host==="calendar"&&h.dom===1&&h.greets<=1&&await ev(p,`!document.querySelector('.gs-stage .hfx-canvas,.gs-stage .hfx-greet')`),h);
+  await p.clickOn('#tabs [data-id="launch"]');await wait(400);h=await hs();
+  check("then on Launch: no canvas, no greeting, the loop stopped",h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
+  check("no page errors with the effect",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
+  await p.emulate({width:1300,height:950,dpr:1,mobile:false});
  }
 
  // ---- Alex ----
