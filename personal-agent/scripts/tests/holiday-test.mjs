@@ -33,6 +33,8 @@ let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,
 const NO_NET=["--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=<-loopback>"];
 
 const CAL='#tabs [data-id="cal"]';
+/* Aurora: the stars' five, and the four the shooting stars take in turn. */
+const AUR=["#D9829B","#7CB8FF","#B79CFF","#6FD3A8","#FF9F94"],SEQ=["#B79CFF","#7CB8FF","#D9829B","#6FD3A8"];
 const OTHERS=[["Launch",'#tabs [data-id="launch"]'],["Home Base",'#tabs [data-id="c1795812602618608"]'],["Targets","#tabs [data-targets]"],["Sweet Spot","#tabs [data-pipe]"],["Train of Thought","#tabs [data-thought]"],["🪄","#tabs [data-gesture]"]];
 const st=p=>ev(p,`window.paHoliday?{...paHoliday.state(),dom:document.querySelectorAll('.hfx-canvas').length,greets:document.querySelectorAll('.hfx-greet').length}:null`);
 /* A Date that starts at iso (local time) and runs on from there. */
@@ -128,6 +130,7 @@ try{
     let q=await st(p);for(let k=0;k<60&&!q.shooting;k++){await wait(80);q=await st(p)}
     await wait(800);q=await st(p);
     check(`${w}px ${fx}: a shooting star in view, sparkles behind it, for the screenshot`,q.shooting&&q.sparkles>5,q);
+    check(`${w}px ${fx}: the sky in aurora only: stars in the five, the shooting star one of the four, sparkles a mix of the four`,q.starColors.every(c=>AUR.includes(c))&&(phone||q.starColors.length===5)&&SEQ.includes(q.shotColor)&&q.sparkleColors.every(c=>SEQ.includes(c)),{stars:q.starColors,shot:q.shotColor,sparkles:q.sparkleColors});
    }else await wait(fx==="newyear"?700:900);
    await p.shot(`${SHOTS}/holiday-${fx}-${w}.png`);
    if(fx==="birthday"){const s3=await st(p);check(`${w}px birthday: confetti and its one burst`,s3.confetti>0&&s3.bursts===1,s3)}
@@ -201,6 +204,17 @@ try{
   check("stars and christmas: the same sky (count, canvas, loop); only christmas has a greeting",keys.every(k=>a[k]===c[k])&&a.greeting===""&&c.greeting==="Merry Christmas, A&Y"&&a.greets===0&&c.greets===1,{a,c});
  }
  /* New Year and the birthday: the very config that shipped before stars. */
+ /* Colours: aurora for stars and christmas, no gold anywhere in them;
+    New Year's and the birthday's palettes as they were. */
+ {
+  const lk=await ev(p,`paHoliday.look('stars')`);
+  const hexes=[...new Set(JSON.stringify(lk).match(/#[0-9A-Fa-f]{6}/g))];
+  check("stars and christmas: every colour in their config is aurora, no gold or champagne left",hexes.every(x=>AUR.includes(x.toUpperCase()))&&!hexes.some(x=>["#C9A24B","#E0B84F","#D9BC78","#A9B1BC"].includes(x.toUpperCase())),hexes);
+  check("twinkling stars: the five colours in equal shares",JSON.stringify(lk.colors)===JSON.stringify(AUR.map(c=>[c,0.2])),lk.colors);
+  check("shooting stars take turns: violet, sky, rose, mint; their sparkles mix the same four",JSON.stringify(lk.shooting.colors)===JSON.stringify(SEQ)&&JSON.stringify(lk.shooting.sparkle.colors)===JSON.stringify(SEQ),lk.shooting);
+  const pal=await ev(p,`paHoliday.palettes()`);
+  check("New Year and birthday palettes unchanged",JSON.stringify(pal)===JSON.stringify({light:{gold:"#b48d3c",champagne:"#c6a86c",pearl:"#e9e3d6",silver:"#8f99a6",dust:"#b8954a"},dark:{gold:"#d9b968",champagne:"#e8d6a8",pearl:"#f4efe6",silver:"#c8ccd2",dust:"#dcc184"}}),pal);
+ }
  const OLD={newyear:{burstEvery:[4000,6000],firstBurst:900,window:30000,top:[0.08,0.36],particles:[46,62],speed:[70,145],drag:1.6,gravity:22,life:[1.6,2.4],trail:0.09,width:1.2,alpha:0.8,dust:{phone:22,desktop:44,radius:[0.7,1.6],fall:[3,9],alpha:[0.2,0.5],twinkle:[2,4],fadeIn:3}},
   birthday:{phone:34,desktop:66,size:[[3.5,6.5],[1.6,3]],fall:[11,24],sway:[8,20],swayPeriod:[5,10],spin:[0.4,1.4],flip:[0.3,0.9],alpha:[0.45,0.8],burst:{at:400,particles:70,speed:[50,120],drag:1.3,gravity:10,life:[1.8,2.8],alpha:0.7,top:0.22}}};
  for(const fx of ["newyear","birthday"])check(`${fx}: its config is unchanged`,JSON.stringify(await ev(p,`paHoliday.look('${fx}')`))===JSON.stringify(OLD[fx]),await ev(p,`paHoliday.look('${fx}')`));
@@ -223,6 +237,7 @@ try{
   const inside=f.every(q=>q.box.top>=0&&q.box.left>=0&&q.box.right<=q.w&&q.box.bottom<=q.h&&Math.abs(q.w-s.w)<2);
   check(`${w}px: the first eight shooting stars fly all eight directions`,f.length===8&&new Set(f.map(q=>q.dir)).size===8,f.map(q=>q.dir));
   check(`${w}px: every one an arc whose top, and all the rest, stays inside the Calendar area`,f.length===8&&curved&&inside,f.map(q=>({d:q.dir,box:q.box,w:q.w,h:q.h})));
+  check(`${w}px: shooting stars in a row take the four colours in order, then again`,s.flown.slice(0,8).every((q,i)=>q.color===SEQ[i%4]),s.flown.slice(0,8).map(q=>q.color));
   check(`${w}px: the ninth starts a new round, not the same as the eighth`,s.flown.length>=9&&s.flown[8].dir!==s.flown[7].dir,s.flown.map(q=>q.dir));
   if(phone)await p.emulate({width:1440,height:900,dpr:1,mobile:false});
  }

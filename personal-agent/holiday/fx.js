@@ -52,13 +52,15 @@ const FX = {
     largePeak: 0.6,             //   and peaks only this bright, so a number under it stays readable
     grow: 0.18,                 // larger by this share at its peak
     drift: 4,                   // px/s, down
-    colors: [["#C9A24B", 0.3], ["#E0B84F", 0.3], ["#D9BC78", 0.2], ["#A9B1BC", 0.2]],
+    /* Aurora colours, equal shares: rose, sky, violet, mint, coral. */
+    colors: [["#D9829B", 0.2], ["#7CB8FF", 0.2], ["#B79CFF", 0.2], ["#6FD3A8", 0.2], ["#FF9F94", 0.2]],
     shooting: {
       first: 1000,              // ms after Calendar opens
       every: [2000, 3500],      // ms from one to the next
       fly: 1.8,                 // s across the area
       radius: 8,
-      color: "#E0B84F", tailColor: "#C9A24B", glow: "#D9BC78",
+      /* One colour each, star, tail and glow together, taking turns. */
+      colors: ["#B79CFF", "#7CB8FF", "#D9829B", "#6FD3A8"],
       alpha: 0.95,
       tail: 0.3,                // share of the path the tail covers, fading out
       tailWidth: 2.2, tailSteps: 20,
@@ -67,7 +69,7 @@ const FX = {
       bend: [0.16, 0.26],       // the arc's control point off the chord, as a share of its length
       minBend: 0.08,            // never flatter than this: always an arc
       margin: 10,               // px: the whole arc, its top above all, stays this far inside
-      sparkle: { every: 0.035, life: 1.6, radius: [1, 2.2], fall: [10, 26], spread: 5, alpha: 0.8, color: "#D9BC78" }
+      sparkle: { every: 0.035, life: 1.6, radius: [1, 2.2], fall: [10, 26], spread: 5, alpha: 0.8, colors: ["#B79CFF", "#7CB8FF", "#D9829B", "#6FD3A8"] }
     }
   },
   newyear: {
@@ -374,8 +376,8 @@ function drawStars(dt) {
   }
   /* A shooting star, now and then. */
   if (!shot && t * 1000 >= nextShot) {
-    shot = planShot(nextDir(), W, H); shot.age = 0; shot.emit = 0;
-    shots++; flown.push({ dir: shot.dir, p0: shot.p0, p1: shot.p1, p2: shot.p2, bend: shot.bend, box: shot.box, w: W, h: H });
+    shot = planShot(nextDir(), W, H); shot.age = 0; shot.emit = 0; shot.color = o.colors[shots % o.colors.length];
+    shots++; flown.push({ dir: shot.dir, p0: shot.p0, p1: shot.p1, p2: shot.p2, bend: shot.bend, box: shot.box, w: W, h: H, color: shot.color });
     if (flown.length > 16) flown.shift();
     nextShot += rnd(o.every);
   }
@@ -385,7 +387,7 @@ function drawStars(dt) {
     const fade = Math.min(1, u / o.edgeFade, (1 - u) / o.edgeFade);
     /* The tail follows the curve back, thinning and fading. */
     const from = Math.max(0, u - o.tail), n = o.tailSteps;
-    ctx.lineCap = "round"; ctx.strokeStyle = o.tailColor;
+    ctx.lineCap = "round"; ctx.strokeStyle = shot.color;
     for (let k = 0; k < n; k++) {
       const v0 = from + ((u - from) * k) / n, v1 = from + ((u - from) * (k + 1)) / n, q = (k + 1) / n;
       const A = at(v0), B = at(v1);
@@ -395,26 +397,26 @@ function drawStars(dt) {
     }
     const h = at(u);
     ctx.globalAlpha = o.alpha * fade * 0.35;
-    ctx.drawImage(softDot(o.glow), h[0] - o.radius * 1.6, h[1] - o.radius * 1.6, o.radius * 3.2, o.radius * 3.2);
+    ctx.drawImage(softDot(shot.color), h[0] - o.radius * 1.6, h[1] - o.radius * 1.6, o.radius * 3.2, o.radius * 3.2);
     ctx.globalAlpha = o.alpha * fade;
-    ctx.fillStyle = o.color;
+    ctx.fillStyle = shot.color;
     starPath(h[0], h[1], o.radius); ctx.fill();
-    /* Champagne sparkles left behind, falling. */
+    /* Sparkles left behind, falling, in a mix of the four. */
     const sp = o.sparkle;
     shot.emit += dt;
     while (shot.emit >= sp.every && u < 1) {
       shot.emit -= sp.every;
-      trail.push({ x: h[0] + (Math.random() - 0.5) * 2 * sp.spread, y: h[1] + (Math.random() - 0.5) * 2 * sp.spread, v: rnd(sp.fall), r: rnd(sp.radius), age: 0 });
+      trail.push({ x: h[0] + (Math.random() - 0.5) * 2 * sp.spread, y: h[1] + (Math.random() - 0.5) * 2 * sp.spread, v: rnd(sp.fall), r: rnd(sp.radius), age: 0, c: sp.colors[Math.floor(Math.random() * sp.colors.length)] });
     }
     if (u >= 1) shot = null;
   }
   const keep = [], sp = o.sparkle;
-  ctx.fillStyle = sp.color;
   for (const p of trail) {
     p.age += dt;
     if (p.age >= sp.life) continue;
     p.y += p.v * dt;
     ctx.globalAlpha = sp.alpha * (1 - p.age / sp.life);
+    ctx.fillStyle = p.c;
     starPath(p.x, p.y, p.r); ctx.fill();
     keep.push(p);
   }
@@ -615,10 +617,13 @@ window.paHoliday = {
   state: () => ({ effect, running: !!raf, canvas: !!cv && cv.isConnected, greeting: greet && greet.isConnected ? greet.textContent : "",
     t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
     stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
-    shots, shooting: !!shot, sparkles: trail.length, flown: flown.slice(), w: W, h: H }),
+    shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
+    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H }),
   /* Which look an effect draws: stars and christmas share one. */
   look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : fx === "birthday" ? FX.birthday : null),
-  planShot: (dir, w, h) => planShot(dir, w, h)
+  planShot: (dir, w, h) => planShot(dir, w, h),
+  /* The light and dark palettes New Year and the birthday draw from. */
+  palettes: () => ({ light: FX.light, dark: FX.dark })
 };
 
 } catch (e) {
