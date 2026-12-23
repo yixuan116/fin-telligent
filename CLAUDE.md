@@ -42,3 +42,11 @@ change must:
 3. after deploying, verify the row counts against the backup and report them.
 
 Delete user data only when the user explicitly asks for a specific item.
+
+## Calendar looks (personal-agent)
+
+Each month's look in `personal-agent/holiday/` is kept for good: the month
+table at the top of `holiday/fx.js` names it, and a new look is its own file in
+`holiday/looks/<name>.js` plus one line in that table. A look that has shipped
+is never edited, renamed or removed when a new one is made; a variation is a
+new file under a new name.

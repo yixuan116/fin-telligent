@@ -379,10 +379,10 @@ try{
   /* Detection calls a second, with the four animals drifting, no hands. */
   const rate=async()=>{await ev(p,`__frame='none';true`);await wait(800);const a=await ev(p,`[__ts.length,performance.now()]`);await wait(4000);const z=await ev(p,`[__ts.length,performance.now()]`);return (z[0]-a[0])/((z[1]-a[1])/1000)};
   await p.emulate({width:1440,height:900,dpr:1,mobile:false});
-  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,FAKE("2027-07-15T12:00:00"));
+  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,FAKE("2026-07-15T12:00:00"));
   await p.clickOn('[data-gesture]');await wait(900);
   let h=await hs();
-  check("🪄 on a day with no effect: no canvas, no greeting",h&&h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
+  check("🪄 on a day with no effect (Jul 15, 2026, before the first month look): no canvas, no greeting",h&&h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
   const r0=await rate();
   await leave();
   await p.goto(`${B}/?fx=christmas`);await wait(1800);await ev(p,STUBS);

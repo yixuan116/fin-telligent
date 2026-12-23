@@ -2,10 +2,22 @@
    faked: a Date that runs from a chosen moment, set in the page and then
    Calendar opened again, the way the effect reads the date.
 
-   - every range's first and last day gives its effect; Nov 30, Jan 6,
-     Jan 15, Jan 17, Mar 27 and Mar 29 give nothing; Mar 28 is Alex's
-     birthday, the same effect as Jan 16 with its own name, no canvas and no greeting; the pure
-     function agrees for every day of a leap year; midnight turns it over
+   - the month on screen decides (each month its own look, MONTH_LOOKS):
+     every special day's first and last day gives its effect; from Dec 2026
+     every other day shows stars (Jan 6, Jan 15, Mar 27 too), before it
+     nothing (Nov 30, Jul 15, 2026); Mar 28 is Alex's birthday, the same
+     effect as Jan 16 with its own name; the pure function agrees for every
+     day of 2026 and of a leap year; midnight turns it over
+   - with the date faked to Feb 10, 2027 and Mar 5, 2028: paged to Dec 2026,
+     stars and the gold star, whose tap winds the tree and folds it; Nov
+     2026 nothing; Jan 2027 stars; paging within one look never restarts it,
+     to another look it fades; a test-only line for Dec 2027 (its own file
+     in holiday/looks/) shows there and leaves Dec 2026 as it is; Dec 24,
+     2026 Christmas in December, stars in January; Jan 16, 2027 the
+     birthday in January, stars in Dec 2026; Week and Day views follow the
+     open day across a month's edge, Year view today's month; the stars'
+     config and drawing code are the very ones that shipped; a day cell
+     opens and saves; screenshots of Dec 2026 seen from Feb 2027
    - Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027
    - ?fx= previews at 1440px and 390px on Calendar and on 🪄, on none of
      the other five pages; anything else is ignored and nothing is stored
@@ -14,7 +26,7 @@
      the top centre clear of the preview; eight shooting stars in a row fly
      all eight directions on arcs; a date with no effect shows nothing;
      switching between Calendar and 🪄 leaves one effect running; leaving
-     🪄 removes it; reduced motion and offline as on Calendar (the
+     🪄 removes it; 🪄 takes today's month; reduced motion and offline as on Calendar (the
      animals, the dimming and the detection rate: gesture-test)
    - christmas: one ribbon tree on Dec 24 and 25 only, on its own canvas in
      Calendar's header (pointer-events none, aria-hidden): at 1440, 1100 and
@@ -24,12 +36,12 @@
      removes, doubles nor replays it; it draws above the sky; on 🪄 it sits
      beside the greeting, clear of it, the preview and the status line;
      nothing of the old tree of stars is left
-   - the small gold star (Dec 1–25, Calendar's header): on Dec 22 alone, no
+   - the small gold star (Dec 2026 on any date, other Decembers Dec 1–25, Calendar's header): on Dec 22 alone, no
      tree, no greeting; a tap plays Christmas, the star stays put (within
      2 px of the tree's top star) and grows into it, one gold star only; a
      second tap folds it back; quick taps never leave a half-drawn tree; a
      reload is the normal day; on Dec 24 a tap folds the tree; none on Nov
-     30 or Dec 26; at 1440 and 390, in all four views, its tap area covers
+     30, 2026 or Dec 26, 2027, there on Dec 26, 2026 and Dec 10, 2027; at 1440 and 390, in all four views, its tap area covers
      no word or control; Enter works it; 🪄 shows Christmas while it is on;
      reduced motion: no glow, the still tree at once
    - its label "Tap the star ✨": still, right beside it, part of the
@@ -52,11 +64,12 @@
 
    Screenshots go to HOLIDAY_SHOTS when it is set (to be kept), else .run/. */
 import { launch } from "../cdp.mjs";
-import { rmSync, mkdirSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799";
 const SHOTS=process.env.HOLIDAY_SHOTS||SP;mkdirSync(SHOTS,{recursive:true});
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<200;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
+const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})().catch(x=>{window.__r=JSON.stringify({__evErr:String(x&&x.stack||x)})})`);for(let i=0;i<200;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string'){const o=JSON.parse(v);if(o&&typeof o==='object'&&o.__evErr)throw new Error('page threw: '+o.__evErr.slice(0,300)+' in: '+e.slice(0,80));return o}await wait(50)}throw new Error('no result: '+e.slice(0,80))};
 let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
 const NO_NET=["--proxy-server=http://127.0.0.1:9","--proxy-bypass-list=<-loopback>"];
 
@@ -76,8 +89,29 @@ const fake=(p,iso)=>ev(p,`(()=>{const R=window.__RealDate||Date;window.__RealDat
  class F extends R{constructor(...a){a.length?super(...a):super(R.now()+off)}static now(){return R.now()+off}}window.Date=F;return new Date().toString()})()`);
 const realDate=p=>ev(p,`(()=>{if(window.__RealDate)window.Date=window.__RealDate;return true})()`);
 const click=async(p,sel)=>{await p.eval(`document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({block:'nearest',inline:'nearest'});true`);await wait(60);return p.clickOn(sel)};
-/* Leave Calendar for Launch, and come back: Calendar opens, the date is read. */
-const reopen=async p=>{await click(p,OTHERS[0][1]);await wait(250);await click(p,CAL);await wait(400)};
+/* The page's calendar script sits in a block, so its state is out of a
+   test's reach: Calendar is moved with its own controls. The month Month
+   view shows, from its title ("December 2026"), as "YYYY-MM". */
+const MK_JS=`(()=>{const t=(document.querySelector('#canvas .mhead h1')||{}).textContent||'',m=t.match(/^([A-Za-z]+)\\s+(\\d{4})$/);if(!m)return null;return m[2]+'-'+String(new Date(m[1]+' 1, 2000').getMonth()+1).padStart(2,'0')})()`;
+const shownMk=p=>ev(p,MK_JS);
+const curView=p=>ev(p,`['month','week','day','year'].find(v=>document.querySelector('[data-vw='+v+']')?.getAttribute('aria-pressed')==='true')||'month'`);
+/* Calendar at the faked today, as the page opens on that date: its month,
+   its open day and its year, in the view it was in. */
+const toToday=async p=>{
+ await click(p,CAL);await wait(150);
+ const mode=await curView(p);
+ if(mode!=='month')await view(p,'month');
+ await ev(p,`(()=>{const d=new Date(),want=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');
+  for(let i=0;i<240;i++){const cur=${MK_JS};if(!cur||cur===want)break;document.querySelector('[data-nav="'+(cur<want?1:-1)+'"]').click()}
+  const k=want+'-'+String(d.getDate()).padStart(2,'0'),c=document.querySelector('#canvas [data-day="'+k+'"]');if(c)c.click();
+  document.querySelector('#canvas [data-act=shut]')?.click();return true})()`);
+ if(mode!=='month')await view(p,mode);
+ if(mode==='year')await ev(p,`(()=>{const y=new Date().getFullYear();for(let i=0;i<40;i++){const t=+((document.querySelector('#canvas .mhead h1')||{}).textContent||0);if(!t||t===y)break;document.querySelector('[data-ynav="'+(t<y?1:-1)+'"]').click()}return true})()`);
+};
+/* Leave Calendar for Launch, and come back: Calendar opens on today, the date is read. */
+const reopen=async p=>{await toToday(p);await click(p,OTHERS[0][1]);await wait(250);await click(p,CAL);await wait(400)};
+/* Month view's arrows, one month at a time, to the month mk ("YYYY-MM"); then the fade's time. */
+const goMonth=async(p,mk,settle=650)=>{for(let i=0;i<40;i++){const cur=await shownMk(p);if(!cur||cur===mk)break;await click(p,`[data-nav="${cur<mk?1:-1}"]`);await wait(60)}await wait(settle);return shownMk(p)};
 const setup=async p=>{
  await ev(p,`window.__errs=window.__errs||[];if(!window.__errOn){window.__errOn=1;addEventListener('error',e=>__errs.push(e.message||String(e)));addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)))};
   /* 🪄 asks for the camera: here there is none. */
@@ -103,7 +137,7 @@ const inBox=(a,b)=>!!a&&!!b&&a.left>=b.left-0.5&&a.top>=b.top-0.5&&a.right<=b.ri
 /* Lit pixels of the sky canvas within the star's clear zone (its circle and the label's box): a few samples. */
 const zoneLit=p=>ev(p,`(async()=>{const out=[];for(let i=0;i<6;i++){await new Promise(r=>setTimeout(r,150));const z=paHoliday.state().star?.zone,c=document.querySelector('.hfx-canvas');if(!z||!c){out.push(-1);continue}
  const k=c.width/c.getBoundingClientRect().width,g=c.getContext('2d'),x0=Math.max(0,Math.floor((Math.min(z.x-z.r,z.left))*k)),y0=Math.max(0,Math.floor((Math.min(z.y-z.r,z.top))*k)),x1=Math.min(c.width,Math.ceil(Math.max(z.x+z.r,z.right)*k)),y1=Math.min(c.height,Math.ceil(Math.max(z.y+z.r,z.bottom)*k));
- const d=g.getImageData(x0,y0,x1-x0,y1-y0).data;let n=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const X=x/k,Y=y/k;if(Math.hypot(X-z.x,Y-z.y)>z.r&&!(X>=z.left&&X<=z.right&&Y>=z.top&&Y<=z.bottom))continue;if(d[((y-y0)*(x1-x0)+(x-x0))*4+3]>0)n++}out.push(n)}return out})()`);
+ const d=g.getImageData(x0,y0,x1-x0,y1-y0).data;let n=0,deep=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const X=(x+0.5)/k,Y=(y+0.5)/k,dc=z.r-Math.hypot(X-z.x,Y-z.y),dr=Math.min(X-z.left,z.right-X,Y-z.top,z.bottom-Y),depth=Math.max(dc,dr);if(depth<=0)continue;if(d[((y-y0)*(x1-x0)+(x-x0))*4+3]>0){n++;if(depth>2)deep++}}out.push({n,deep})}return out})()`);
 const near=(a,b,d=2)=>!!a&&!!b&&Math.abs(a.x-b.x)<=d&&Math.abs(a.y-b.y)<=d;
 const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
 
@@ -117,16 +151,24 @@ try{
 
  /* ---- the pure function, every day of 2028 (a leap year) ---- */
  const table=await ev(p,`(()=>{const out=[];for(let d=new Date(2028,0,1);d.getFullYear()===2028;d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1))out.push([d.getMonth()+1,d.getDate(),paHoliday.effectFor(d)]);return out})()`);
- const expect=(m,d)=>m===12?(d===24||d===25?"christmas":d===31?"newyear":"stars"):m===1?(d===1?"newyear":d>=2&&d<=5?"stars":d===16?"birthday":null):m===3&&d===28?"birthday-alex":null;
- const wrong=table.filter(([m,d,f])=>f!==expect(m,d));
- check("effectFor: every day of 2028 maps to its effect, nothing outside the ranges",table.length===366&&!wrong.length,wrong.slice(0,5));
+ const special=(m,d)=>m===12&&(d===24||d===25)?"christmas":(m===12&&d===31)||(m===1&&d===1)?"newyear":m===1&&d===16?"birthday":m===3&&d===28?"birthday-alex":null;
+ const wrong=table.filter(([m,d,f])=>f!==(special(m,d)||"stars"));
+ check("effectFor: every day of 2028 gives its special day, else stars (a month with no line of its own)",table.length===366&&!wrong.length,wrong.slice(0,5));
+ {const t26=await ev(p,`(()=>{const out=[];for(let d=new Date(2026,0,1);d.getFullYear()===2026;d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1))out.push([d.getMonth()+1,d.getDate(),paHoliday.effectFor(d)]);return out})()`);
+  const w26=t26.filter(([m,d,f])=>f!==(special(m,d)||(m===12?"stars":null)));
+  check("effectFor: every day of 2026: Jan to Nov nothing but the special days, December stars",t26.length===365&&!w26.length,w26.slice(0,5));}
+ check("effectFor with a month on screen: Feb 10, 2027 sees Dec 2026 stars, Nov 2026 nothing, Jan 2027 stars; Dec 24, 2026 in January stars; Jan 16, 2027 in Dec 2026 stars; Dec 24, 2026 in its own month christmas",
+  JSON.stringify(await ev(p,`[paHoliday.effectFor(new Date(2027,1,10),'2026-12'),paHoliday.effectFor(new Date(2027,1,10),'2026-11'),paHoliday.effectFor(new Date(2027,1,10),'2027-01'),paHoliday.effectFor(new Date(2026,11,24),'2027-01'),paHoliday.effectFor(new Date(2027,0,16),'2026-12'),paHoliday.effectFor(new Date(2026,11,24),'2026-12'),paHoliday.effectFor(new Date(2028,2,5),'2026-12')]`))===JSON.stringify(["stars",null,"stars","stars","stars","christmas","stars"]));
+ check("the month table: Dec 2026 and Jan 2027 are stars, any later month with no line stars, any month before Dec 2026 nothing",
+  JSON.stringify(await ev(p,`[paHoliday.months['2026-12'],paHoliday.months['2027-01'],paHoliday.lookFor('2026-12'),paHoliday.lookFor('2027-01'),paHoliday.lookFor('2027-02'),paHoliday.lookFor('2031-08'),paHoliday.lookFor('2026-11'),paHoliday.lookFor('2025-12'),paHoliday.lookFor('nonsense')]`))===JSON.stringify(["stars","stars","stars","stars","stars","stars",null,null,null]));
 
  /* ---- each range's first and last day, and the days just outside ---- */
  const DAYS=[["2026-12-01","stars"],["2026-12-23","stars"],["2026-12-24","christmas","Merry Christmas, A&Y"],["2026-12-25","christmas","Merry Christmas, A&Y"],
   ["2026-12-26","stars"],["2026-12-30","stars"],["2026-12-31","newyear","Happy New Year 2027"],["2027-01-01","newyear","Happy New Year 2027"],
   ["2027-01-02","stars"],["2027-01-05","stars"],["2027-01-16","birthday","Happy Birthday, Yixuan"],
   ["2027-03-28","birthday-alex","Happy Birthday, Alex"],["2028-03-28","birthday-alex","Happy Birthday, Alex"],
-  ["2026-11-30",null],["2027-01-06",null],["2027-01-15",null],["2027-01-17",null],["2027-03-27",null],["2027-03-29",null]];
+  ["2027-01-06","stars"],["2027-01-15","stars"],["2027-01-17","stars"],["2027-03-27","stars"],["2027-03-29","stars"],["2027-07-15","stars"],
+  ["2026-11-30",null],["2026-07-15",null]];
  for(const [day,fx,g] of DAYS){
   await fake(p,day+"T12:00:00");await reopen(p);await wait(150);
   const s=await st(p);
@@ -141,7 +183,7 @@ try{
  const before=(await st(p)).effect;await wait(4500);const after=await st(p);
  check("midnight, Calendar left open: Dec 23 stars turn into Christmas by itself",before==="stars"&&after.effect==="christmas"&&after.greeting==="Merry Christmas, A&Y"&&after.dom===1,[before,after]);
  await fake(p,"2027-01-16T23:59:58");await reopen(p);await wait(3500);
- check("midnight: the birthday ends, its canvas and greeting gone",(await st(p)).effect===null&&(await st(p)).dom===0&&(await st(p)).greets===0,await st(p));
+ check("midnight: the birthday ends, January's stars instead, its greeting gone",(await st(p)).effect==="stars"&&(await st(p)).dom===1&&(await st(p)).greets===0,await st(p));
  /* A sync or a re-render keeps the one greeting and the effect running on. */
  await fake(p,"2026-12-24T10:00:00");await reopen(p);await wait(500);
  const s0=await st(p);
@@ -152,6 +194,155 @@ try{
  check("christmas at 1440: 75 stars, about 60% four-point, a few large",s1.stars===75&&s1.points>=34&&s1.points<=56&&s1.large>=1&&s1.large<=s1.points/2,s1);
  await realDate(p);
 
+ /* ---- the month on screen decides, whatever today is ----
+    In a browser of its own, alongside the rest, so the suite stays inside
+    run.sh's time. */
+ const monthRun=(async()=>{
+  const mprof=SP+"/chrome-prof-holiday-months";rmSync(mprof,{recursive:true,force:true});
+  const mb=await launch(mprof,{size:"1440,900"});
+  try{
+  const p=await mb.page("about:blank");
+  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
+  await p.goto(`${B}/`);await wait(1200);await setup(p);await click(p,CAL);await wait(300);await view(p,"month");
+  const nStar=()=>ev(p,`document.querySelectorAll('.hfx-star').length`);
+  for(const today of ["2027-02-10","2028-03-05"]){
+   await fake(p,today+"T12:00:00");await reopen(p);await view(p,"month");
+   let s=await st(p);
+   check(`${today}: its own month (${today.slice(0,7)}) shows stars, no gold star`,s.effect==="stars"&&s.month===today.slice(0,7)&&s.dom===1&&s.running&&(await nStar())===0,s);
+   /* Paging month by month to Dec 2026, every month stars: one canvas, never restarted. */
+   await ev(p,`document.querySelector('.hfx-canvas').__mark=1;true`);const t0=s.t;
+   const at=await goMonth(p,"2026-12");s=await st(p);
+   check(`${today}, paged back to Dec 2026: stars all the way, the same canvas and clock, never restarted`,at==="2026-12"&&s.effect==="stars"&&s.month==="2026-12"&&s.t>t0+0.3&&s.dom===1&&await ev(p,`document.querySelector('.hfx-canvas').__mark===1`),{at,s,t0});
+   const sv=await starS(p);
+   check(`${today}, Dec 2026 on screen: the small gold star and its label, no greeting, no tree`,!!sv&&!sv.full&&!!sv.tip&&sv.tip.text==="Tap the star ✨"&&s.greeting===""&&s.tree===null&&(await nStar())===1,{sv,g:s.greeting});
+   /* A tap: the ribbon tree with Merry Christmas, A&Y; a second tap folds it. */
+   await p.click(sv.c.x,sv.c.y);await wait(700);
+   let q=await st(p);
+   check(`${today}, Dec 2026, a tap on the star: Christmas, its greeting, the ribbon winding`,q.effect==="christmas"&&q.greeting==="Merry Christmas, A&Y"&&!!q.tree&&q.tree.wound>0&&q.tree.where==="header",{e:q.effect,g:q.greeting,tree:q.tree});
+   for(let k=0;k<60&&!(q.tree&&q.tree.done&&q.star&&q.star.full);k++){await wait(100);q=await st(p)}
+   check(`${today}, Dec 2026: the tree wound up, the star grown into its top star`,!!q.tree&&q.tree.done&&q.star.full&&near(q.star.c,q.star.top),q.star);
+   await p.click(q.star.c.x,q.star.c.y);await wait(1600);q=await st(p);
+   check(`${today}, Dec 2026, tapped again: folded, the stars, the small star back with its label`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&!!q.star&&!q.star.full&&!!q.star.tip,{e:q.effect,star:q.star});
+   /* Nov 2026: a look before the first, so nothing; with a fade on the way out. */
+   await click(p,`[data-nav="-1"]`);
+   const mid=await st(p);await wait(650);q=await st(p);
+   check(`${today}, paged to Nov 2026: the stars fade out, then nothing (no canvas, no star, no greeting)`,mid.fading&&mid.opacity==="0"&&mid.dom===1&&q.effect===null&&q.dom===0&&q.greets===0&&!q.running&&(await nStar())===0&&q.month==="2026-11",{mid:{f:mid.fading,o:mid.opacity,dom:mid.dom},q});
+   /* Back to Dec 2026: the stars fade in. */
+   await click(p,`[data-nav="1"]`);
+   const fin=await ev(p,`(()=>{const c=document.querySelector('.hfx-canvas');return c?{o:+getComputedStyle(c).opacity,tr:c.style.transition}:null})()`);
+   await wait(650);q=await st(p);
+   const after=await ev(p,`(()=>{const c=document.querySelector('.hfx-canvas');return c?{o:+getComputedStyle(c).opacity,inline:c.style.opacity}:null})()`);
+   check(`${today}, back to Dec 2026: the stars fade in, then full, the gold star there`,!!fin&&fin.o<0.95&&/opacity/.test(fin.tr)&&q.effect==="stars"&&q.dom===1&&!!after&&after.o===1&&after.inline===""&&(await nStar())===1,{fin,after,e:q.effect});
+   /* Jan 2027: stars too, its own line in the table; not restarted, no gold star. */
+   const t1=q.t;await goMonth(p,"2027-01");q=await st(p);
+   check(`${today}, Jan 2027: stars, the same sky running on, no gold star`,q.effect==="stars"&&q.month==="2027-01"&&q.t>t1&&q.dom===1&&!q.fading&&(await nStar())===0,q);
+  }
+  /* The stars on Dec 2026 seen from Feb 2027: as they shipped, in count, pieces and timing. */
+  await fake(p,"2027-02-10T12:00:00");await reopen(p);await view(p,"month");await goMonth(p,"2026-11");await click(p,`[data-nav="1"]`);
+  {let q=await st(p);const t0=q.t;for(let k=0;k<50&&!(q.shots>=1);k++){await wait(100);q=await st(p)}
+   check("Dec 2026 from Feb 2027 at 1440: 75 stars, about 60% four-point, a few large, a shooting star within 4 s of the look starting",q.effect==="stars"&&q.stars===75&&q.points>=34&&q.points<=56&&q.large>=1&&q.large<=q.points/2&&q.shots>=1&&q.t-t0<=4.2,q);
+   for(let k=0;k<60&&!q.shooting;k++){await wait(80);q=await st(p)}await wait(800);q=await st(p);
+   check("Dec 2026 from Feb 2027: the aurora colours, the shooting star one of the four in turn, sparkles a mix of the four",q.starColors.every(c=>AUR.includes(c))&&q.starColors.length===5&&SEQ.includes(q.shotColor)&&q.sparkleColors.every(c=>SEQ.includes(c)),{s:q.starColors,c:q.shotColor,k:q.sparkleColors});}
+  const OLDSTARS='{"phone":42,"desktop":75,"pointShare":0.6,"pointRadius":[3,12],"sizeSkew":2.6,"waist":0.12,"dotRadius":[0.8,1.6],"life":[2.5,5],"gap":[0.2,1.2],"peak":0.9,"largeFrom":8,"largePeak":0.6,"grow":0.18,"drift":4,"colors":[["#D9829B",0.2],["#7CB8FF",0.2],["#B79CFF",0.2],["#6FD3A8",0.2],["#FF9F94",0.2]],"shooting":{"first":1000,"every":[2000,3500],"fly":1.8,"radius":8,"colors":["#B79CFF","#7CB8FF","#D9829B","#6FD3A8"],"alpha":0.95,"tail":0.3,"tailWidth":2.2,"tailSteps":20,"edgeFade":0.06,"inset":0.05,"bend":[0.16,0.26],"minBend":0.08,"margin":10,"sparkle":{"every":0.035,"life":1.6,"radius":[1,2.2],"fall":[10,26],"spread":5,"alpha":0.8,"colors":["#B79CFF","#7CB8FF","#D9829B","#6FD3A8"]}}}';
+  check("stars: every colour, count, size, arc and timing in its config is the one that shipped",JSON.stringify(await ev(p,`paHoliday.look('stars')`))===OLDSTARS,await ev(p,`paHoliday.look('stars')`));
+  {/* The code that makes and draws the stars, the shooting stars and their sparkles, byte for byte as shipped. */
+   const src=await ev(p,`fetch('/holiday/fx.js',{cache:'no-store'}).then(r=>r.text())`),h=x=>createHash("sha256").update(x).digest("hex");
+   const cut=(a,b)=>{const i=src.indexOf(a),j=src.indexOf(b,i);return i<0||j<0?"":src.slice(i,j)};
+   const a=h(cut('/* ---- the pieces ---- */','function newDust(')),b2=h(cut('/* A four-point star:','function drawSparks('));
+   check("stars: the code of its pieces (stars, four-point paths, shooting-star arcs, sparkles) is byte for byte the shipped code",a==="7872fb8a1fcca5b1052b3f410635ea42fb82a8f07f412c3d7668b32762e9c8ae"&&b2==="31d83bbae746613cd1eb32ff876a4cfc53a1f9c0e1ae09fe5cc3cbc7fce8ed3d",{a,b:b2});}
+  /* Offline: sw.js keeps every look in the month table that has a file of its own. */
+  {const swSrc=readFileSync(new URL("../../sw.js",import.meta.url),"utf8"),fxSrc=readFileSync(new URL("../../holiday/fx.js",import.meta.url),"utf8");
+   const lf=new Function((swSrc.match(/function lookFiles[\s\S]*?\n}\n/)||[""])[0]+";return lookFiles")();
+   const now=lf(fxSrc),more=lf(fxSrc.replace('"2027-01": "stars"','"2027-01": "stars",\n  "2027-12": "snow",\n  "2028-12": "snow"'));
+   check("offline: sw.js reads the month table and keeps holiday/looks/<name>.js for each look with a file (none yet: stars is drawn in fx.js)",JSON.stringify(now)==="[]"&&JSON.stringify(more)==='["/holiday/looks/snow.js"]'&&/startsWith\("\/holiday\/looks\/"\)/.test(swSrc),{now,more});}
+  /* A day cell opens and saves, on Dec 2026 seen from Feb 2027. */
+  {const title="Months check Dec 2026";
+   const day=await ev(p,`(()=>{const d=document.querySelector('#canvas [data-day="2026-12-14"]');if(!d)return null;d.scrollIntoView({block:'center'});const r=d.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+Math.min(r.height/2,14)}})()`);
+   await p.click(day.x,day.y);await wait(400);
+   const opened=await ev(p,`!!document.querySelector('[data-act=new]')`);
+   if(opened){await click(p,'[data-act=new]');await wait(200);await ev(p,`document.querySelector('#et').focus();true`);await p.type(title);await click(p,'[data-act=save]');await wait(300)}
+   let saved=false;for(let k=0;k<30&&!saved;k++){saved=await ev(p,`fetch('/api/state',{cache:'no-store'}).then(r=>r.json()).then(d=>(d.state.events||[]).some(e=>e.title===${JSON.stringify(title)}&&e.date==='2026-12-14'))`);if(!saved)await wait(250)}
+   const s=await st(p);
+   check("Dec 2026 from Feb 2027: a day cell opens and a new plan saves on that day; the stars run on",opened&&saved&&s.effect==="stars"&&s.dom===1&&s.running,{opened,saved,e:s.effect});}
+  /* The screenshots: Dec 2026 seen from Feb 2027, at 1440 and 390. */
+  for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
+   await p.emulate(phone?{width:w,height:h,dpr:3,mobile:true}:{width:w,height:h,dpr:1,mobile:false});await wait(400);
+   await fake(p,"2027-02-10T12:00:00");await reopen(p);await view(p,"month");await goMonth(p,"2026-12",400);
+   await ev(p,`document.querySelector('.agenda.up .shut')?.click();document.querySelectorAll('#canvas,#canvas *').forEach(e=>{if(e.scrollTop)e.scrollTop=0});true`);await wait(400);
+   let q=await st(p);for(let k=0;k<60&&!(q.shooting&&q.sparkles>5);k++){await wait(80);q=await st(p)}
+   const hd=await ev(p,`document.querySelector('#canvas .mhead h1')?.textContent`);
+   const o=await starHits(p);
+   check(`${w}px Dec 2026 from Feb 2027: "December 2026" on screen, stars running, the gold star and its label covering nothing`,/December\s*2026/.test(hd)&&q.effect==="stars"&&q.running&&q.dom===1&&!!q.star&&!!q.star.tip&&o.length===0,{hd,o,e:q.effect,star:!!q.star});
+   await p.shot(`${SHOTS}/holiday-dec2026-from-feb2027-${w}.png`);
+  }
+  await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(400);
+  /* A test-only line for Dec 2027, its look a file of its own in holiday/looks/. */
+  {const dir=SP+"/dev/holiday/looks";mkdirSync(dir,{recursive:true});
+   writeFileSync(dir+"/testlook.js",`/* test only: written by holiday-test into the run's copy, never the app */
+paHolidayLook("testlook",{start(e){window.__tl={starts:((window.__tl||{}).starts||0)+1,draws:0,w:e.w}},draw(e){window.__tl.draws++;e.ctx.globalAlpha=1;e.ctx.fillStyle="#123456";e.ctx.fillRect(4,4,24,24)}});\n`);
+   let served=false;for(let k=0;k<60&&!served;k++){served=await ev(p,`fetch('/holiday/looks/testlook.js',{cache:'no-store'}).then(r=>r.ok&&r.text()).then(t=>!!t&&t.includes('testlook'),()=>false)`);if(!served)await wait(250)}
+   check("test look: its file is served from holiday/looks/",served);
+   await fake(p,"2028-03-05T12:00:00");await reopen(p);await view(p,"month");
+   await ev(p,`paHoliday.months['2027-12']='testlook';true`);
+   await goMonth(p,"2027-12",1200);
+   let q=await st(p);for(let k=0;k<30&&q.effect!=="testlook";k++){await wait(100);q=await st(p)}await wait(300);
+   const tl=await ev(p,`window.__tl||null`);
+   check("Dec 2027 with its test-only line: its own look, loaded from its file, drawing; no gold star (Dec 1–25 of 2027 only)",q.effect==="testlook"&&q.month==="2027-12"&&q.looks.includes("testlook")&&!!tl&&tl.starts===1&&tl.draws>5&&q.dom===1&&(await nStar())===0&&await ev(p,`!!document.querySelector('script[src="holiday/looks/testlook.js"]')`),{q,tl});
+   await goMonth(p,"2026-12");q=await st(p);
+   check("…and Dec 2026 as it is: stars, the gold star",q.effect==="stars"&&q.month==="2026-12"&&(await nStar())===1&&await ev(p,`paHoliday.lookFor('2026-12')==='stars'&&paHoliday.effectFor(new Date(2028,2,5),'2026-12')==='stars'`),q);
+   await goMonth(p,"2027-12");q=await st(p);
+   check("back to Dec 2027: its look again, its file loaded once",q.effect==="testlook"&&await ev(p,`document.querySelectorAll('script[src="holiday/looks/testlook.js"]').length===1`),q);
+   await goMonth(p,"2027-11");q=await st(p);
+   check("Nov 2027, no line: stars",q.effect==="stars",q);
+   /* A line whose file is missing: stars, and nothing breaks. */
+   await ev(p,`paHoliday.months['2028-02']='nosuchlook';true`);await goMonth(p,"2028-02",1500);q=await st(p);
+   check("a month whose look's file is missing: stars instead",q.effect==="stars"&&q.dom===1&&q.running,q);
+   await ev(p,`delete paHoliday.months['2027-12'];delete paHoliday.months['2028-02'];true`);
+   rmSync(dir+"/testlook.js",{force:true});}
+  /* Special days: only on the real day, only while their month is on screen. */
+  await fake(p,"2026-12-24T12:00:00");await reopen(p);await view(p,"month");
+  {let q=await st(p);
+   check("Dec 24, 2026, December on screen: Christmas, its greeting and tree",q.effect==="christmas"&&q.greeting==="Merry Christmas, A&Y"&&!!q.tree,q);
+   await goMonth(p,"2027-01");q=await st(p);
+   check("Dec 24, 2026, paged to January 2027: stars, no greeting, no tree, no gold star",q.effect==="stars"&&q.greeting===""&&q.greets===0&&q.tree===null&&(await nStar())===0,q);
+   await goMonth(p,"2026-12");q=await st(p);
+   check("…and back to December: Christmas again",q.effect==="christmas"&&q.greeting==="Merry Christmas, A&Y",q);}
+  await fake(p,"2027-01-16T12:00:00");await reopen(p);await view(p,"month");
+  {let q=await st(p);
+   check("Jan 16, 2027, January on screen: the birthday, Happy Birthday, Yixuan",q.effect==="birthday"&&q.greeting==="Happy Birthday, Yixuan",q);
+   await goMonth(p,"2026-12");q=await st(p);
+   check("Jan 16, 2027, paged back to Dec 2026: stars and the gold star, no greeting",q.effect==="stars"&&q.greeting===""&&q.greets===0&&(await nStar())===1,q);}
+  /* Week and Day: the open day's month, across a month's edge. */
+  await fake(p,"2026-12-01T12:00:00");await reopen(p);
+  for(const [v,nav,step] of [["day","dnav",1],["week","wnav",7]]){
+   await view(p,v);await wait(200);
+   let q=await st(p);const a=q.effect,am=q.month;
+   await click(p,`[data-${nav}="-${step}"]`);await wait(650);q=await st(p);const b2=q.effect,bm=q.month,bs=q.screen;
+   await click(p,`[data-${nav}="${step}"]`);await wait(650);q=await st(p);
+   check(`${v} view across Nov 30 / Dec 1, 2026: Dec 1 stars, ${bs} (November) nothing, back to Dec 1 stars`,a==="stars"&&am==="2026-12"&&b2===null&&bm==="2026-11"&&q.effect==="stars"&&q.month==="2026-12",{a,am,b2,bm,bs,c:q.effect});
+  }
+  await fake(p,"2027-01-16T12:00:00");await reopen(p);await view(p,"day");
+  {let q=await st(p);const a=q.effect;await click(p,`[data-dnav="-1"]`);await wait(650);q=await st(p);
+   check("day view on Jan 16, 2027: the birthday; the day before, still January (the month holding today), the birthday still",a==="birthday"&&q.effect==="birthday"&&q.month==="2027-01",{a,q:q.effect});
+   for(let i=0;i<15;i++){await click(p,`[data-dnav="-1"]`);await wait(40)}await wait(650);q=await st(p);
+   const h1=await ev(p,`document.querySelector('#canvas .mhead h1')?.textContent`);
+   check("…on to Dec 31, 2026 (not the real day): December 2026's stars and its gold star, not New Year",/December 31/.test(h1)&&q.screen==="2026-12"&&q.effect==="stars"&&q.month==="2026-12"&&(await nStar())===1,{h1,e:q.effect});}
+  await view(p,"week");
+  {const q=await st(p);check("week view holding Dec 31, 2026 (open day): December 2026's stars",q.screen==="2026-12"&&q.effect==="stars"&&q.month==="2026-12",q);}
+  /* Year view: today's month, whatever year is shown. */
+  await fake(p,"2026-11-15T12:00:00");await reopen(p);await view(p,"year");
+  {let q=await st(p);const a=q.effect;await click(p,`[data-ynav="1"]`);await wait(400);q=await st(p);
+   check("year view on Nov 15, 2026: today's month, nothing, also with 2027 shown",a===null&&q.effect===null&&q.month==="2026-11",{a,q});}
+  await fake(p,"2027-02-10T12:00:00");await reopen(p);await view(p,"year");
+  {const q=await st(p);check("year view on Feb 10, 2027: today's month, stars, no gold star",q.effect==="stars"&&q.month==="2027-02"&&(await nStar())===0,q);}
+  await view(p,"month");
+  await realDate(p);
+  const errs=await ev(p,`window.__errs||[]`);
+  check("months on screen: no page errors on the way",!errs.length,errs);
+  }catch(e){bad++;console.log("FAIL","months on screen threw",String(e&&e.stack||e).slice(0,600))}
+  finally{await mb.close();rmSync(mprof,{recursive:true,force:true})}
+ })();
+
  /* ---- the previews, at 1440 and 390 ---- */
  const PREV=["stars","christmas","newyear","birthday","birthday-alex"],isBday=fx=>fx==="birthday"||fx==="birthday-alex";
  for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
@@ -159,11 +350,11 @@ try{
   for(const fx of PREV){
    await p.goto(`${B}/?fx=${fx}`);await wait(900);await setup(p);
    /* On a day with no effect of its own: the preview alone shows. */
-   await fake(p,"2027-07-15T12:00:00");
+   await fake(p,"2026-07-15T12:00:00");
    await click(p,CAL);await wait(200);await reopen(p);
    if(!phone)await view(p,"month");
    const s=await st(p);
-   const greet={stars:"",christmas:"Merry Christmas, A&Y",newyear:"Happy New Year 2028",birthday:"Happy Birthday, Yixuan","birthday-alex":"Happy Birthday, Alex"}[fx];
+   const greet={stars:"",christmas:"Merry Christmas, A&Y",newyear:"Happy New Year 2027",birthday:"Happy Birthday, Yixuan","birthday-alex":"Happy Birthday, Alex"}[fx];
    check(`${w}px ?fx=${fx}: runs on Calendar on any day${greet?`, "${greet}"`:""}`,s.effect===fx&&s.preview===fx&&s.canvas&&s.running&&s.greeting===greet,s);
    if(fx==="stars"||fx==="christmas"){
     check(`${w}px ${fx}: ${phone?42:75} stars`,s.stars===(phone?42:75),s);
@@ -300,14 +491,14 @@ try{
  }
  /* An unknown preview is ignored, and today's own date still counts. */
  await p.goto(`${B}/?fx=fireworks`);await wait(900);await setup(p);
- await fake(p,"2027-07-15T12:00:00");await reopen(p);
- check("?fx=fireworks is ignored: nothing on a plain July day",(await st(p)).effect===null&&(await st(p)).preview===null&&(await st(p)).dom===0);
+ await fake(p,"2026-07-15T12:00:00");await reopen(p);
+ check("?fx=fireworks is ignored: nothing on a plain July day before Dec 2026",(await st(p)).effect===null&&(await st(p)).preview===null&&(await st(p)).dom===0);
  await fake(p,"2026-12-10T12:00:00");await reopen(p);
  check("?fx=fireworks: the date's own effect still shows (stars on Dec 10)",(await st(p)).effect==="stars");
  /* ?fx=snow is gone: the same as no value at all. */
  for(const q of ["?fx=snow",""]){
   await p.goto(`${B}/${q}`);await wait(900);await setup(p);
-  await fake(p,"2027-07-15T12:00:00");await reopen(p);const a=await st(p);
+  await fake(p,"2026-07-15T12:00:00");await reopen(p);const a=await st(p);
   await fake(p,"2026-12-10T12:00:00");await reopen(p);const b2=await st(p);
   await fake(p,"2026-12-24T12:00:00");await reopen(p);const c2=await st(p);
   check(`${q||"no ?fx"}: nothing in July, stars on Dec 10, christmas on Dec 24, no preview`,a.preview===null&&a.effect===null&&a.dom===0&&b2.effect==="stars"&&b2.greets===0&&c2.effect==="christmas",{a,b2,c2});
@@ -378,7 +569,9 @@ try{
   {const z=await starS(p),sv0=z.c,R=z.tip&&z.tip.rect,gap=R?Math.max(R.left-sv0.x,sv0.x-R.right,R.top-sv0.y,sv0.y-R.bottom):99;
    check(`${w}px the label "Tap the star ✨" right beside the star, no animation or transition`,!!z.tip&&z.tip.text==="Tap the star ✨"&&z.tip.anim==="none"&&parseFloat(z.tip.trans)===0&&gap>=0&&gap<=16,{tip:z.tip,c:sv0,gap});
    const lit=await zoneLit(p);
-   check(`${w}px no twinkle, shooting star or sparkle within 80px of the star, nor on the label, while the label shows`,lit.every(n=>n===0),lit);}
+   console.log(`${w}px lit pixels in the star's zone, per sample (all, more than 2px in): ${JSON.stringify(lit)}`);
+   /* Lit pixels more than 2px inside the zone; on its very edge the clip's antialiasing may leave a faint one. */
+   check(`${w}px no twinkle, shooting star or sparkle within 80px of the star, nor on the label, while the label shows`,lit.every(q=>q!==-1&&q.deep===0),lit);}
   /* The layout is the same with and without it. */
   {const L=`JSON.stringify([...document.querySelectorAll('#canvas .mhead > *:not(.hfx-star), #canvas [data-vw], #canvas [data-day]')].slice(0,60).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}))`;
    const a=await ev(p,L);await ev(p,`document.querySelector('.hfx-star').remove();true`);const b2=await ev(p,L);await ev(p,`paHoliday.sync();true`);await wait(100);
@@ -442,7 +635,8 @@ try{
    check(`${w}px Dec 24, a tap on the top star: the tree folds, the greeting goes, the small star stays`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&!!q.star&&!q.star.full,{e:q.effect,g:q.greeting});
    await p.click(c.x,c.y);await wait(500);check(`${w}px Dec 24, tapped again: Christmas again, wound from the start`,(await st(p)).effect==="christmas"&&!(await st(p)).tree.done);}
   /* Other dates: no star. */
-  for(const d of ["2026-11-30","2026-12-26","2027-01-16"]){await fake(p,d+"T12:00:00");await reopen(p);check(`${w}px ${d}: no star`,(await starS(p))===null&&(await ev(p,`document.querySelectorAll('.hfx-star').length`))===0)}
+  for(const d of ["2026-11-30","2027-01-16","2027-12-26"]){await fake(p,d+"T12:00:00");await reopen(p);check(`${w}px ${d}: no star`,(await starS(p))===null&&(await ev(p,`document.querySelectorAll('.hfx-star').length`))===0)}
+  for(const d of ["2026-12-26","2026-12-30","2027-12-10"]){await fake(p,d+"T12:00:00");await reopen(p);check(`${w}px ${d}: the star is there (${d<"2027"?"December 2026, any date":"another December, Dec 1–25"})`,!!(await starS(p)))}
   await fake(p,"2026-12-01T12:00:00");await reopen(p);check(`${w}px Dec 1: the star is there`,!!(await starS(p)));
   await fake(p,"2026-12-25T23:00:00");await reopen(p);check(`${w}px Dec 25: the star is there`,!!(await starS(p)));
   await realDate(p);
@@ -481,10 +675,14 @@ try{
  {
   await p.goto(`${B}/`);await wait(900);await setup(p);await click(p,CAL);await wait(300);
   const gsDay=async iso=>{await fake(p,iso);await click(p,OTHERS[0][1]);await wait(200);await click(p,GS);await wait(500);return st(p)};
-  let s=await gsDay("2027-07-15T12:00:00");
-  check("🪄 on a day with no effect (Jul 15): no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0&&!s.running,s);
+  let s=await gsDay("2026-07-15T12:00:00");
+  check("🪄 on a day with no effect (Jul 15, 2026, before Dec 2026): no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0&&!s.running,s);
+  s=await gsDay("2026-11-30T12:00:00");
+  check("🪄 on Nov 30, 2026: no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0,s);
   s=await gsDay("2027-01-06T12:00:00");
-  check("🪄 on Jan 6: no canvas, no greeting",s.effect===null&&s.dom===0&&s.greets===0,s);
+  check("🪄 on Jan 6, 2027: today's month, January's stars, no greeting",s.host==="gesture"&&s.effect==="stars"&&s.month==="2027-01"&&s.dom===1&&s.greets===0,s);
+  s=await gsDay("2027-07-15T12:00:00");
+  check("🪄 on Jul 15, 2027: a month with no line yet, stars",s.effect==="stars"&&s.month==="2027-07"&&s.dom===1,s);
   s=await gsDay("2026-12-10T12:00:00");
   check("🪄 on Dec 10, a stars day: the stars, no greeting",s.host==="gesture"&&s.effect==="stars"&&s.dom===1&&s.greets===0&&s.running,s);
   s=await gsDay("2026-12-24T12:00:00");
@@ -500,7 +698,7 @@ try{
   s=await gsDay("2027-03-28T12:00:00");
   check("🪄 on Mar 28: Alex's birthday by itself, Happy Birthday, Alex",s.host==="gesture"&&s.effect==="birthday-alex"&&s.greeting==="Happy Birthday, Alex"&&s.dom===1&&s.running&&s.confetti>0,s);
   s=await gsDay("2027-03-29T12:00:00");
-  check("🪄 on Mar 29: nothing",s.effect===null&&s.dom===0&&s.greets===0,s);
+  check("🪄 on Mar 29, 2027: the month's stars, no greeting",s.effect==="stars"&&s.dom===1&&s.greets===0,s);
   /* Back and forth, quickly: never two canvases, two greetings or two loops. */
   await fake(p,"2026-12-24T12:00:00");
   const seen=[];
@@ -532,7 +730,9 @@ try{
   for(const v of views){
    await click(p,CAL);await view(p,v);
    const snap=`(()=>{const c=document.querySelector('#canvas');c.scrollTop=0;return [...c.querySelectorAll('.mhead,.mhead h1,.mhead .nav button,.vsw button,.dow span,[data-day],.ygrid > *')].slice(0,80).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.left*10)/10,Math.round(r.top*10)/10,Math.round(r.width*10)/10,Math.round(r.height*10)/10].join(',')}).join(' ')})()`;
-   await fake(p,"2027-07-15T12:00:00");await reopen(p);await view(p,v);
+   /* The same month both times (its ticker the same): Dec 22 has no greeting. */
+   await fake(p,"2026-12-22T12:00:00");await reopen(p);await view(p,v);
+   if(v==="day"){await click(p,'[data-dnav="1"]');await wait(100);await click(p,'[data-dnav="1"]');await wait(300)}   /* Dec 24 open, the title the same */
    const plain=await ev(p,snap);const n0=(await st(p)).greets;
    await fake(p,"2026-12-24T12:00:00");await reopen(p);await view(p,v);await wait(200);
    const withG=await ev(p,snap);const n1=(await st(p)).greets;
@@ -565,6 +765,7 @@ try{
  await ev(p,`delete document.hidden;true`);
 
  await starRun;   /* the gold star's checks, run alongside in their own browser */
+ await monthRun;  /* and the months' */
  const errs=await ev(p,`window.__errs||[]`);
  check("no page errors on the way",!errs.length,errs);
  await b.close();b=null;

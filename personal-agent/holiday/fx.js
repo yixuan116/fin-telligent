@@ -4,20 +4,45 @@
  * paHoliday.host(), see HOSTS below); one at a time, on whichever is open.
  *
  * Nothing of it lives in the page's own script or state, and it stores
- * nothing. The page calls paHoliday.sync() at the end of every render;
- * besides that it watches the body (the tab, and the modules' *-open
- * classes) and the page's visibility itself. It never touches the data.
+ * nothing. The page calls paHoliday.sync(month) at the end of every render,
+ * with the month Calendar has on screen; besides that it watches the body
+ * (the tab, and the modules' *-open classes) and the page's visibility
+ * itself. It never touches the data.
  *
- *   Dec 1–23, Dec 26–30, Jan 2–5   stars       (twinkling stars, shooting stars on rainbow arcs)
- *   Dec 24–25                       christmas   (the same sky, with its greeting and a ribbon tree)
- *   Dec 31 – Jan 1                  newyear     (thin fireworks, then gold dust)
- *   Jan 16                          birthday    (champagne and pearl confetti, Yixuan)
- *   Mar 28                          birthday-alex (the same birthday, Alex)
- *   any other date                  nothing: no canvas, no greeting
+ * Each month keeps its own look, for good: MONTH_LOOKS below, by year and
+ * month. The month on screen decides, whatever today is: Month view the
+ * month shown, Week and Day views the month of the open day, Year view and
+ * 🪄 today's month. Paging to a month with another look fades from one to
+ * the other; paging within the same look does not restart it.
  *
- * Dec 1–25 Calendar's header also holds one small gold star where the
- * tree's top star goes: a button (Play Christmas) that plays Christmas on
- * this page, and folds it again. Never stored: a reload is the normal day.
+ *   a month in MONTH_LOOKS          its look (stars: twinkling stars, shooting stars on rainbow arcs)
+ *   from Dec 2026, not in the table stars, until its own look is made
+ *   before Dec 2026                 nothing: no canvas, no greeting
+ *
+ * Special days win over the month's look, only on the real day and only
+ * while the month on screen is the one holding today:
+ *
+ *   Dec 24–25        christmas     (the stars' sky, with its greeting and a ribbon tree)
+ *   Dec 31 – Jan 1   newyear       (thin fireworks, then gold dust)
+ *   Jan 16           birthday      (champagne and pearl confetti, Yixuan)
+ *   Mar 28           birthday-alex (the same birthday, Alex)
+ *
+ * Calendar's header also holds one small gold star where the tree's top
+ * star goes: a button (Play Christmas) that plays Christmas on this page,
+ * and folds it again; whenever December 2026 is on screen, and in other
+ * Decembers on Dec 1–25 while that December is on screen. Never stored: a
+ * reload is the normal day.
+ *
+ * A new look is its own file, holiday/looks/<name>.js, plus one line in
+ * MONTH_LOOKS; sw.js reads the table and keeps every look in it offline.
+ * A look that has shipped is never edited, renamed or removed: a
+ * variation is a new file under a new name. The file hands itself in:
+ *
+ *   paHolidayLook("name", { start(env), draw(env, dt), greeting: "" })
+ *
+ * env: { ctx, w, h, t, dt, dark, pal, phone, count(n), rnd([a, b]) }, the
+ * canvas's 2d context already cleared and scaled to CSS px. Both functions
+ * are optional but draw; greeting, if any, shows beside the title.
  *
  * ?fx=stars|christmas|newyear|birthday|birthday-alex shows that effect on any day, on
  * Calendar and the other hosts only; it is read from the address, never
@@ -39,6 +64,20 @@
 (() => {
 "use strict";
 try {
+
+/* ---- the month table: each month's look, kept for good ----
+   "YYYY-MM": the look's name. December 2027 gets a line of its own, so
+   December 2026 keeps this one. "stars" is drawn in this file; any other
+   name is holiday/looks/<name>.js. sw.js reads these lines to keep every
+   look offline, so keep one entry a line, in this form. */
+const MONTH_LOOKS = {
+  "2026-12": "stars",
+  "2027-01": "stars"
+};
+/* From this month on, a month with no line shows stars; before it, nothing. */
+const FIRST_MONTH = "2026-12";
+/* Looks drawn here rather than from a file of their own. */
+const BUILT_IN = ["stars"];
 
 /* Every colour, count, speed and timing, in CSS px, seconds or ms. */
 const FX = {
@@ -113,8 +152,9 @@ const FX = {
     low: 0.55,              // a small star never below this share of full opacity
     pulse: 0.05, pulsePeriod: 4,  // the gold star's size, give or take this share, over this many s
     fold: 1,                // s for the ribbon to unwind downwards when the top star is tapped
-    /* The small gold star in the header, Dec 1–25: it grows into the top star. */
-    star: { from: 1, to: 25, width: 14, tap: 40, glow: 3.2, grow: 0.4,   // December days; px wide; px tap area; s per glow; s to grow
+    /* The small gold star in the header, Dec 1–25 (and all of `always`, on
+       any date, while that month is on screen): it grows into the top star. */
+    star: { from: 1, to: 25, always: "2026-12", width: 14, tap: 40, glow: 3.2, grow: 0.4,   // December days; px wide; px tap area; s per glow; s to grow
       /* Its label, still, beside it until the tree starts; px gap from the
          star, px font (desktop, phone), px padding of its tap area, and the
          px radius around the star kept clear of twinkles while it shows. */
@@ -145,6 +185,7 @@ const FX = {
     alpha: [0.45, 0.8],
     burst: { at: 400, particles: 70, speed: [50, 120], drag: 1.3, gravity: 10, life: [1.8, 2.8], alpha: 0.7, top: 0.22 }
   },
+  fade: 0.35,             // s for one month's look to fade out, and the next to fade in, when the month on screen changes
   greeting: {
     size: 19, phoneSize: 16, minSize: 11,  // px; it shrinks before it would crowd the title
     gap: 14,                                // px from the title and from the buttons
@@ -157,20 +198,29 @@ const EFFECTS = ["stars", "christmas", "newyear", ...Object.keys(FX.birthdays)];
 /* What an effect draws: every birthday draws the one birthday. */
 const kind = (fx) => (Object.prototype.hasOwnProperty.call(FX.birthdays, fx) ? "birthday" : fx);
 
-/* The date's effect, or null. Pure: the same date gives the same answer. */
-function effectFor(date) {
+const pad2 = (n) => String(n).padStart(2, "0");
+const monthKey = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1);
+const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+/* A month's own look, or null. */
+function lookFor(mk) {
+  if (!MONTH_RE.test(mk || "") || mk < FIRST_MONTH) return null;
+  return Object.prototype.hasOwnProperty.call(MONTH_LOOKS, mk) ? MONTH_LOOKS[mk] : "stars";
+}
+/* The special day a date is, or null. */
+function specialFor(date) {
   const m = date.getMonth() + 1, d = date.getDate();
-  if (m === 12) {
-    if (d === 24 || d === 25) return "christmas";
-    if (d === 31) return "newyear";
-    return "stars";                      // 1–23 and 26–30
-  }
-  if (m === 1) {
-    if (d === 1) return "newyear";
-    if (d >= 2 && d <= 5) return "stars";
-  }
+  if (m === 12 && (d === 24 || d === 25)) return "christmas";
+  if ((m === 12 && d === 31) || (m === 1 && d === 1)) return "newyear";
   for (const [fx, b] of Object.entries(FX.birthdays)) if (m === b.month && d === b.day) return fx;
   return null;
+}
+/* What shows on this date with this month on screen (today's month when
+   none is given): the day's special effect while its own month is on
+   screen, else the month's look, or null. Pure. */
+function effectFor(date, mk) {
+  const here = monthKey(date);
+  if (!mk || mk === here) { const s = specialFor(date); if (s) return s; }
+  return lookFor(mk || here);
 }
 
 /* The line beside the title. New Year names the year it greets: in
@@ -179,7 +229,36 @@ function greetingFor(effect, date) {
   if (effect === "christmas") return "Merry Christmas, A&Y";
   if (effect === "newyear") return "Happy New Year " + (date.getMonth() === 0 ? date.getFullYear() : date.getFullYear() + 1);
   if (kind(effect) === "birthday") return "Happy Birthday, " + FX.birthdays[effect].name;
+  if (LOOKS[effect] && typeof LOOKS[effect].greeting === "string") return LOOKS[effect].greeting;
   return "";
+}
+
+/* ---- looks from their own files: holiday/looks/<name>.js ----
+   Loaded the first time their month is on screen. Until it has come the
+   look showing stays; a file that fails to load shows stars instead. */
+const LOOKS = Object.create(null);     // name → the look its file handed in
+const loading = Object.create(null);   // name → "loading" | "failed"
+const LOOK_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
+window.paHolidayLook = (name, look) => {
+  try {
+    if (!LOOK_NAME.test(name) || BUILT_IN.includes(name) || EFFECTS.includes(name) || !look || typeof look.draw !== "function") return;
+    if (!LOOKS[name]) LOOKS[name] = look;   // the first one handed in stays
+  } catch {}
+};
+/* The name to show for a look: itself once ready, stars if its file
+   failed, undefined while it loads. */
+function ready(fx) {
+  if (!fx || EFFECTS.includes(fx) || LOOKS[fx]) return fx;
+  if (!LOOK_NAME.test(fx) || loading[fx] === "failed") return "stars";
+  if (!loading[fx]) {
+    loading[fx] = "loading";
+    const s = document.createElement("script");
+    s.src = "holiday/looks/" + fx + ".js";
+    s.onload = () => { if (!LOOKS[fx]) loading[fx] = "failed"; else delete loading[fx]; recheck(true); };
+    s.onerror = () => { loading[fx] = "failed"; s.remove(); recheck(true); };
+    document.head.appendChild(s);
+  }
+  return undefined;
 }
 
 /* ?fx= from the address, once, never stored. Anything else is ignored. */
@@ -252,6 +331,11 @@ let tcv = null, tctx = null, tbox = null, tk = 0, tdpr = 1, tWhere = "", twk = [
 let star = null, sk = 0, forced = null, foldAt = null, starFull = false;
 let greet = null, greetText = "";
 let ro = null;
+/* The month Calendar has on screen, as the page last said ("YYYY-MM"),
+   or null (Year view): today's. The month the effect showing was chosen
+   for, and a fade from one month's look to the next under way. */
+let screenMonth = null, chosenFor = null, fadeT = 0;
+const shownMonth = () => (host === CALENDAR && screenMonth) || monthKey(today());
 
 /* ---- the greeting: on Calendar one line beside the title, on another
    host one line at the top centre; absolutely placed, so nothing in the
@@ -621,6 +705,9 @@ function placeTree() {
    itself (the tree draws none of its own), small while the ribbon winds,
    grown once the coloured stars are out, small again as it folds. */
 const starDay = (d) => d.getMonth() === 11 && d.getDate() >= FX.ribbon.star.from && d.getDate() <= FX.ribbon.star.to;
+/* With this month on screen today: December 2026 on any date; another
+   December on Dec 1–25 while it is the month holding today. */
+const starOn = (mk, d) => mk === FX.ribbon.star.always || (mk === monthKey(d) && starDay(d));
 const STAR_CSS = `.hfx-star{position:absolute;z-index:2;margin:0;padding:0;border:0;background:none;cursor:pointer;display:block;-webkit-tap-highlight-color:transparent}
 .hfx-star:focus{outline:none}.hfx-star:focus-visible{outline:1px solid #E0B030;outline-offset:-4px;border-radius:50%}
 .hfx-star>span{position:absolute;display:block;pointer-events:none;transition:transform var(--hfx-grow,.4s) ease}
@@ -659,7 +746,7 @@ function ghostSpot(head) {
 }
 function placeStar() {
   const head = $("#canvas .mhead");
-  if (!host || !host.fixed || preview || !starDay(today()) || !head) { dropStar(); return; }
+  if (!host || !host.fixed || preview || !starOn(shownMonth(), today()) || !head) { dropStar(); return; }
   const sp = effect === "christmas" && tWhere === "header" && tbox ? tbox : ghostSpot(head);
   if (!sp) { if (star) star.remove(); return; }
   const c = FX.ribbon.star, k = sp.h / RT.h, cx = sp.left + 80 * k, cy = sp.top + 18 * k;
@@ -984,8 +1071,12 @@ function frame(now) {
   }
   else if (effect === "newyear") drawNewYear(dt);
   else if (kind(effect) === "birthday") drawBirthday(dt);
+  else if (LOOKS[effect]) { try { LOOKS[effect].draw(env(dt), dt); } catch {} }
   raf = requestAnimationFrame(frame);
 }
+
+/* What a look from its own file draws with. */
+const env = (dt) => ({ ctx, w: W, h: H, t, dt, dark, pal, phone: isPhone(), count, rnd });
 
 function setPalette() {
   dark = darkPage();
@@ -994,17 +1085,18 @@ function setPalette() {
 
 /* ---- start, stop, pause ---- */
 function today() { return new Date(); }
-/* The date's effect, or what the small star has asked for on this page. */
+/* What shows for the month on screen today, or what the small star has
+   asked for on this page; undefined while a look's file loads. */
 function wanted() {
   if (preview) return preview;
-  const d = today(), fx = effectFor(d);
-  if (!starDay(d)) forced = null;
+  const d = today(), mk = shownMonth(), fx = effectFor(d, mk);
+  if (!starOn(mk, d)) forced = null;
   if (forced === "on") return "christmas";
-  if (forced === "off" && fx === "christmas") return "stars";
-  return fx;
+  if (forced === "off" && fx === "christmas") return ready(lookFor(mk));
+  return ready(fx);
 }
 
-function start(fx) {
+function start(fx, fadeIn) {
   stop();
   effect = fx; foldAt = null; starFull = false; t = 0;
   greetText = greetingFor(fx, today());
@@ -1020,6 +1112,8 @@ function start(fx) {
   nextBurst = FX.newyear.firstBurst; burstDone = false; nextShot = FX.stars.shooting.first;
   if (fx === "stars" || fx === "christmas") seedStars();
   if (kind(fx) === "birthday") confetti = Array.from({ length: count(isPhone() ? FX.birthday.phone : FX.birthday.desktop) }, () => newConfetti(true));
+  if (LOOKS[fx] && typeof LOOKS[fx].start === "function") { try { LOOKS[fx].start(env(0)); } catch {} }
+  if (fadeIn) fadeInAll();
   if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe(host.area()); }
   resume();
 }
@@ -1045,6 +1139,31 @@ function stop() {
   sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null;
   if (ro) { ro.disconnect(); ro = null; }
   clearTimeout(midnight); midnight = 0;
+  clearTimeout(fadeT); fadeT = 0;
+}
+
+/* ---- from one month's look to the next: out, then in ---- */
+const fadeEls = () => [cv, greet, tcv].filter(Boolean);
+const restOpacity = (e) => (e === greet ? String(FX.greeting.opacity) : "");
+function fadeInAll() {
+  if (reduced()) return;
+  const els = fadeEls(), ms = FX.fade * 1000;
+  for (const e of els) { e.style.transition = "none"; e.style.opacity = "0"; void e.offsetWidth; e.style.transition = `opacity ${FX.fade}s ease`; e.style.opacity = e === greet ? String(FX.greeting.opacity) : "1"; }
+  /* Then as they were, so a host's own dimming applies again. */
+  setTimeout(() => { for (const e of els) if (e.style.opacity !== "0") { e.style.transition = ""; e.style.opacity = restOpacity(e); } }, ms + 50);
+}
+function fadeOut() {
+  for (const e of fadeEls()) { e.style.transition = `opacity ${FX.fade}s ease`; e.style.opacity = "0"; }
+  fadeT = setTimeout(() => {
+    fadeT = 0;
+    if (openHost() !== host) { recheck(); return; }
+    const fx = wanted();
+    chosenFor = shownMonth();
+    if (fx === undefined) { stop(); placeStar(); return; }   // its file still loading: it fades in when it comes
+    if (fx && fx === effect) { fadeInAll(); placeGreet(); return; }   // paged back to the same look: not restarted
+    if (!fx) { stop(); placeStar(); return; }
+    start(fx, true);
+  }, FX.fade * 1000);
 }
 
 /* At local midnight, while the host stays open, the date is read again. */
@@ -1060,15 +1179,20 @@ function sync() {
   const h = openHost();
   if (!h) { if (host || effect || cv || greet) stop(); dropStar(); host = null; return; }
   if (h !== host) { stop(); dropStar(); host = h; recheck(); return; }   // a host just opened: read the date
+  if (shownMonth() !== chosenFor) recheck(true);   // another month on screen
   placeGreet();
 }
-function recheck() {
+/* fade: the month on screen changed, so a change of look fades. */
+function recheck(fade) {
   const h = openHost();
   if (!h) { stop(); dropStar(); host = null; return; }
-  if (h !== host) { stop(); dropStar(); host = h; }
+  if (h !== host) { stop(); dropStar(); host = h; fade = false; }
+  if (fadeT) return;   // a fade under way: at its end it reads the month then on screen
   const fx = wanted();
-  if (!fx) { stop(); return; }
-  if (fx !== effect) { start(fx); return; }
+  if (fx === undefined) return;   // its file is loading: recheck comes again when it has
+  chosenFor = shownMonth();
+  if (!fx) { if (fade && fadeEls().length && !reduced()) fadeOut(); else { stop(); placeStar(); } return; }
+  if (fx !== effect) { if (fade && fadeEls().length && !reduced()) fadeOut(); else start(fx, !!fade && !reduced()); return; }
   /* Same effect, maybe a new date (Dec 31 to Jan 1): the greeting follows. */
   const g = greetingFor(fx, today());
   if (g !== greetText) { greetText = g; placeGreet(); }
@@ -1100,14 +1224,18 @@ if (document.body) watch(); else document.addEventListener("DOMContentLoaded", w
 /* What the page calls after each render, what a host hands itself in
    with, and what a test reads. */
 window.paHoliday = {
-  sync: () => { try { sync(); } catch {} },
+  /* month: the month Calendar has on screen, "YYYY-MM", or null for today's. */
+  sync: (...a) => { try { if (a.length) screenMonth = MONTH_RE.test(a[0] || "") ? a[0] : null; sync(); } catch {} },
   host: (h) => { try { addHost(h); } catch {} },
-  effectFor, greetingFor,
+  effectFor, greetingFor, lookFor, specialFor, monthKey,
+  /* The month table itself (a test adds a line to it). */
+  months: MONTH_LOOKS,
   state: () => ({ host: host ? host.name : null, fps: host ? host.fps : 0, effect, running: !!raf, canvas: !!cv && cv.isConnected, greeting: greet && greet.isConnected ? greet.textContent : "",
     t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
     stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
     shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
-    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H, tree: treeState(), star: starState(), forced }),
+    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H, tree: treeState(), star: starState(), forced,
+    month: chosenFor, screen: screenMonth, fading: !!fadeT, opacity: cv ? cv.style.opacity : null, looks: Object.keys(LOOKS) }),
   /* Which look an effect draws: stars and christmas share one. */
   look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : kind(fx) === "birthday" ? FX.birthday : null),
   planShot: (dir, w, h) => planShot(dir, w, h),

@@ -2,7 +2,8 @@
 
    Install keeps a copy of the page, every file the page loads at start,
    and everything 🪄 needs: its module, CSS, gesture library and images,
-   the MediaPipe files in gesture/vendor/, and the fonts.
+   the MediaPipe files in gesture/vendor/, and the fonts; and every
+   Calendar look named in holiday/fx.js's month table (holiday/looks/).
 
    - The page itself (a navigation): the network first, as today; with no
      network, the kept copy of the page.
@@ -16,7 +17,7 @@
    VERSION names the copy. Raise it when the list below or the vendor
    files change: the next online visit installs the new copy and the old
    one is deleted. */
-const VERSION = "2026-12-23.2";
+const VERSION = "2026-12-23.3";
 const CACHE = "pa-offline-" + VERSION;
 const SHELL = [
   "/", "/manifest.json", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/cat.svg", "/raccoon.svg",
@@ -67,6 +68,10 @@ self.addEventListener("install", (e) => {
       if (g.image) images.push("/gesture/" + g.image);
     }
     await keepAll([...new Set(images)]);
+    /* Every look in the effects' month table that has a file of its own:
+       its lines read from the copy of holiday/fx.js just kept. */
+    const fx = await (await cache.match("/holiday/fx.js")).text();
+    await keepAll(lookFiles(fx));
     /* The fonts: the stylesheet, then each font file it names. A missing
        font only changes the type, so it never stops the install. */
     try {
@@ -91,8 +96,18 @@ self.addEventListener("activate", (e) => {
   })());
 });
 
-/* The app's own files worth keeping: the list above and the gesture library. */
-const kept = (path) => SHELL.includes(path) || path.startsWith("/gesture/");
+/* holiday/looks/<name>.js for each name in fx.js's MONTH_LOOKS, but the
+   looks fx.js draws itself (its BUILT_IN). */
+function lookFiles(fx) {
+  const table = (fx.match(/const MONTH_LOOKS = \{([^}]*)\}/) || [])[1] || "";
+  const built = ((fx.match(/const BUILT_IN = \[([^\]]*)\]/) || [])[1] || "").match(/[a-z0-9-]+/g) || [];
+  const names = [...table.matchAll(/"\d{4}-\d{2}"\s*:\s*"([a-z0-9][a-z0-9-]*)"/g)].map((m) => m[1]);
+  return [...new Set(names)].filter((n) => !built.includes(n)).map((n) => "/holiday/looks/" + n + ".js");
+}
+
+/* The app's own files worth keeping: the list above, the gesture library
+   and the effects' looks. */
+const kept = (path) => SHELL.includes(path) || path.startsWith("/gesture/") || path.startsWith("/holiday/looks/");
 
 self.addEventListener("fetch", (e) => {
   const req = e.request;

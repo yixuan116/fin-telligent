@@ -2473,8 +2473,10 @@ function render(){
  c.type==='calendar'
   ?(viewMode==='week'?renderWeek():viewMode==='day'?renderDay():viewMode==='year'?renderYear():renderCal())
   :c.type==='tasks'?renderTasks(c):c.type==='mind'?renderMind(c):renderPage(c);
- /* Calendar's seasonal effect (holiday/fx.js) starts or stops with the tab. */
- try{window.paHoliday&&window.paHoliday.sync()}catch(e){}
+ /* Calendar's seasonal effect (holiday/fx.js) starts or stops with the tab,
+    and takes the look of the month on screen: Month view's month, Week's
+    and Day's open day's; Year view (null) today's. */
+ try{window.paHoliday&&window.paHoliday.sync(c.type!=='calendar'||viewMode==='year'?null:viewMode==='month'?`${view.y}-${pad(view.m+1)}`:sel.slice(0,7))}catch(e){}
 }
 
 /* A tab may take the conversation over while it is open (Train of
