@@ -32,6 +32,10 @@
      30 or Dec 26; at 1440 and 390, in all four views, its tap area covers
      no word or control; Enter works it; 🪄 shows Christmas while it is on;
      reduced motion: no glow, the still tree at once
+   - its label "Tap the star ✨": still, right beside it, part of the
+     button, clear of everything in all four views at 1440 and 390; a tap
+     on its words plays the tree; hidden while the tree is up, back once
+     folded; no twinkle, shooting star or sparkle within 80px of the star
    - stars (and christmas, the same sky from one config, plus its greeting and tree):
      75 or 42 stars, a shooting star within 4 s, eight in a row fly all
      eight directions, every path an arc wholly inside the area; ?fx=snow
@@ -89,12 +93,17 @@ const treeHits=p=>ev(p,`(()=>{const tr=paHoliday.state().tree;if(!tr)return ['no
  area.querySelectorAll('button,a,input,select,svg,img,[data-day],[data-vw],h1').forEach(e=>{if(!e.closest('.hfx-star'))hit(e.getBoundingClientRect(),e.tagName+(e.dataset.day?':'+e.dataset.day:''))});
  const t=document.querySelector('.ticker');if(t)hit(t.getBoundingClientRect(),'ticker');return o})()`);
 const starS=p=>ev(p,`paHoliday.state().star`);
-/* What the star's tap area overlaps on Calendar: words, controls, day cells, the ticker. */
-const starHits=p=>ev(p,`(()=>{const s=paHoliday.state().star;if(!s)return ['no star'];const b=s.btn,o=[],area=document.querySelector('#canvas'),g=document.createRange(),w=document.createTreeWalker(area,NodeFilter.SHOW_TEXT);
- const hit=(q,n)=>{if(q.width&&q.height&&q.left<b.right&&b.left<q.right&&q.top<b.bottom&&b.top<q.bottom)o.push(n)};
+/* What the star's tap area (the star's 40px and the label's box) overlaps on Calendar: words, controls, day cells, the ticker. */
+const starHits=p=>ev(p,`(()=>{const s=paHoliday.state().star;if(!s)return ['no star'];const bs=[s.btn].concat(s.tip?[s.tip.rect]:[]),o=[],area=document.querySelector('#canvas'),g=document.createRange(),w=document.createTreeWalker(area,NodeFilter.SHOW_TEXT);
+ const hit=(q,n)=>{for(const b of bs)if(q.width&&q.height&&q.left<b.right&&b.left<q.right&&q.top<b.bottom&&b.top<q.bottom){o.push(n+(b===s.btn?'':' (label)'));break}};
  for(let n=w.nextNode();n;n=w.nextNode()){if(!n.nodeValue.trim()||n.parentElement.closest('.hfx-star'))continue;g.selectNodeContents(n);for(const q of g.getClientRects())hit(q,'text:'+n.nodeValue.trim().slice(0,20))}
  area.querySelectorAll('button,a,input,select,svg,img,[data-day],[data-vw],[role=button],h1').forEach(e=>{if(!e.closest('.hfx-star'))hit(e.getBoundingClientRect(),e.tagName+(e.dataset.day?':'+e.dataset.day:'')+(e.className?'.'+String(e.className).slice(0,20):''))});
  const t=document.querySelector('.ticker');if(t)hit(t.getBoundingClientRect(),'ticker');return o})()`);
+const inBox=(a,b)=>!!a&&!!b&&a.left>=b.left-0.5&&a.top>=b.top-0.5&&a.right<=b.right+0.5&&a.bottom<=b.bottom+0.5;
+/* Lit pixels of the sky canvas within the star's clear zone (its circle and the label's box): a few samples. */
+const zoneLit=p=>ev(p,`(async()=>{const out=[];for(let i=0;i<6;i++){await new Promise(r=>setTimeout(r,150));const z=paHoliday.state().star?.zone,c=document.querySelector('.hfx-canvas');if(!z||!c){out.push(-1);continue}
+ const k=c.width/c.getBoundingClientRect().width,g=c.getContext('2d'),x0=Math.max(0,Math.floor((Math.min(z.x-z.r,z.left))*k)),y0=Math.max(0,Math.floor((Math.min(z.y-z.r,z.top))*k)),x1=Math.min(c.width,Math.ceil(Math.max(z.x+z.r,z.right)*k)),y1=Math.min(c.height,Math.ceil(Math.max(z.y+z.r,z.bottom)*k));
+ const d=g.getImageData(x0,y0,x1-x0,y1-y0).data;let n=0;for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const X=x/k,Y=y/k;if(Math.hypot(X-z.x,Y-z.y)>z.r&&!(X>=z.left&&X<=z.right&&Y>=z.top&&Y<=z.bottom))continue;if(d[((y-y0)*(x1-x0)+(x-x0))*4+3]>0)n++}out.push(n)}return out})()`);
 const near=(a,b,d=2)=>!!a&&!!b&&Math.abs(a.x-b.x)<=d&&Math.abs(a.y-b.y)<=d;
 const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
 
@@ -359,12 +368,17 @@ try{
   await fake(p,"2026-12-22T12:00:00");await click(p,CAL);await wait(200);await reopen(p);await view(p,"month");await wait(200);
   let s=await st(p),sv=await starS(p);
   check(`${w}px Dec 22: the small gold star alone, no tree, no greeting`,s.effect==="stars"&&!!sv&&!sv.full&&s.tree===null&&s.greeting===""&&s.greets===0&&(await ev(p,`document.querySelectorAll('.hfx-star').length`))===1,{s:{effect:s.effect,greeting:s.greeting,tree:s.tree},sv});
-  check(`${w}px the star: a real button, Play Christmas, cursor pointer, a 40px tap area, about 14px wide, no text`,!!sv&&sv.label==="Play Christmas"&&sv.cursor==="pointer"&&sv.btn.right-sv.btn.left>=40&&sv.btn.bottom-sv.btn.top>=40&&sv.w>=9&&sv.w<=15.5&&await ev(p,`(()=>{const b=document.querySelector('.hfx-star');return b.tagName==='BUTTON'&&b.textContent.trim()===''&&b.tabIndex===0&&getComputedStyle(b).borderTopWidth==='0px'})()`),sv);
+  check(`${w}px the star: a real button, Play Christmas, cursor pointer, a 40px tap area, about 14px wide, its only text the label`,!!sv&&sv.label==="Play Christmas"&&sv.cursor==="pointer"&&sv.btn.right-sv.btn.left>=40&&sv.btn.bottom-sv.btn.top>=40&&sv.w>=9&&sv.w<=15.5&&await ev(p,`(()=>{const b=document.querySelector('.hfx-star');return b.tagName==='BUTTON'&&b.textContent.trim()==='Tap the star ✨'&&b.tabIndex===0&&getComputedStyle(b).borderTopWidth==='0px'})()`),sv);
   {const gl=await ev(p,`(()=>{const a=getComputedStyle(document.querySelector('.hfx-star svg'));let k='';for(const x of document.styleSheets){try{for(const r of x.cssRules)if(r.name==='hfx-glow')k=r.cssText}catch(e){}}return {name:a.animationName,dur:a.animationDuration,k}})()`);
    check(`${w}px the star glows: a slow pulse of size and opacity, 70 to 100%`,gl.name==='hfx-glow'&&parseFloat(gl.dur)>=2&&/scale\(0?\.7\)/.test(gl.k)&&/opacity: 0?\.7/.test(gl.k)&&/scale\(1\)/.test(gl.k),gl);}
   /* The tap area covers nothing, in every view. */
-  for(const v of ["month","week","day","year"]){await view(p,v);await wait(250);const o=await starHits(p);check(`${w}px ${v}: the star's tap area overlaps no text or control`,o.length===0&&!!(await starS(p)),o)}
+  for(const v of ["month","week","day","year"]){await view(p,v);await wait(250);const o=await starHits(p),z=await starS(p);await p.shot(`${SHOTS}/holiday-star-${v}-${w}.png`);check(`${w}px ${v}: the star's tap area, and its label (tappable, part of the button), overlap no text or control`,o.length===0&&!!z&&!!z.tip&&await ev(p,`(()=>{const r=paHoliday.state().star.tip.rect,e=document.elementFromPoint((r.left+r.right)/2,(r.top+r.bottom)/2);return !!e&&e.closest('.hfx-star')===document.querySelector('.hfx-star')})()`),{o,tip:z&&z.tip,btn:z&&z.btn,near:z&&!z.tip?await ev(p,`(()=>{const s=paHoliday.state().star,c=s.c,o=[],g=document.createRange(),w=document.createTreeWalker(document.querySelector('#canvas'),NodeFilter.SHOW_TEXT);const add=(q,n)=>{if(q.width&&q.height&&q.right>c.x-120&&q.left<c.x+120&&q.bottom>c.y-60&&q.top<c.y+60)o.push([n,Math.round(q.left),Math.round(q.top),Math.round(q.right),Math.round(q.bottom)])};for(let n=w.nextNode();n;n=w.nextNode()){if(!n.nodeValue.trim()||n.parentElement.closest('.hfx-star'))continue;g.selectNodeContents(n);for(const q of g.getClientRects())add(q,n.nodeValue.trim().slice(0,12))}document.querySelectorAll('#canvas button,#canvas [data-vw],#canvas svg,.ticker').forEach(e=>{if(!e.closest('.hfx-star'))add(e.getBoundingClientRect(),e.tagName)});return {c,o}})()`):null})}
   await view(p,"month");await wait(250);
+  /* The label: still, beside the star, its own words; no twinkle near it. */
+  {const z=await starS(p),sv0=z.c,R=z.tip&&z.tip.rect,gap=R?Math.max(R.left-sv0.x,sv0.x-R.right,R.top-sv0.y,sv0.y-R.bottom):99;
+   check(`${w}px the label "Tap the star ✨" right beside the star, no animation or transition`,!!z.tip&&z.tip.text==="Tap the star ✨"&&z.tip.anim==="none"&&parseFloat(z.tip.trans)===0&&gap>=0&&gap<=16,{tip:z.tip,c:sv0,gap});
+   const lit=await zoneLit(p);
+   check(`${w}px no twinkle, shooting star or sparkle within 80px of the star, nor on the label, while the label shows`,lit.every(n=>n===0),lit);}
   /* The layout is the same with and without it. */
   {const L=`JSON.stringify([...document.querySelectorAll('#canvas .mhead > *:not(.hfx-star), #canvas [data-vw], #canvas [data-day]')].slice(0,60).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}))`;
    const a=await ev(p,L);await ev(p,`document.querySelector('.hfx-star').remove();true`);const b2=await ev(p,L);await ev(p,`paHoliday.sync();true`);await wait(100);
@@ -395,6 +409,13 @@ try{
   check(`${w}px a tap on the top star: the ribbon unwinds, the star shrinks back`,q.effect==="christmas"&&q.tree&&q.tree.folding&&!q.star.full,q.tree);
   await wait(1100);q=await st(p);
   check(`${w}px folded: the normal day, the stars, no greeting, the small star in its place`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&q.greets===0&&!!q.star&&!q.star.full&&near(q.star.c,c0),{e:q.effect,g:q.greeting,star:q.star});
+  check(`${w}px folded: the label is back`,!!q.star&&!!q.star.tip&&q.star.tip.text==="Tap the star ✨",q.star&&q.star.tip);
+  /* A tap on the label's words: the tree, as from the star. */
+  {const R=q.star.tip.rect,lx=(R.left+R.right)/2,ly=(R.top+R.bottom)/2;
+   await p.click(lx,ly);await wait(600);let z=await st(p);
+   check(`${w}px a tap on the label starts the tree; the label hides`,z.effect==="christmas"&&!!z.tree&&!z.tree.done&&z.greeting==="Merry Christmas, A&Y"&&!!z.star&&z.star.tip===null&&near(z.star.c,c0)&&z.star.btn.right-z.star.btn.left<=41&&(await ev(p,`getComputedStyle(document.querySelector('.hfx-star>i')).display`))==='none',{e:z.effect,star:z.star});
+   const sc=z.star.c;await p.click(sc.x,sc.y);await wait(1600);z=await st(p);
+   check(`${w}px folded again: the normal day, the label back in its place`,z.effect==="stars"&&z.tree===null&&!!z.star&&!!z.star.tip&&Math.abs(z.star.tip.rect.left-R.left)<1&&Math.abs(z.star.tip.rect.top-R.top)<1,{e:z.effect,tip:z.star&&z.star.tip});}
   if(phone){await realDate(p);continue}   /* the rest once, at 1440 */
   /* Quick taps: never a half-drawn tree left. */
   for(let i=0;i<5;i++){const c=(await starS(p)).c;await p.click(c.x,c.y);await wait(130)}

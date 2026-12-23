@@ -114,7 +114,11 @@ const FX = {
     pulse: 0.05, pulsePeriod: 4,  // the gold star's size, give or take this share, over this many s
     fold: 1,                // s for the ribbon to unwind downwards when the top star is tapped
     /* The small gold star in the header, Dec 1–25: it grows into the top star. */
-    star: { from: 1, to: 25, width: 14, tap: 40, glow: 3.2, grow: 0.4 }   // December days; px wide; px tap area; s per glow; s to grow
+    star: { from: 1, to: 25, width: 14, tap: 40, glow: 3.2, grow: 0.4,   // December days; px wide; px tap area; s per glow; s to grow
+      /* Its label, still, beside it until the tree starts; px gap from the
+         star, px font (desktop, phone), px padding of its tap area, and the
+         px radius around the star kept clear of twinkles while it shows. */
+      tip: { text: "Tap the star ✨", gap: 6, size: 13, phone: 12, min: 10, pad: 2, clear: 80 } }
   },
   newyear: {
     burstEvery: [4000, 6000],   // ms
@@ -504,6 +508,20 @@ function drawTreeCanvas() {
 }
 const hits = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
+/* Every word, control, day cell and the ticker in Calendar's area, page
+   px; the star and its label left out. */
+function clearOf(area) {
+  const obs = [], range = document.createRange(), walk = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.nodeValue.trim() || n.parentElement.closest(".hfx-star")) continue;
+    range.selectNodeContents(n);
+    for (const q of range.getClientRects()) if (q.width && q.height) obs.push(q);
+  }
+  area.querySelectorAll("button,a,input,select,textarea,svg,img,[role=button],[data-day],[data-vw]").forEach((e) => { if (e.closest(".hfx-star")) return; const q = e.getBoundingClientRect(); if (q.width && q.height) obs.push(q); });
+  const tick = $(".ticker"); if (tick) { const q = tick.getBoundingClientRect(); if (q.width && q.height) obs.push(q); }
+  return obs;
+}
+
 /* Where it goes in Calendar's header: the largest free box up to its size,
    between the title (and the greeting beside it) and the arrows, nearest
    the middle of that gap; never over a word, a button, the ticker, the
@@ -514,13 +532,7 @@ function headerSpot(head) {
   const R = (e) => e && e.getBoundingClientRect(), ar = R(area), hr = R(head), tr = R(h1), nr = nav ? R(nav) : null;
   /* Everything that must stay clear: words, controls, day cells, the ticker. */
   const obs = [], range = document.createRange(), walk = document.createTreeWalker(area, NodeFilter.SHOW_TEXT);
-  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-    if (!n.nodeValue.trim()) continue;
-    range.selectNodeContents(n);
-    for (const q of range.getClientRects()) if (q.width && q.height) obs.push(q);
-  }
-  area.querySelectorAll("button,a,input,select,textarea,svg,img,[role=button],[data-day],[data-vw]").forEach((e) => { if (e.closest(".hfx-star")) return; const q = R(e); if (q.width && q.height) obs.push(q); });
-  const tick = $(".ticker"); if (tick) { const q = R(tick); if (q.width && q.height) obs.push(q); }
+  obs.push(...clearOf(area));
   /* Below the header's controls: the first thing there is the floor. */
   const vw = area.querySelector("[data-vw]"), sw = vw && vw.parentElement;
   const ctrl = Math.max(tr.bottom, nr ? nr.bottom : 0, sw ? R(sw).bottom : 0);
@@ -614,6 +626,8 @@ const STAR_CSS = `.hfx-star{position:absolute;z-index:2;margin:0;padding:0;borde
 .hfx-star>span{position:absolute;display:block;pointer-events:none;transition:transform var(--hfx-grow,.4s) ease}
 .hfx-star>span>svg{display:block;animation:hfx-glow var(--hfx-glow,3.2s) ease-in-out infinite}
 .hfx-star.full>span>svg{animation:hfx-top var(--hfx-pulse,4s) ease-in-out infinite}
+.hfx-star>i{position:absolute;display:none;white-space:nowrap;pointer-events:auto;box-sizing:border-box;padding:var(--hfx-pad,4px);font:italic 500 13px/1.2 var(--fd,"Cormorant Garamond"),serif;letter-spacing:.01em;color:var(--gold,#a07c2a);animation:none;transition:none}
+.hfx-star.tip>i{display:block}
 @keyframes hfx-glow{0%,100%{transform:scale(.7);opacity:.7}50%{transform:scale(1);opacity:1}}
 @keyframes hfx-top{0%,100%{transform:scale(1)}25%{transform:scale(1.05)}75%{transform:scale(.95)}}
 @media (prefers-reduced-motion:reduce){.hfx-star>span{transition:none}.hfx-star>span>svg,.hfx-star.full>span>svg{animation:none}}`;
@@ -624,7 +638,7 @@ function makeStar() {
   if (!document.getElementById("hfx-star-css")) { const st = document.createElement("style"); st.id = "hfx-star-css"; st.textContent = STAR_CSS; document.head.appendChild(st); }
   const b = document.createElement("button");
   b.type = "button"; b.className = "hfx-star"; b.setAttribute("aria-label", "Play Christmas");
-  b.innerHTML = `<span><svg viewBox="66 4 28 28" aria-hidden="true" focusable="false"><polygon points="${STAR_PTS}" fill="${RT.gold}" stroke="${RT.gold}" stroke-width="2" stroke-linejoin="round"/></svg></span>`;
+  b.innerHTML = `<span><svg viewBox="66 4 28 28" aria-hidden="true" focusable="false"><polygon points="${STAR_PTS}" fill="${RT.gold}" stroke="${RT.gold}" stroke-width="2" stroke-linejoin="round"/></svg></span><i aria-hidden="true"></i>`;
   b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); tapStar(); });
   b.addEventListener("pointerdown", (e) => e.stopPropagation());
   return b;
@@ -654,9 +668,41 @@ function placeStar() {
   if (getComputedStyle(head).position === "static") head.style.position = "relative";
   const hr = head.getBoundingClientRect();
   /* Its tap area: centred on the star, never above the area's content. */
-  const L = Math.round(cx - c.tap / 2 - hr.left), Tp = Math.round(Math.max(cy - c.tap / 2, (sp.band || sp.top) - 4) - hr.top);
+  const band = (sp.band || sp.top) - 4;
+  const box = { left: cx - c.tap / 2, top: Math.max(cy - c.tap / 2, band) };
+  /* The label, until the tree starts: on the first side that is clear. It
+     stands out of the button but is part of it, so a tap on it is a tap
+     on the star; its own box (padded) is its tap area. */
+  const lab = star.lastChild, tip = c.tip;
+  lab.textContent = tip.text;
+  lab.style.setProperty("--hfx-pad", tip.pad + "px");
+  star.classList.add("tip");
+  let at = null;
+  if (effect !== "christmas") {
+    const area = $("#canvas"), ar = area.getBoundingClientRect(), obs = clearOf(area), half = c.width / 2 + tip.gap - tip.pad;
+    area.querySelectorAll("h1").forEach((e) => obs.push(e.getBoundingClientRect()));   // the title's whole box, not just its words
+    /* Right of it, then under, left, over (each slid a little along the
+       star's side), as large as fits. */
+    find: for (let f = isPhone() ? tip.phone : tip.size; f >= tip.min; f--) {
+      lab.style.fontSize = f + "px";
+      const lw = lab.offsetWidth, lh = lab.offsetHeight, slide = [0], lift = [0];
+      for (let d = 4; d <= lw / 2; d += 4) slide.push(-d, d);
+      for (let d = 2; d <= lh / 2; d += 2) lift.push(-d, d);
+      const sides = [...lift.map((d) => [cx + half, cy - lh / 2 + d]), ...slide.map((d) => [cx - lw / 2 + d, cy + half - 2]),
+        ...lift.map((d) => [cx - half - lw, cy - lh / 2 + d]), ...slide.map((d) => [cx - lw / 2 + d, cy - half - lh + 2])];
+      for (const [x, y] of sides) {
+        const q = { left: x, top: y, right: x + lw, bottom: y + lh };
+        if (q.top < band || q.left < ar.left + 2 || q.right > ar.left + area.clientWidth - 2) continue;
+        if (obs.some((o) => hits(q, o))) continue;
+        at = q; break find;
+      }
+    }
+  }
+  star.classList.toggle("tip", !!at);
+  const L = Math.round(box.left - hr.left), Tp = Math.round(box.top - hr.top);
   Object.assign(star.style, { left: L + "px", top: Tp + "px", width: c.tap + "px", height: c.tap + "px" });
   const bl = hr.left + L, bt = hr.top + Tp;
+  if (at) { lab.style.left = at.left - bl + "px"; lab.style.top = at.top - bt + "px"; }
   star.style.setProperty("--hfx-glow", c.glow + "s");
   star.style.setProperty("--hfx-pulse", FX.ribbon.pulsePeriod + "s");
   const sp2 = star.firstChild, svg = sp2.firstChild, px = 28 * k;
@@ -759,8 +805,27 @@ function arcBox(p0, p1, p2) {
   return { left, right, top, bottom };
 }
 
+/* While the star's label shows: the star's centre and the label's box, in
+   the canvas's px, where no twinkle is drawn. */
+function tipZone() {
+  if (!star || !star.isConnected || !star.classList.contains("tip") || !cv) return null;
+  const r = cv.getBoundingClientRect(), s2 = star.firstChild.firstChild.getBoundingClientRect(), l = star.lastChild.getBoundingClientRect(), p = 8;
+  return { x: s2.left + s2.width / 2 - r.left, y: s2.top + s2.height / 2 - r.top, r: FX.ribbon.star.tip.clear,
+    left: l.left - r.left - p, top: l.top - r.top - p, right: l.right - r.left + p, bottom: l.bottom - r.top + p };
+}
+const inZone = (z, x, y, m) => Math.hypot(x - z.x, y - z.y) <= z.r + m || (x >= z.left - m && x <= z.right + m && y >= z.top - m && y <= z.bottom + m);
 function drawStars(dt) {
+  const zone = tipZone();
+  if (!zone) { drawSky(dt, null); return; }
+  /* Nothing drawn in the zone: not a twinkle, a shooting star or its sparkles. */
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(zone.x, zone.y, zone.r, 0, Math.PI * 2); ctx.clip("evenodd");
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.rect(zone.left, zone.top, zone.right - zone.left, zone.bottom - zone.top); ctx.clip("evenodd");
+  try { drawSky(dt, zone); } finally { ctx.restore(); }
+}
+function drawSky(dt, zone) {
   const c = FX.stars, o = c.shooting;
+
   /* The sky: each star its own clock. */
   for (let i = 0; i < stars.length; i++) {
     const s = stars[i];
@@ -769,6 +834,7 @@ function drawStars(dt) {
     if (s.age >= s.life) { stars[i] = newStar(false); continue; }
     if (s.y > H + s.r) s.y -= H + 2 * s.r;
     if (s.age <= 0) continue;
+    if (zone && inZone(zone, s.x, s.y, s.r * 2)) continue;
     const k = Math.sin(Math.PI * (s.age / s.life));
     ctx.globalAlpha = s.peak * Math.pow(k, 1.4);
     ctx.fillStyle = s.color;
@@ -1066,6 +1132,9 @@ function starState() {
   const b = star.getBoundingClientRect(), s2 = star.firstChild.firstChild.getBoundingClientRect(), sc = star.firstChild.style.transform;
   return { btn: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, c: { x: s2.left + s2.width / 2, y: s2.top + s2.height / 2 }, w: s2.width,
     full: starFull, folding: foldAt !== null, label: star.getAttribute("aria-label"), cursor: getComputedStyle(star).cursor, scale: sc,
+    tip: star.classList.contains("tip") ? (() => { const l = star.lastChild, q = l.getBoundingClientRect(), cs = getComputedStyle(l);
+      return { text: l.textContent, rect: { left: q.left, top: q.top, right: q.right, bottom: q.bottom }, anim: cs.animationName, trans: cs.transitionDuration }; })() : null,
+    zone: tipZone(),
     top: tbox && tWhere === "header" ? { x: tbox.left + 80 * tk, y: tbox.top + 18 * tk } : null };
 }
 /* Hosts handed in before this file ran. */
