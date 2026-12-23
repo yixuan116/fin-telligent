@@ -382,7 +382,7 @@ try{
   await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,FAKE("2026-07-15T12:00:00"));
   await p.clickOn('[data-gesture]');await wait(900);
   let h=await hs();
-  check("🪄 on a day with no effect (Jul 15, 2026, before the first month look): no canvas, no greeting",h&&h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
+  check("🪄 on a day with no effect (Jul 15, 2026, a month with no line): no canvas, no greeting",h&&h.effect===null&&h.dom===0&&h.greets===0&&!h.running,h);
   const r0=await rate();
   await leave();
   await p.goto(`${B}/?fx=christmas`);await wait(1800);await ev(p,STUBS);

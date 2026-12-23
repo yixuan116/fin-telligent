@@ -16,11 +16,10 @@
  * the other; paging within the same look does not restart it.
  *
  *   a month in MONTH_LOOKS          its look (stars: twinkling stars, shooting stars on rainbow arcs)
- *   from Dec 2026, not in the table stars, until its own look is made
- *   before Dec 2026                 nothing: no canvas, no greeting
+ *   any month not in the table      nothing: no canvas, no greeting
  *
- * Special days win over the month's look, only on the real day and only
- * while the month on screen is the one holding today:
+ * Special days win over the month's look (or its having none), only on
+ * the real day and only while the month on screen is the one holding today:
  *
  *   Dec 24–25        christmas     (the stars' sky, with its greeting and a ribbon tree)
  *   Dec 31 – Jan 1   newyear       (thin fireworks, then gold dust)
@@ -66,7 +65,8 @@
 try {
 
 /* ---- the month table: each month's look, kept for good ----
-   "YYYY-MM": the look's name. December 2027 gets a line of its own, so
+   "YYYY-MM": the look's name. Only a month with a line shows a look; any
+   other month shows none. December 2027 gets a line of its own, so
    December 2026 keeps this one. "stars" is drawn in this file; any other
    name is holiday/looks/<name>.js. sw.js reads these lines to keep every
    look offline, so keep one entry a line, in this form. */
@@ -74,8 +74,6 @@ const MONTH_LOOKS = {
   "2026-12": "stars",
   "2027-01": "stars"
 };
-/* From this month on, a month with no line shows stars; before it, nothing. */
-const FIRST_MONTH = "2026-12";
 /* Looks drawn here rather than from a file of their own. */
 const BUILT_IN = ["stars"];
 
@@ -201,10 +199,10 @@ const kind = (fx) => (Object.prototype.hasOwnProperty.call(FX.birthdays, fx) ? "
 const pad2 = (n) => String(n).padStart(2, "0");
 const monthKey = (d) => d.getFullYear() + "-" + pad2(d.getMonth() + 1);
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
-/* A month's own look, or null. */
+/* A month's own look, or null: only a month with a line has one. */
 function lookFor(mk) {
-  if (!MONTH_RE.test(mk || "") || mk < FIRST_MONTH) return null;
-  return Object.prototype.hasOwnProperty.call(MONTH_LOOKS, mk) ? MONTH_LOOKS[mk] : "stars";
+  if (!MONTH_RE.test(mk || "")) return null;
+  return Object.prototype.hasOwnProperty.call(MONTH_LOOKS, mk) ? MONTH_LOOKS[mk] : null;
 }
 /* The special day a date is, or null. */
 function specialFor(date) {
