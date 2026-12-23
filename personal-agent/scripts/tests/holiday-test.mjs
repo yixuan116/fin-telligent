@@ -3,7 +3,8 @@
    Calendar opened again, the way the effect reads the date.
 
    - every range's first and last day gives its effect; Nov 30, Jan 6,
-     Jan 15 and Jan 17 give nothing, no canvas and no greeting; the pure
+     Jan 15, Jan 17, Mar 27 and Mar 29 give nothing; Mar 28 is Alex's
+     birthday, the same effect as Jan 16 with its own name, no canvas and no greeting; the pure
      function agrees for every day of a leap year; midnight turns it over
    - Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027
    - ?fx= previews at 1440px and 390px on Calendar and on 🪄, on none of
@@ -76,7 +77,7 @@ try{
 
  /* ---- the pure function, every day of 2028 (a leap year) ---- */
  const table=await ev(p,`(()=>{const out=[];for(let d=new Date(2028,0,1);d.getFullYear()===2028;d=new Date(d.getFullYear(),d.getMonth(),d.getDate()+1))out.push([d.getMonth()+1,d.getDate(),paHoliday.effectFor(d)]);return out})()`);
- const expect=(m,d)=>m===12?(d===24||d===25?"christmas":d===31?"newyear":"stars"):m===1?(d===1?"newyear":d>=2&&d<=5?"stars":d===16?"birthday":null):null;
+ const expect=(m,d)=>m===12?(d===24||d===25?"christmas":d===31?"newyear":"stars"):m===1?(d===1?"newyear":d>=2&&d<=5?"stars":d===16?"birthday":null):m===3&&d===28?"birthday-alex":null;
  const wrong=table.filter(([m,d,f])=>f!==expect(m,d));
  check("effectFor: every day of 2028 maps to its effect, nothing outside the ranges",table.length===366&&!wrong.length,wrong.slice(0,5));
 
@@ -84,7 +85,8 @@ try{
  const DAYS=[["2026-12-01","stars"],["2026-12-23","stars"],["2026-12-24","christmas","Merry Christmas, A&Y"],["2026-12-25","christmas","Merry Christmas, A&Y"],
   ["2026-12-26","stars"],["2026-12-30","stars"],["2026-12-31","newyear","Happy New Year 2027"],["2027-01-01","newyear","Happy New Year 2027"],
   ["2027-01-02","stars"],["2027-01-05","stars"],["2027-01-16","birthday","Happy Birthday, Yixuan"],
-  ["2026-11-30",null],["2027-01-06",null],["2027-01-15",null],["2027-01-17",null]];
+  ["2027-03-28","birthday-alex","Happy Birthday, Alex"],["2028-03-28","birthday-alex","Happy Birthday, Alex"],
+  ["2026-11-30",null],["2027-01-06",null],["2027-01-15",null],["2027-01-17",null],["2027-03-27",null],["2027-03-29",null]];
  for(const [day,fx,g] of DAYS){
   await fake(p,day+"T12:00:00");await reopen(p);await wait(150);
   const s=await st(p);
@@ -110,16 +112,17 @@ try{
  await realDate(p);
 
  /* ---- the previews, at 1440 and 390 ---- */
+ const PREV=["stars","christmas","newyear","birthday","birthday-alex"],isBday=fx=>fx==="birthday"||fx==="birthday-alex";
  for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
   if(phone)await p.emulate({width:w,height:h,dpr:3,mobile:true});
-  for(const fx of ["stars","christmas","newyear","birthday"]){
+  for(const fx of PREV){
    await p.goto(`${B}/?fx=${fx}`);await wait(900);await setup(p);
    /* On a day with no effect of its own: the preview alone shows. */
    await fake(p,"2027-07-15T12:00:00");
    await click(p,CAL);await wait(200);await reopen(p);
    if(!phone)await view(p,"month");
    const s=await st(p);
-   const greet={stars:"",christmas:"Merry Christmas, A&Y",newyear:"Happy New Year 2028",birthday:"Happy Birthday, Yixuan"}[fx];
+   const greet={stars:"",christmas:"Merry Christmas, A&Y",newyear:"Happy New Year 2028",birthday:"Happy Birthday, Yixuan","birthday-alex":"Happy Birthday, Alex"}[fx];
    check(`${w}px ?fx=${fx}: runs on Calendar on any day${greet?`, "${greet}"`:""}`,s.effect===fx&&s.preview===fx&&s.canvas&&s.running&&s.greeting===greet,s);
    if(fx==="stars"||fx==="christmas"){
     check(`${w}px ${fx}: ${phone?42:75} stars`,s.stars===(phone?42:75),s);
@@ -146,11 +149,11 @@ try{
     check(`${w}px ${fx}: the sky in aurora only: stars in the five, the shooting star one of the four, sparkles a mix of the four`,q.starColors.every(c=>AUR.includes(c))&&(phone||q.starColors.length===5)&&SEQ.includes(q.shotColor)&&q.sparkleColors.every(c=>SEQ.includes(c)),{stars:q.starColors,shot:q.shotColor,sparkles:q.sparkleColors});
    }else await wait(fx==="newyear"?700:900);
    await p.shot(`${SHOTS}/holiday-${fx}-${w}.png`);
-   if(fx==="birthday"){const s3=await st(p);check(`${w}px birthday: confetti and its one burst`,s3.confetti>0&&s3.bursts===1,s3)}
+   if(isBday(fx)){const s3=await st(p);check(`${w}px ${fx}: confetti and its one burst`,s3.confetti>0&&s3.bursts===1,s3)}
    const fontOk=await ev(p,`(()=>{const e=document.querySelector('.hfx-greet');if(!e)return true;const c=getComputedStyle(e);return /Cormorant|var|serif/.test(c.fontFamily)&&parseFloat(c.fontSize)>=9&&parseFloat(c.opacity)>0.8})()`);
    check(`${w}px ${fx}: the greeting is in the A&Y serif, readable size`,fontOk);
    /* While it runs: a day opens, an edit saves, the area scrolls, the chat takes text. */
-   const title=`Seasonal check ${w}-${["stars","christmas","newyear","birthday"].indexOf(fx)}`;
+   const title=`Seasonal check ${w}-${PREV.indexOf(fx)}`;
    const day=await ev(p,`(()=>{const d=[...document.querySelectorAll('#canvas [data-day]')].find(e=>e.getBoundingClientRect().height>0&&(e.classList.contains('day')||e.classList.contains('wd')));if(!d)return null;d.scrollIntoView({block:'center'});const r=d.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+Math.min(r.height/2,14),k:d.dataset.day}})()`);
    const hit=await ev(p,`(()=>{const e=document.elementFromPoint(${day.x},${day.y});return !!e&&!!e.closest('[data-day]')&&!e.closest('.hfx-canvas')})()`);
    check(`${w}px ${fx}: a click on a day reaches the day, not the canvas`,hit);
@@ -190,7 +193,7 @@ try{
     for(let k=0;k<60&&!gq.shooting;k++){await wait(80);gq=await st(p)}
     await wait(800);gq=await st(p);
     check(`${w}px ${fx} on 🪄: a shooting star in view in aurora colours, sparkles behind it`,gq.shooting&&gq.sparkles>2&&SEQ.includes(gq.shotColor)&&gq.starColors.every(c=>AUR.includes(c)),gq);
-   }else if(fx==="birthday")check(`${w}px birthday on 🪄: half the confetti (${phone?17:33})`,gq.confetti===(phone?17:33),gq);
+   }else if(isBday(fx))check(`${w}px ${fx} on 🪄: half the confetti (${phone?17:33})`,gq.confetti===(phone?17:33),gq);
    else await wait(1800);
    if(fx==="newyear")check(`${w}px newyear on 🪄: the fireworks burst`,(await st(p)).bursts>=1,await st(p));
    await p.shot(`${SHOTS}/holiday-gesture-${fx}-${w}.png`);
@@ -247,6 +250,8 @@ try{
  const OLD={newyear:{burstEvery:[4000,6000],firstBurst:900,window:30000,top:[0.08,0.36],particles:[46,62],speed:[70,145],drag:1.6,gravity:22,life:[1.6,2.4],trail:0.09,width:1.2,alpha:0.8,dust:{phone:22,desktop:44,radius:[0.7,1.6],fall:[3,9],alpha:[0.2,0.5],twinkle:[2,4],fadeIn:3}},
   birthday:{phone:34,desktop:66,size:[[3.5,6.5],[1.6,3]],fall:[11,24],sway:[8,20],swayPeriod:[5,10],spin:[0.4,1.4],flip:[0.3,0.9],alpha:[0.45,0.8],burst:{at:400,particles:70,speed:[50,120],drag:1.3,gravity:10,life:[1.8,2.8],alpha:0.7,top:0.22}}};
  for(const fx of ["newyear","birthday"])check(`${fx}: its config is unchanged`,JSON.stringify(await ev(p,`paHoliday.look('${fx}')`))===JSON.stringify(OLD[fx]),await ev(p,`paHoliday.look('${fx}')`));
+ check("birthday-alex draws the very same birthday: one config, the same object",JSON.stringify(await ev(p,`paHoliday.look('birthday-alex')`))===JSON.stringify(OLD.birthday)&&await ev(p,`paHoliday.look('birthday-alex')===paHoliday.look('birthday')`));
+ check("greetings: Jan 16 Yixuan, Mar 28 Alex",await ev(p,`paHoliday.greetingFor('birthday',new Date(2027,0,16))==='Happy Birthday, Yixuan'&&paHoliday.greetingFor('birthday-alex',new Date(2027,2,28))==='Happy Birthday, Alex'`));
  /* The planner, many times over, in the 1440 and 390 areas: every path an arc, all of it inside. */
  {
   const res=await ev(p,`(()=>{const bad=[];for(const [w,h] of [[1384,486],[354,760]])for(const d of ['lr','rl','tb','bt','dr','dl','ur','ul'])for(let i=0;i<150;i++){const q=paHoliday.planShot(d,w,h);
@@ -296,6 +301,10 @@ try{
   check("🪄 on Jan 1: New Year, Happy New Year 2027",s.effect==="newyear"&&s.greeting==="Happy New Year 2027",s);
   s=await gsDay("2027-01-16T12:00:00");
   check("🪄 on Jan 16: the birthday, Happy Birthday, Yixuan",s.effect==="birthday"&&s.greeting==="Happy Birthday, Yixuan",s);
+  s=await gsDay("2027-03-28T12:00:00");
+  check("🪄 on Mar 28: Alex's birthday by itself, Happy Birthday, Alex",s.host==="gesture"&&s.effect==="birthday-alex"&&s.greeting==="Happy Birthday, Alex"&&s.dom===1&&s.running&&s.confetti>0,s);
+  s=await gsDay("2027-03-29T12:00:00");
+  check("🪄 on Mar 29: nothing",s.effect===null&&s.dom===0&&s.greets===0,s);
   /* Back and forth, quickly: never two canvases, two greetings or two loops. */
   await fake(p,"2026-12-24T12:00:00");
   const seen=[];
@@ -368,14 +377,14 @@ try{
  try{
   const r=await rb.page("about:blank");
   await r.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
-  for(const fx of ["christmas","stars"]){
+  for(const fx of ["christmas","stars","birthday-alex"]){
    await r.goto(`${B}/?fx=${fx}`);await wait(900);await setup(r);await click(r,CAL);await wait(500);
    const s=await st(r);
-   check(`reduced motion, ${fx}: ${fx==="stars"?"nothing (stars have no greeting)":"the greeting"}, no canvas, no loop`,await ev(r,`matchMedia('(prefers-reduced-motion: reduce)').matches`)&&s.effect===fx&&!s.canvas&&s.dom===0&&!s.running&&s.greeting===(fx==="stars"?"":"Merry Christmas, A&Y"),s);
+   check(`reduced motion, ${fx}: ${fx==="stars"?"nothing (stars have no greeting)":"the greeting"}, no canvas, no loop`,await ev(r,`matchMedia('(prefers-reduced-motion: reduce)').matches`)&&s.effect===fx&&!s.canvas&&s.dom===0&&!s.running&&s.greeting===({stars:"",christmas:"Merry Christmas, A&Y","birthday-alex":"Happy Birthday, Alex"}[fx]),s);
    if(fx==="christmas")await r.shot(`${SHOTS}/holiday-reduced-christmas-1440.png`);
    await click(r,GS);await wait(500);
    const g=await st(r);
-   check(`reduced motion on 🪄, ${fx}: ${fx==="stars"?"nothing":"the greeting only"}, no canvas, no loop`,g.host==="gesture"&&g.effect===fx&&!g.canvas&&g.dom===0&&!g.running&&g.greeting===(fx==="stars"?"":"Merry Christmas, A&Y")&&g.greets===(fx==="stars"?0:1),g);
+   check(`reduced motion on 🪄, ${fx}: ${fx==="stars"?"nothing":"the greeting only"}, no canvas, no loop`,g.host==="gesture"&&g.effect===fx&&!g.canvas&&g.dom===0&&!g.running&&g.greeting===({stars:"",christmas:"Merry Christmas, A&Y","birthday-alex":"Happy Birthday, Alex"}[fx])&&g.greets===(fx==="stars"?0:1),g);
    await click(r,CAL);await wait(300);
   }
  }finally{await rb.close();rmSync(rprof,{recursive:true,force:true})}

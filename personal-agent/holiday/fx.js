@@ -11,10 +11,11 @@
  *   Dec 1–23, Dec 26–30, Jan 2–5   stars       (twinkling stars, shooting stars on rainbow arcs)
  *   Dec 24–25                       christmas   (the same sky, with its greeting)
  *   Dec 31 – Jan 1                  newyear     (thin fireworks, then gold dust)
- *   Jan 16                          birthday    (champagne and pearl confetti)
+ *   Jan 16                          birthday    (champagne and pearl confetti, Yixuan)
+ *   Mar 28                          birthday-alex (the same birthday, Alex)
  *   any other date                  nothing: no canvas, no greeting
  *
- * ?fx=stars|christmas|newyear|birthday shows that effect on any day, on
+ * ?fx=stars|christmas|newyear|birthday|birthday-alex shows that effect on any day, on
  * Calendar and the other hosts only; it is read from the address, never
  * stored.
  *
@@ -31,6 +32,12 @@ try {
 
 /* Every colour, count, speed and timing, in CSS px, seconds or ms. */
 const FX = {
+  /* Whose birthday, on which local date, every year: one entry each, all
+     drawn by the one birthday effect below; only the date and name differ. */
+  birthdays: {
+    birthday: { month: 1, day: 16, name: "Yixuan" },
+    "birthday-alex": { month: 3, day: 28, name: "Alex" }
+  },
   phoneMaxWidth: 760,     // at or below this window width, the phone counts apply
   dprMax: 2,
   zIndex: 0,              // under the day numbers, chips and menus (z 1 and up), over the cells' paper
@@ -110,7 +117,9 @@ const FX = {
   }
 };
 
-const EFFECTS = ["stars", "christmas", "newyear", "birthday"];
+const EFFECTS = ["stars", "christmas", "newyear", ...Object.keys(FX.birthdays)];
+/* What an effect draws: every birthday draws the one birthday. */
+const kind = (fx) => (Object.prototype.hasOwnProperty.call(FX.birthdays, fx) ? "birthday" : fx);
 
 /* The date's effect, or null. Pure: the same date gives the same answer. */
 function effectFor(date) {
@@ -123,8 +132,8 @@ function effectFor(date) {
   if (m === 1) {
     if (d === 1) return "newyear";
     if (d >= 2 && d <= 5) return "stars";
-    if (d === 16) return "birthday";
   }
+  for (const [fx, b] of Object.entries(FX.birthdays)) if (m === b.month && d === b.day) return fx;
   return null;
 }
 
@@ -133,7 +142,7 @@ function effectFor(date) {
 function greetingFor(effect, date) {
   if (effect === "christmas") return "Merry Christmas, A&Y";
   if (effect === "newyear") return "Happy New Year " + (date.getMonth() === 0 ? date.getFullYear() : date.getFullYear() + 1);
-  if (effect === "birthday") return "Happy Birthday, Yixuan";
+  if (kind(effect) === "birthday") return "Happy Birthday, " + FX.birthdays[effect].name;
   return "";
 }
 
@@ -575,7 +584,7 @@ function frame(now) {
   ctx.clearRect(0, 0, W, H);
   if (effect === "stars" || effect === "christmas") drawStars(dt);
   else if (effect === "newyear") drawNewYear(dt);
-  else if (effect === "birthday") drawBirthday(dt);
+  else if (kind(effect) === "birthday") drawBirthday(dt);
   raf = requestAnimationFrame(frame);
 }
 
@@ -602,7 +611,7 @@ function start(fx) {
   sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null; shots = 0; flown = []; bag = []; lastDir = "";
   nextBurst = FX.newyear.firstBurst; burstDone = false; nextShot = FX.stars.shooting.first;
   if (fx === "stars" || fx === "christmas") seedStars();
-  if (fx === "birthday") confetti = Array.from({ length: count(isPhone() ? FX.birthday.phone : FX.birthday.desktop) }, () => newConfetti(true));
+  if (kind(fx) === "birthday") confetti = Array.from({ length: count(isPhone() ? FX.birthday.phone : FX.birthday.desktop) }, () => newConfetti(true));
   if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe(host.area()); }
   resume();
 }
@@ -691,7 +700,7 @@ window.paHoliday = {
     shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
     starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H }),
   /* Which look an effect draws: stars and christmas share one. */
-  look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : fx === "birthday" ? FX.birthday : null),
+  look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : kind(fx) === "birthday" ? FX.birthday : null),
   planShot: (dir, w, h) => planShot(dir, w, h),
   /* The light and dark palettes New Year and the birthday draw from. */
   palettes: () => ({ light: FX.light, dark: FX.dark })
