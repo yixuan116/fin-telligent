@@ -130,16 +130,16 @@ const prof3=SP+"/chrome-prof-plan",prof4=SP+"/chrome-prof-plan2";rmSync(prof3,{r
  const t=new Date(),ym=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,"0")}`,D=n=>`${ym}-${String(n).padStart(2,"0")}`;
  const MON=t.toLocaleDateString("en-US",{month:"short"});
  const old={canvases:[{id:"cal",name:"Calendar",type:"calendar"}],active:"cal",
-  events:[{id:11,date:D(10),time:null,tmode:"none",title:"Old event A",big:false},{id:12,date:D(20),time:"09:00",tmode:null,title:"Old event B",big:false,notes:"kept"}],
+  events:[{id:11,date:D(10),time:null,tmode:"none",title:"Old event A",big:false},{id:12,date:D(20),time:"09:00",tmode:null,title:"Old event B",big:false,notes:"kept\n"+"A long line of notes for this day, to push the panel down. ".repeat(14)+"\n"+"More notes, on their own line.\n".repeat(8)}],
   msgs:[],seq:100,settings:{name:"A&Y Agent",theme:"",themeLabel:"",weekStart:"mon",ticker:true,speed:"normal",shTime:false,showTheme:false,weekend:true},
-  m3:true,m4:true,m10:true,m11:true,m12:true,m13:true,m14:true,fields:[],vals:{},retired:[],iconlib:{},iconsUsed:[],marks:[],period:{},minds:{},covers:[],tasks:{},pages:{}};
+  m3:true,m4:true,m10:true,m11:true,m12:true,m13:true,m14:true,fields:[{id:"f1",name:"Workout",type:"check",icon:"check",color:"c1"},{id:"f2",name:"Sleep",type:"text",icon:"moon",color:"c5"}],vals:{[D(20)]:{f1:true,f2:"7h"}},retired:[],iconlib:{},iconsUsed:[],marks:[],period:{},minds:{},covers:[],tasks:{},pages:{}};
  const pr=await fetch(B+"/api/state",{method:"PUT",headers:{cookie:ck,"content-type":"application/json"},body:JSON.stringify({state:old,baseUpdatedAt:cur.updatedAt,owner:cur.userId})});
  chk("plan: an old saved state with no plans is written",pr.status===200&&!("plans" in old),pr.status);
  const server=async()=>(await (await fetch(B+"/api/state",{headers:{cookie:ck}})).json()).state;
  const b3=await launch(prof3,{size:"1440,950"});
  try{
   const p=scrolled(await b3.page("about:blank"));
-  const desk=async w=>{await p.emulate({width:w,height:950,dpr:1,mobile:false});await wait(400);await evq(p,`dispatchEvent(new Event('resize'));true`);await wait(500)};
+  const desk=async(w,h=950)=>{await p.emulate({width:w,height:h,dpr:1,mobile:false});await wait(400);await evq(p,`dispatchEvent(new Event('resize'));true`);await wait(500)};
   const phoneV=async()=>{await p.emulate({width:390,height:844});await wait(400);await evq(p,`dispatchEvent(new Event('resize'));true`);await wait(600)};
   await desk(1440);
   await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(2000);
@@ -172,7 +172,7 @@ const prof3=SP+"/chrome-prof-plan",prof4=SP+"/chrome-prof-plan2";rmSync(prof3,{r
   await evq(p,`document.querySelector('[data-vw=month]').click();true`);await wait(300);
   await p.shot(SHOTS+"/plan-now-1440.png");
   await mode("plan");
-  chk("plan: Plan adds the list at the foot of the day panel",await evq(p,`(()=>{const a=document.querySelector('#agenda'),l=document.querySelector('#anytime');return !!l&&a.contains(l)&&a.lastElementChild===l&&l.querySelector('.plh b').textContent==='Anytime'&&l.querySelector('.plh i').textContent==='0'&&l.querySelector('.addev').textContent==='+ Add a plan'})()`));
+  chk("plan: Plan puts the list first in the day panel, above the weekday",await evq(p,`(()=>{const a=document.querySelector('#agenda'),l=document.querySelector('#anytime'),f=[...a.children].find(e=>getComputedStyle(e).display!=='none');return !!l&&f===l&&!!(l.compareDocumentPosition(a.querySelector('.dhd'))&Node.DOCUMENT_POSITION_FOLLOWING)&&l.querySelector('.plh b').textContent==='Anytime'&&l.querySelector('.plh i').textContent==='0'&&l.querySelector('.addev').textContent==='+ Add a plan'})()`));
   await p.goto(`${B}/`);await wait(1800);
   await evq(p,`window.__errs=[];addEventListener('error',e=>__errs.push(e.message));true`);
   chk("plan: the choice is remembered on this device",await evq(p,`document.querySelector('.pmode [data-pm=plan]').getAttribute('aria-pressed')==='true'&&!!document.querySelector('#anytime')`));
@@ -271,6 +271,43 @@ const prof3=SP+"/chrome-prof-plan",prof4=SP+"/chrome-prof-plan2";rmSync(prof3,{r
    let moved=false;for(let i=0;i<30&&!moved;i++){await wait(500);moved=await evq(p,`!S.plans.some(x=>x.id===${fm})&&S.events.some(e=>e.id===${fm})`)}
    chk("plan: placed on the other device, it leaves this list too",moved);
   }finally{await b4.close()}
+  /* A short desktop with the chat dock open, on a day with long notes:
+     Plan shows the list without any scrolling, the check-ins go, and the
+     grid stays where it was. */
+  await desk(1376,732);
+  await mode("now");await p.clickOn(`.day[data-day="${D(20)}"]`);await wait(300);
+  await evq(p,`(()=>{document.querySelector('#canvas').scrollTop=0;return true})()`);await wait(200);
+  chk("plan: 1376x732: the chat dock is open",await evq(p,`(()=>{const d=document.querySelector('#dock');return !!d&&!d.classList.contains('down')&&d.getBoundingClientRect().height>100})()`));
+  const vals0=await evq(p,`JSON.stringify(S.vals)`);
+  chk("plan: 1376x732, Now: the check-ins are there with their values",await evq(p,`!!document.querySelector('#agenda .daily')&&document.querySelector('#agenda [data-chk="f1"]').getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('#agenda .daily input')].some(i=>i.value==='7h')`));
+  await p.shot(SHOTS+"/plan-now-1376.png");
+  await sameGrid("month at 1376x732",".grid");
+  await evq(p,`(()=>{document.querySelector('#canvas').scrollTop=0;return true})()`);
+  await p.click(...Object.values(await evq(p,`(()=>{const r=document.querySelector('.pmode [data-pm=plan]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`)));await wait(400);
+  const seen=await evq(p,`(()=>{const c=document.querySelector('#canvas'),cr=c.getBoundingClientRect(),ok=e=>{if(!e)return false;const r=e.getBoundingClientRect();return r.height>0&&r.top>=cr.top&&r.bottom<=cr.bottom&&r.bottom<=innerHeight};
+   return {top:c.scrollTop,head:ok(document.querySelector('.plh')),add:ok(document.querySelector('.anytime [data-act=newplan]')),level:Math.abs(document.querySelector('#anytime').getBoundingClientRect().top-document.querySelector('.mhead').getBoundingClientRect().top)<12}})()`);
+  chk("plan: 1376x732: switching to Plan shows Anytime and + Add a plan without scrolling, level with the month title",seen.top===0&&seen.head&&seen.add&&seen.level,seen);
+  chk("plan: 1376x732, Plan: the check-ins are hidden, the day's plans still there",await evq(p,`!document.querySelector('#agenda .daily')&&[...document.querySelectorAll('#agenda .ev .ttl')].some(t=>t.textContent.includes('Old event B'))&&!!document.querySelector('#agenda .dhd .cvadd')`));
+  await p.shot(SHOTS+"/plan-plan-1376.png");
+  await mode("now");
+  chk("plan: back in Now the check-ins are there with the same values",await evq(p,`!!document.querySelector('#agenda .daily')&&document.querySelector('#agenda [data-chk="f1"]').getAttribute('aria-pressed')==='true'&&[...document.querySelectorAll('#agenda .daily input')].some(i=>i.value==='7h')&&JSON.stringify(S.vals)===${JSON.stringify(vals0)}`));
+  chk("plan: in Now the list is not there",await evq(p,`!document.querySelector('#anytime')`));
+  /* a row held at the bottom edge scrolls the area down to the month's last week */
+  await mode("plan");await evq(p,`(()=>{document.querySelector('#canvas').scrollTop=0;return true})()`);await wait(200);
+  const lastDay=await evq(p,`(()=>{const d=[...document.querySelectorAll('.day:not(.out)')].pop();return d.dataset.day})()`);
+  const fold=await evq(p,`S.plans.find(x=>x.title==='Fold me').id`);
+  const out=await evq(p,`(async()=>{const c=document.querySelector('#canvas'),cr=c.getBoundingClientRect(),d=document.querySelector('.day[data-day="${lastDay}"]'),below=d.getBoundingClientRect().top>cr.bottom-10;
+   const dt=new DataTransfer(),s=document.querySelector('.anytime .pl[data-drag="${fold}"]');s.dispatchEvent(new DragEvent('dragstart',{bubbles:true,dataTransfer:dt}));
+   for(let i=0;i<60;i++){document.querySelector('#dock').dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,clientX:cr.left+200,clientY:cr.bottom-8,dataTransfer:dt}));await new Promise(r=>setTimeout(r,40));
+    const q=d.getBoundingClientRect();if(q.bottom<cr.bottom-80)break}
+   const q=d.getBoundingClientRect(),seen=q.top>=cr.top&&q.bottom<=cr.bottom;
+   d.dispatchEvent(new DragEvent('dragover',{bubbles:true,cancelable:true,dataTransfer:dt}));d.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:dt}));document.dispatchEvent(new DragEvent('dragend',{bubbles:true,dataTransfer:dt}));
+   return {below,scrolled:c.scrollTop,seen}})()`);
+  await wait(400);
+  chk("plan: holding a row at the bottom edge scrolls to the last week, which was out of sight",out.below===true&&out.scrolled>0&&out.seen===true,out);
+  chk("plan: and the row lands on the last day of the month",await evq(p,`S.events.some(e=>e.id===${fold}&&e.date==='${lastDay}')&&!S.plans.some(x=>x.id===${fold})`));
+  await p.clickOn('[data-plundo]');await wait(300);
+  chk("plan: Undo brings it back to the list",await evq(p,`S.plans.some(x=>x.id===${fold})&&!S.events.some(e=>e.id===${fold})`));
   /* a phone */
   await phoneV();
   for(const v of ["month","week"]){
@@ -281,11 +318,12 @@ const prof3=SP+"/chrome-prof-plan",prof4=SP+"/chrome-prof-plan2";rmSync(prof3,{r
   }
   await evq(p,`document.querySelector('[data-vw=month]').click();true`);await wait(300);
   await mode("now");await p.clickOn(`.day[data-day="${D(15)}"]`);await wait(500);
+  await evq(p,`(()=>{document.querySelector('#canvas').scrollTop=0;document.querySelector('#agenda').scrollTop=0;return true})()`);await wait(200);
   chk("plan: phone, Now: the sheet has no list",await evq(p,`document.querySelector('#agenda').classList.contains('up')&&!document.querySelector('#anytime')`));
   await p.shot(SHOTS+"/plan-now-390.png");
   await mode("plan");await p.clickOn(`.day[data-day="${D(15)}"]`);await wait(500);
-  chk("plan: phone, Plan: the list is the last thing in the sheet",await evq(p,`document.querySelector('#agenda').classList.contains('up')&&document.querySelector('#agenda').lastElementChild.id==='anytime'&&document.documentElement.scrollWidth<=390`));
-  await evq(p,`(()=>{const a=document.querySelector('#agenda');a.scrollTop=a.scrollHeight;return true})()`);await wait(300);
+  chk("plan: phone, Plan: the list is the first thing in the sheet, under Close",await evq(p,`(()=>{const a=document.querySelector('#agenda'),l=document.querySelector('#anytime'),r=l.getBoundingClientRect();return a.classList.contains('up')&&a.children[0].matches('.shut')&&a.children[1]===l&&a.scrollTop===0&&r.top>=a.getBoundingClientRect().top&&r.top<innerHeight&&document.documentElement.scrollWidth<=390})()`));
+  chk("plan: phone, Plan: no check-ins in the sheet",await evq(p,`!document.querySelector('#agenda .daily')`));
   await p.shot(SHOTS+"/plan-plan-390.png");
   chk("plan: no page errors",await evq(p,`__errs.length===0`),await evq(p,`__errs`));
  }finally{await b3.close()}

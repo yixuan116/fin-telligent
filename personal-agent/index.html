@@ -283,7 +283,7 @@ h1 em{font-style:italic;color:var(--soft);font-weight:500}
 .pmode{flex:none}
 .pmode button{min-height:40px;padding:6px 16px;font-size:14px}
 /* Anytime: plans with no day yet, at the foot of the day panel. */
-.anytime{margin-top:26px}
+.anytime{margin:0 0 22px;padding-bottom:4px;border-bottom:1px solid var(--rule)}
 .plh{display:flex;align-items:baseline;gap:8px;width:100%;min-height:36px;text-align:left}
 .plh b{font:500 12px/1 Jost,sans-serif;color:var(--soft);letter-spacing:.02em}
 .plh i{font-style:normal;font-size:12px;color:var(--soft)}
@@ -1440,10 +1440,10 @@ function sheetHtml(){
  return `
   <aside class="agenda${sheet?' up':''}" id="agenda">
    <button class="shut" data-act="shut">Close</button>
+   ${planList()}
    <div class="dhd"><h2>${sd.toLocaleDateString('en-US',{weekday:'long'})}</h2>${S.covers.some(c=>c.from<=sel&&c.to>=sel)?'':'<button class="cvadd" data-cvadd>+ Cover</button>'}</div>
    <p class="sub">${sd.toLocaleDateString('en-US',{month:'long',day:'numeric'})}</p>
-   ${sheetInner()}
-   ${planList()}
+   ${sheetInner(calMode==='plan')}
   </aside>`;
 }
 
@@ -1463,7 +1463,9 @@ function evForm(e){const tm=e.time?'set':(e.tmode||'none');return `
 
 /* Everything a day holds, with no frame around it: the sheet wraps this on
    a phone, the day view shows it on its own. */
-function sheetInner(){
+/* Plan leaves the daily check-ins out (their values stay as they are),
+   so the day's plans sit right under the Anytime list. */
+function sheetInner(noDaily){
  const byDay={};S.events.forEach(e=>(byDay[e.date]??=[]).push(e));
  Object.values(byDay).forEach(a=>a.sort((a,b)=>(a.time||'').localeCompare(b.time||'')));
  const list=byDay[sel]||[];
@@ -1473,11 +1475,11 @@ function sheetInner(){
   :'')
   +(editing==='new'?form({date:sel,title:'',time:null,tmode:'none'}):`<button class="addev" data-act="new">+ Add to this day</button>`);
  return `
-   <div class="daily">
+   ${noDaily?'':`<div class="daily">
     <button class="pertog${isPeriod(sel)?' on':''}" data-pertog="${sel}" style="--pc:${periodPaint()[sel]||PCOL[0]}" aria-pressed="${isPeriod(sel)}" aria-label="Period" title="Period"><span class="pbar"></span></button>
     <div class="chkrow">${fieldsOn(sel).map(f=>`<span class="chkitem" data-item="${f.id}">${control(f,sel)}<em class="fnm" data-fnm="${f.id}" tabindex="0" title="Tap to rename">${esc(f.name)}</em></span>`).join('')}
      <button class="tgl adding" data-addf="${sel}" aria-label="Add a daily item"><span class="plus">+</span></button></div>
-    <div id="addfield"></div></div>
+    <div id="addfield"></div></div>`}
    <div class="flex">${list.length?'<h4>Plans</h4>':''}${agenda}</div>
    ${(()=>{const d=doneOn(sel);return d.length?`<div class="donel"><h4>Done</h4>${d.map(t=>`<div class="dn"><b>✓</b><span>${esc(t.text)}</span></div>`).join('')}</div>`:''})()}`;
 }
@@ -3135,6 +3137,19 @@ $('#canvas').addEventListener('drop',ev=>{const d=ev.target.closest('[data-day]'
  if(!e&&S.plans.some(p=>p.id===dragId)){const id=dragId;dragId=null;placePlan(id,d.dataset.day);return}
  if(e){e.date=d.dataset.day;sel=e.date}dragId=null;editing=null;save();render()});
 $('#canvas').addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.day.drop').forEach(x=>x.classList.remove('drop'))});
+/* Held near the top or bottom edge of the calendar's area (or over the
+   dock below it), a drag scrolls the area, so a week out of sight can be
+   reached. Faster the nearer the edge. */
+let dragY=null,dragRaf=0;
+function edgeScroll(){
+ dragRaf=0;if(dragId==null||dragY==null)return;
+ const c=$('#canvas'),r=c.getBoundingClientRect(),E=70;let v=0;
+ if(dragY<r.top+E)v=-(r.top+E-dragY);else if(dragY>r.bottom-E)v=dragY-(r.bottom-E);
+ v=Math.max(-24,Math.min(24,Math.round(v/3)));
+ if(v){const t=c.scrollTop;c.scrollTop+=v;if(c.scrollTop!==t)dragRaf=requestAnimationFrame(edgeScroll)}
+}
+document.addEventListener('dragover',ev=>{if(dragId==null)return;dragY=ev.clientY;if(!dragRaf)dragRaf=requestAnimationFrame(edgeScroll)});
+['dragend','drop'].forEach(t=>document.addEventListener(t,()=>{dragY=null;cancelAnimationFrame(dragRaf);dragRaf=0}));
 /* inline edit: name */
 $('#mark').addEventListener('click',()=>{const m=$('#mark');if(m.isContentEditable)return;m.contentEditable='true';m.focus();const r=document.createRange();r.selectNodeContents(m);const sl=getSelection();sl.removeAllRanges();sl.addRange(r)});
 const doneName=()=>{const m=$('#mark');if(!m.isContentEditable)return;m.contentEditable='false';S.settings.name=m.textContent.trim().slice(0,40);save();render();syncPanel()};
