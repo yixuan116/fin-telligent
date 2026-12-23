@@ -1,11 +1,13 @@
 /* Targets: the import endpoint (token, upsert, manual fields, soft
    deletes), the page (tab place, lines, logo fallback, verdict pill, mail
-   icon, HM name into Sweet Spot), Alex's 403, and Calendar and Sweet Spot
-   left as they were. Starts from an empty a-y-targets. */
+   icon, no HM column, the Date range on Time), Alex's 403, and Calendar
+   and Sweet Spot left as they were. Starts from an empty a-y-targets.
+   Screenshots go to PA_TEST_SHOTS when it is set, else into the run. */
 import { launch } from "../cdp.mjs";
 import { rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 const SP=process.env.PA_TEST_RUN, B="http://127.0.0.1:8799", TOKEN="test-targets-token";
+const SHOTS=process.env.PA_TEST_SHOTS||SP;
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
 const ev=async(pg,e)=>{await pg.eval(`window.__r=undefined;(async()=>{window.__r=JSON.stringify(await (0,eval)(${JSON.stringify(e)}))})()`);for(let i=0;i<100;i++){const v=await pg.eval(`window.__r`);if(typeof v==='string')return JSON.parse(v);await wait(50)}throw new Error('no result: '+e.slice(0,80))};
 let ok=0,bad=0;const check=(n,c,x)=>{c?ok++:bad++;console.log(c?"PASS":"FAIL",n,c?"":JSON.stringify(x))};
@@ -70,14 +72,13 @@ try{
  check("company stored as first written, not re-cased",lines.includes("Acme Robotics"));
  // the header and its columns, by default
  const order=()=>ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.textContent)`);
- check("a header above the first line, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","Mail","HM"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-row')`),await order());
+ check("a header above the first line, default columns in order",JSON.stringify(await order())==='["Company","Role","Source","Time","Verdict","Mail"]'&&await ev(p,`document.querySelector('.tg-list').firstElementChild.classList.contains('tg-head')&&document.querySelector('.tg-head').nextElementSibling.classList.contains('tg-row')`),await order());
  const bgc=await ev(p,`(()=>{const s=document.createElement('span');s.style.color='var(--bg)';document.body.appendChild(s);const c=getComputedStyle(s).color;s.remove();return c})()`);
  check("header pinned, on the page background, small muted labels",await ev(p,`(()=>{const h=document.querySelector('.tg-head'),cs=getComputedStyle(h),l=getComputedStyle(h.querySelector('.tg-hl')),t=getComputedStyle(document.querySelector('.tg-row .tg-time'));return cs.position==='sticky'&&cs.top==='0px'&&cs.backgroundColor==='${bgc}'&&l.color===t.color&&l.fontSize===t.fontSize})()`));
  const aligned=()=>ev(p,`(()=>{const H={};document.querySelectorAll('.tg-head .tg-h[data-col]').forEach(h=>{const r=h.getBoundingClientRect();H[h.dataset.col]=[r.left,r.width]});return [...document.querySelectorAll('.tg-row')].every(r=>[...r.querySelectorAll('[data-col]')].every(c=>{const b=c.getBoundingClientRect();return Math.abs(b.left-H[c.dataset.col][0])<1&&Math.abs(b.width-H[c.dataset.col][1])<1}))})()`);
  check("every line lines up with the header",await aligned());
- const gapVM=()=>ev(p,`(()=>{const r=document.querySelector('.tg-row');const v=r.querySelector('[data-col=verdict]').getBoundingClientRect(),m=r.querySelector('[data-col=mail]').getBoundingClientRect();return Math.round(m.left-v.right)})()`);
- const g0=await gapVM();
- check("no HM yet: HM at its minimum, a small gap from Verdict to Mail",g0<=40+2*14+1&&(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===40,g0);
+ const noHm=()=>ev(p,`!document.querySelector('.tg-hm,.tg-hmc,[data-col=hm],[data-tg-hm]')&&![...document.querySelectorAll('.tg-head .tg-h')].some(h=>/\bHM\b/.test(h.textContent))`);
+ check("no HM column in the header or any line",await noHm());
  const sorted=()=>ev(p,`(()=>{const at=Object.fromEntries(__tgRoles.map(r=>[r.id,r.received_at||r.created_at]));const t=[...document.querySelectorAll('.tg-list > .tg-row')].map(e=>at[e.dataset.tg]);return t.length>0&&t.every((x,i)=>i===0||t[i-1]>=x)})()`);
  await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
  check("every line newer than the one below it",await sorted());
@@ -149,23 +150,18 @@ try{
  const r6=await imp([TODAY[1]]);
  check("a re-import does not bring it back",r6.body.added===0&&r6.body.skipped===1&&!(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.some(r=>r.company==="Hooli"),r6);
  check("no browser dialog anywhere",await ev(p,`__dlg===0`));
- // HM: a Sweet Spot person's name, which opens Sweet Spot's org chart on them
+ // HM is gone from the page; the field stays in the data
  const person=before[1].people.find(x=>!x.deleted_at&&x.full_name);
  await imp([{company:"Acme Robotics",title:"Senior FP&A Manager",hm_person_id:person.id}]);
  await p.clickOn('[data-pipe]');await wait(600);await p.clickOn('[data-targets]');await wait(1500);
- check("HM cell shows the Sweet Spot name",await ev(p,`document.querySelector('${row(ids["Acme Robotics"])} .tg-hm')?.textContent===${JSON.stringify(person.full_name)}`));
- check("HM empty when not set",await ev(p,`document.querySelector('${row(ids.Globex)} .tg-hmc').textContent===''`));
- await p.clickOn(`${row(ids["Acme Robotics"])} .tg-hm`);await wait(2500);
- check("clicking the HM opens Sweet Spot, Org chart, that person",await ev(p,`document.body.classList.contains('pipe-open')&&!document.body.classList.contains('targets-open')&&!!document.querySelector('#pipe-canvas .otree,#pipe-canvas .olane')&&document.querySelector('#pppanel')?.classList.contains('open')&&document.querySelector('[data-pipe]').getAttribute('aria-selected')==='true'&&document.querySelector('[data-targets]').getAttribute('aria-selected')==='false'`));
- await p.key("Escape");await wait(300);await p.clickOn('[data-pp=view][data-v=table]');await wait(400);
+ check("a role with an HM: no HM shown in its line or the header",await noHm()&&!(await ev(p,`document.querySelector('${row(ids["Acme Robotics"])}').textContent.includes(${JSON.stringify(person.full_name)})`)));
+ check("…and the API still keeps hm_person_id",(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.id===ids["Acme Robotics"]).hm_person_id===person.id);
  // columns: move Source before Role, size Company, reload, reset
- await p.clickOn('[data-targets]');await wait(1200);
- check("with an HM, the HM column takes its own width",(await ev(p,`Math.round(document.querySelector('.tg-head [data-col=hm]').getBoundingClientRect().width)`))===120);
  const hc=k=>ev(p,`(()=>{const r=document.querySelector('.tg-head .tg-h[data-col="${k}"] .tg-hl').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2,l:r.x}})()`);
  const srcAt=await hc("src"),roleAt=await hc("role");
  await p.drag({x:srcAt.x,y:srcAt.y},{x:roleAt.l+4,y:roleAt.y});await wait(400);
- check("dragging Source before Role moves the header",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail","HM"]',await order());
- check("and the column in every line",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>JSON.stringify([...r.querySelectorAll('[data-col]')].map(c=>c.dataset.col))==='["company","src","role","time","verdict","mail","hm"]')`)&&await aligned());
+ check("dragging Source before Role moves the header",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail"]',await order());
+ check("and the column in every line",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>JSON.stringify([...r.querySelectorAll('[data-col]')].map(c=>c.dataset.col))==='["company","src","role","time","verdict","mail"]')`)&&await aligned());
  check("Delete still last, not a header column",await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>r.querySelector('.tg-del')===r.lastElementChild||r.querySelector('.tg-del').nextElementSibling.classList.contains('tg-ask'))&&!document.querySelector('.tg-head [data-tg-drag=del]')`));
  const cw=()=>ev(p,`Math.round(document.querySelector('.tg-head .tg-h[data-col=company]').getBoundingClientRect().width)`);
  const w0=await cw();
@@ -181,7 +177,7 @@ try{
  const w2=await cw();
  await p.goto(`${B}/`);await wait(2500);
  await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
- check("order and width survive a reload",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail","HM"]'&&(await cw())===w2&&w2>190,{o:await order(),w2,now:await cw()});
+ check("order and width survive a reload",JSON.stringify(await order())==='["Company","Source","Role","Time","Verdict","Mail"]'&&(await cw())===w2&&w2>190,{o:await order(),w2,now:await cw()});
  const gr2=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=company]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
  await p.click(gr2.x,gr2.y,{count:2});await wait(300);
  check("a double click on the edge resets that column",(await cw())===190&&await aligned());
@@ -309,7 +305,7 @@ try{
  const tg=await ev(p,`(()=>{const r=document.querySelector('[data-tg-grip=time]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
  await p.drag(tg,{x:tg.x-200,y:tg.y});await wait(300);
  check("dragging Time narrower stops at its text",!(await tcut())&&Math.abs((await twid()).col-tw0.text)<=1,await twid());
- check("default order ends with Mail, HM, then Delete",JSON.stringify((await order()).slice(-2))==='["Mail","HM"]'&&await ev(p,`[...document.querySelectorAll('.tg-row.wide')].every(r=>{const c=[...r.querySelectorAll('[data-col]')].map(x=>x.dataset.col);return c.at(-2)==='mail'&&c.at(-1)==='hm'&&r.querySelector('[data-col=hm]').nextElementSibling===r.querySelector('.tg-del')})`));
+ check("default order ends with Mail, then Delete",(await order()).at(-1)==='Mail'&&await ev(p,`[...document.querySelectorAll('.tg-row.wide')].every(r=>{const c=[...r.querySelectorAll('[data-col]')].map(x=>x.dataset.col);return c.at(-1)==='mail'&&r.querySelector('[data-col=mail]').nextElementSibling===r.querySelector('.tg-del')})`));
  await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen');r.scrollIntoView({block:'center'});return true})()`);
  const adb=await ev(p,`(()=>{const r=[...document.querySelectorAll('.tg-row')].find(x=>x.querySelector('.tg-co').textContent==='Adyen').getBoundingClientRect();return {x:r.x+40,y:r.y+r.height/2}})()`);
  await p.mouse("mouseMoved",adb.x,adb.y);await wait(150);
@@ -319,17 +315,18 @@ try{
  await p.goto(`${B}/`);await wait(2500);
  await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
  const mig=await ev(p,`({o:[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col),cw:Math.round(document.querySelector('.tg-head .tg-h[data-col=company]').getBoundingClientRect().width),old:localStorage.getItem('shsf-targets-cols'),neu:JSON.parse(localStorage.getItem('shsf-targets-cols2')||'null')})`);
- check("an old saved order is replaced by the new default, its widths kept but Verdict's",JSON.stringify(mig.o)==='["company","role","src","time","verdict","mail","hm"]'&&mig.cw===222&&mig.old===null&&mig.neu&&!('verdict' in mig.neu.w)&&(await vw())>=(await widest())-1,mig);
- await ev(p,`localStorage.setItem('shsf-targets-cols2',JSON.stringify({order:["role","company","src","time","verdict","mail","hm"],w:{}}));localStorage.setItem('shsf-targets-cols',JSON.stringify({order:["hm","company","role","src","time","verdict","mail"],w:{}}));true`);
+ check("an old saved order is replaced by the new default, its widths kept but Verdict's",JSON.stringify(mig.o)==='["company","role","src","time","verdict","mail"]'&&mig.cw===222&&mig.old===null&&mig.neu&&!('verdict' in mig.neu.w)&&(await vw())>=(await widest())-1,mig);
+ await ev(p,`localStorage.setItem('shsf-targets-cols2',JSON.stringify({order:["role","hm","verdict","company","src","time","mail"],w:{company:205,hm:130}}));localStorage.setItem('shsf-targets-cols',JSON.stringify({order:["hm","company","role","src","time","verdict","mail"],w:{}}));true`);
  await p.goto(`${B}/`);await wait(2500);
  await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
- check("only once: an order saved after that stays",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col)`))==='["role","company","src","time","verdict","mail","hm"]');
+ check("only once: an order saved after that stays; a saved hm is dropped, the rest keep their order and width",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col)`))==='["role","verdict","company","src","time","mail"]'&&(await cw())===205&&await noHm(),await ev(p,`[...document.querySelectorAll('.tg-head .tg-h[data-col]')].map(h=>h.dataset.col)`));
+ check("a saved layout without dates: no date filter",await ev(p,`document.querySelector('.tg-fl').hidden&&!document.querySelector('[data-tg-f=time].on')&&document.querySelectorAll('.tg-list > .tg-row').length`)===(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.length);
  await ev(p,`localStorage.removeItem('shsf-targets-cols2');localStorage.removeItem('shsf-targets-cols');true`);
  await imp([{company:"Maybe Three",title:"Lead",applied_at:"2026-12-03",applied_match:"maybe",source:"Gmail"}]);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
  const id3=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles.find(r=>r.company==="Maybe Three").id;
  // column filters: Verdict (+ Category), Company, Source platform
- await imp([{company:"Filter Go GTM",title:"FP&A",verdict:"go",category:"GTM",received_at:now-7*60000,source:"Gmail",platform:"LinkedIn"},{company:"Filter Go Acct",title:"Accountant",verdict:"go",category:"Accounting",received_at:now-8*60000,source:"Gmail",platform:"Greenhouse"},{company:"Filter Hold GTM",title:"Analyst",verdict:"hold",category:"GTM",received_at:now-9*60000,source:"Gmail",platform:"LinkedIn"}]);
+ await imp([{company:"Night Owl",title:"Night Analyst",received_at:Date.parse("2026-12-10T06:30:00Z"),source:"Gmail",platform:"Lever"},{company:"Filter Go GTM",title:"FP&A",verdict:"go",category:"GTM",received_at:now-7*60000,source:"Gmail",platform:"LinkedIn"},{company:"Filter Go Acct",title:"Accountant",verdict:"go",category:"Accounting",received_at:now-8*60000,source:"Gmail",platform:"Greenhouse"},{company:"Filter Hold GTM",title:"Analyst",verdict:"hold",category:"GTM",received_at:now-9*60000,source:"Gmail",platform:"LinkedIn"}]);
  await p.clickOn('[data-pipe]');await wait(500);await p.clickOn('[data-targets]');await wait(1500);
  const fr=(await ev(p,`fetch('/api/targets').then(r=>r.json())`)).roles,N=fr.length;
  await ev(p,`fetch('/api/targets').then(r=>r.json()).then(j=>{window.__tgRoles=j.roles;return true})`);
@@ -338,7 +335,7 @@ try{
  const same=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort());
  const fstate=()=>ev(p,`({line:document.querySelector('.tg-fl').hidden?null:document.querySelector('.tg-fl').textContent,on:[...document.querySelectorAll('.tg-fi.on')].map(b=>b.dataset.tgF),pop:!document.querySelector('.tg-pop').hidden})`);
  check("no filter by default: every role, no Showing line, no icon filled",(await shownIds()).length===N&&(await fstate()).line===null&&(await fstate()).on.length===0,await fstate());
- check("a small filter icon on Company, Source and Verdict only",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head [data-tg-f]')].map(b=>b.dataset.tgF).sort()`))==='["company","src","verdict"]');
+ check("a small filter icon on Company, Source, Time and Verdict only",JSON.stringify(await ev(p,`[...document.querySelectorAll('.tg-head [data-tg-f]')].map(b=>b.dataset.tgF).sort()`))==='["company","src","time","verdict"]');
  await p.clickOn('[data-tg-f=verdict]');await wait(200);
  const pv=await ev(p,`({heads:[...document.querySelectorAll('.tg-pop .tg-fh')].map(h=>h.textContent),opts:[...document.querySelectorAll('.tg-pop input[data-tg-fk=verdict]')].map(i=>[i.value,+i.closest('label').querySelector('.tg-fn').textContent]),cats:[...document.querySelectorAll('.tg-pop input[data-tg-fk=category]')].map(i=>i.value)})`);
  const vCount={};fr.forEach(r=>{const v=vOf(r);vCount[v]=(vCount[v]||0)+1});
@@ -377,6 +374,50 @@ try{
  await p.clickOn('.tg-fclr');await wait(300);
  const fs2=await fstate();
  check("Clear filters restores every role, the line and the filled icons go",(await shownIds()).length===N&&fs2.line===null&&fs2.on.length===0&&!fs2.pop&&JSON.stringify(await ev(p,`JSON.parse(localStorage.getItem('shsf-targets-cols2')).f`))==='{}',fs2);
+ // Date: a From / To range on Time, by the California day of received_at (or created_at)
+ {const LAF=new Intl.DateTimeFormat("en-CA",{timeZone:"America/Los_Angeles",year:"numeric",month:"2-digit",day:"2-digit"});
+  const dayOf=r=>LAF.format(new Date(r.received_at||r.created_at)),ids_=f=>fr.filter(f).map(r=>r.id);
+  const setD=(b,v)=>ev(p,`(()=>{const i=document.querySelector('.tg-pop input[data-tg-fd=${b}]');i.value=${JSON.stringify(v)};i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));return i.value})()`);
+  const escP=()=>ev(p,`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
+  const savedD=()=>ev(p,`JSON.parse(localStorage.getItem('shsf-targets-cols2')).d||{}`);
+  const night=fr.find(r=>r.company==="Night Owl");
+  check("Night Owl's email: Dec 10 in UTC, Dec 9 in California",new Date(night.received_at).toISOString().slice(0,10)==="2026-12-10"&&dayOf(night)==="2026-12-09");
+  await p.clickOn('[data-tg-f=time]');await wait(200);
+  check("Time's funnel opens the same popover: one Date section, From and To date inputs",await ev(p,`(()=>{const s=document.querySelectorAll('.tg-pop');const i=[...document.querySelectorAll('.tg-pop input[data-tg-fd]')];return s.length===1&&!s[0].hidden&&[...s[0].querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Date'&&i.map(x=>x.dataset.tgFd+':'+x.type).join()==='from:date,to:date'&&[...s[0].querySelectorAll('.tg-fdl > span')].map(x=>x.textContent).join()==='From,To'})()`));
+  await setD('from','2026-12-10');await wait(200);
+  {const want=ids_(r=>dayOf(r)>="2026-12-10"),st=await fstate();
+   check("From only: that California day and later",same(await shownIds(),want)&&!want.includes(night.id)&&want.length>0&&want.length<N&&st.line===`Showing ${want.length} of ${N} · Clear filters`,{st,n:want.length});
+   check("…the Time funnel shows filled",st.on.join()==="time"&&await ev(p,`getComputedStyle(document.querySelector('[data-tg-f=time] path')).fill!=='none'`),st);}
+  await p.shot(SHOTS+"/targets-date-desk.png");
+  await setD('from','');await wait(150);
+  check("clearing From removes that bound: no filter",(await shownIds()).length===N&&(await fstate()).line===null&&(await fstate()).on.length===0&&JSON.stringify(await savedD())==='{}');
+  await setD('to','2026-12-09');await wait(200);
+  {const want=ids_(r=>dayOf(r)<="2026-12-09");check("To only: that California day and earlier",same(await shownIds(),want)&&want.includes(night.id)&&want.length<N,{got:await shownIds(),want});}
+  await setD('from','2026-12-09');await wait(200);
+  check("the same day in both: only that day",same(await shownIds(),ids_(r=>dayOf(r)==="2026-12-09"))&&(await shownIds()).includes(night.id),await shownIds());
+  await setD('to','2026-12-10');await wait(200);
+  check("a UTC Dec 10 that is Dec 9 in California stays in a Dec 9 range, out of Dec 10 alone",(await shownIds()).includes(night.id)&&(await setD('from','2026-12-10'),await wait(200),!(await shownIds()).includes(night.id)));
+  // AND with the others, and the Filter button's panel: Date first
+  const d0=dayOf(fr.find(r=>r.company==="Filter Go GTM"));
+  await setD('to','');await setD('from',d0);await wait(150);await escP();await wait(100);
+  await p.clickOn('[data-tg-f=verdict]');await wait(200);await p.clickOn('.tg-pop input[data-tg-fk=verdict][value="冲"]');await wait(300);
+  check("Date ANDs with Verdict",same(await shownIds(),ids_(r=>vOf(r)==="冲"&&dayOf(r)>=d0))&&JSON.stringify((await fstate()).on.sort())==='["time","verdict"]',await fstate());
+  await escP();await wait(100);
+  await ev(p,`document.querySelector('.tg-fbtn').click();true`);await wait(200);
+  check("the Filter button's panel: Date first, above Verdict, with its bound",await ev(p,`[...document.querySelectorAll('.tg-pop .tg-fh')].map(h=>h.textContent).join()==='Date,Verdict,Category,Company,Source platform'&&document.querySelector('.tg-pop input[data-tg-fd=from]').value===${JSON.stringify(d0)}`));
+  await escP();await wait(100);
+  check("the range is saved with the column layout",JSON.stringify(await savedD())===JSON.stringify({from:d0}),await savedD());
+  await p.goto(`${B}/`);await wait(2500);
+  await ev(p,`window.__errs=[];addEventListener('error',e=>{if(!(e.target instanceof HTMLImageElement))__errs.push(e.message)},true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));true`);
+  check("the range survives a reload",same(await shownIds(),ids_(r=>vOf(r)==="冲"&&dayOf(r)>=d0))&&(await fstate()).on.includes("time"),await fstate());
+  await p.clickOn('[data-tg-f=time]');await wait(200);
+  check("…its From shown in the popover",await ev(p,`document.querySelector('.tg-pop input[data-tg-fd=from]').value===${JSON.stringify(d0)}&&document.querySelector('.tg-pop input[data-tg-fd=to]').value===''`));
+  await escP();await wait(100);
+  await p.clickOn('.tg-fclr');await wait(300);
+  check("Clear filters clears the dates too",(await shownIds()).length===N&&(await fstate()).line===null&&(await fstate()).on.length===0&&JSON.stringify(await savedD())==='{}');
+  await p.clickOn('[data-tg-f=time]');await wait(200);
+  check("…and the inputs are empty",await ev(p,`[...document.querySelectorAll('.tg-pop input[data-tg-fd]')].every(i=>i.value==='')`));
+  await escP();await wait(100);}
  // 全选: a select-all row atop every checklist
  const fa=(k)=>ev(p,`(()=>{const a=document.querySelector('.tg-pop input[data-tg-fa=${k}]'),b=[...document.querySelectorAll('.tg-pop input[data-tg-fk=${k}]')];return a?{checked:a.checked,dash:a.indeterminate,on:b.filter(i=>i.checked).length,all:b.length}:null})()`);
  await p.clickOn('[data-tg-f=verdict]');await wait(200);
@@ -470,12 +511,18 @@ try{
  check("phone: no header, no dragging",await ev(p,`!document.querySelector('.tg-head')&&!document.querySelector('[data-tg-grip],[data-tg-drag]')`));
  check("phone: a Filter link by the title, no header icons",await ev(p,`getComputedStyle(document.querySelector('.tg-fbtn')).display!=='none'&&!document.querySelector('[data-tg-f]')`));
  await p.clickOn('.tg-fbtn');await wait(250);
- check("phone: the checklist is a bottom sheet with all four filters",await ev(p,`(()=>{const s=document.querySelector('.tg-pop'),r=s.getBoundingClientRect();return !s.hidden&&s.classList.contains('sheet')&&Math.abs(r.bottom-innerHeight)<1&&r.left===0&&Math.abs(r.width-innerWidth)<1&&[...s.querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Verdict,Category,Company,Source platform'})()`));
- check("phone: 全选 heads all four checklists in the sheet",await ev(p,`[...document.querySelectorAll('.tg-pop.sheet .tg-fs')].map(s=>s.children[1]&&s.children[1].classList.contains('tg-fa')&&s.children[1].textContent==='全选'&&s.children[1].getBoundingClientRect().height>=30).join()==='true,true,true,true'`));
+ check("phone: the bottom sheet: Date first, then all four filters",await ev(p,`(()=>{const s=document.querySelector('.tg-pop'),r=s.getBoundingClientRect();return !s.hidden&&s.classList.contains('sheet')&&Math.abs(r.bottom-innerHeight)<1&&r.left===0&&Math.abs(r.width-innerWidth)<1&&[...s.querySelectorAll('.tg-fh')].map(h=>h.textContent).join()==='Date,Verdict,Category,Company,Source platform'})()`));
+ check("phone: the Date section shows From and To, inside the sheet",await ev(p,`(()=>{const i=[...document.querySelectorAll('.tg-pop.sheet .tg-fd input[type=date]')];return i.length===2&&i.every(x=>{const b=x.getBoundingClientRect();return b.width>100&&b.height>0&&b.left>=0&&b.right<=innerWidth})})()`));
+ check("phone: no HM in any line",await noHm()&&await ev(p,`[...document.querySelectorAll('.tg-row')].every(r=>!/\bHM\b/.test(r.textContent))`));
+ check("phone: 全选 heads all four checklists in the sheet",await ev(p,`[...document.querySelectorAll('.tg-pop.sheet .tg-fs:not(.tg-fd)')].map(s=>s.children[1]&&s.children[1].classList.contains('tg-fa')&&s.children[1].textContent==='全选'&&s.children[1].getBoundingClientRect().height>=30).join()==='true,true,true,true'`));
+ await ev(p,`(()=>{const i=document.querySelector('.tg-pop input[data-tg-fd=from]');i.value='2026-12-09';i.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);await wait(250);
+ check("phone: a From date in the sheet filters the lines",(await fstate()).line.startsWith("Showing ")&&(await fstate()).pop);
+ await p.shot(SHOTS+"/targets-date-phone.png");
+ await ev(p,`(()=>{const i=document.querySelector('.tg-pop input[data-tg-fd=from]');i.value='';i.dispatchEvent(new Event('change',{bubbles:true}));return true})()`);await wait(200);
  check("phone: one search box atop the sheet",await ev(p,`document.querySelectorAll('.tg-pop.sheet .tg-pqi').length===1`));
  {const h0=await ev(p,`document.querySelector('.tg-pop').offsetHeight`);await type('.tg-pqi','green');
   check("phone: it searches all four, the sheet keeps its height",same(await opts(),["Greenhouse"])&&await ev(p,`document.querySelector('.tg-pop').offsetHeight`)===h0,await opts());
-  await p.shot(SP+"/targets-phone-sheet.png");await type('.tg-pqi','');}
+  await p.shot(SHOTS+"/targets-phone-sheet.png");await type('.tg-pqi','');}
  check("phone: title, search and Filter share one line",await ev(p,`(()=>{const [t,q,f]=['.tg-title','.tg-q','.tg-fbtn'].map(s=>document.querySelector(s).getBoundingClientRect());return q.left>t.right&&f.left>q.right&&f.right<=390&&q.width>90&&f.top<t.bottom})()`));
  await p.clickOn('.tg-pop input[data-tg-fa=platform]');await wait(300);
  {const f=await fa("platform");check("phone: 全选 ticks every platform, no filter",f.on===f.all&&f.checked&&(await fstate()).line===null,f);}

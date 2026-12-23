@@ -44,6 +44,13 @@ body.targets-open .ticker{display:block!important;height:0;visibility:hidden}
 .tg-fn{font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
 /* 全选: the first row of each checklist, a hairline below it. */
 .tg-fo.tg-fa{border-bottom:1px solid var(--rule);margin-bottom:2px}
+/* Date: From and To, native date inputs with Sweet Spot's underline look. */
+.tg-fdl{display:flex;align-items:center;gap:10px;padding:4px 12px;color:var(--ink)}
+.tg-fdl>span{width:34px;font-size:12px;color:var(--soft)}
+.tg-fdl input{flex:1;min-width:0;border:0;border-bottom:1px solid var(--rule);background:none;padding:4px 0;font:inherit;color:var(--ink);outline:none}
+.tg-fdl input:focus{border-bottom-color:var(--soft)}
+.tg-pop.sheet .tg-fdl{padding:8px 14px}
+.tg-pop.sheet .tg-fdl input{font-size:16px}
 .tg-pop.sheet{left:0;right:0;bottom:0;top:auto;max-width:none;border-radius:12px 12px 0 0;border-bottom:0}
 .tg-pop.sheet .tg-pb{max-height:65vh;padding-bottom:calc(10px + env(safe-area-inset-bottom))}
 .tg-ph{display:flex;align-items:baseline;justify-content:space-between;padding:12px 14px 6px;font-size:12px;color:var(--soft)}
@@ -102,17 +109,14 @@ a.tg-role:hover{text-decoration:underline}
 .tg-v.go{color:var(--f-sage);border-color:color-mix(in srgb,var(--f-sage) 55%,transparent)}
 .tg-v.hold{color:var(--soft);border-color:var(--edge)}
 .tg-v.pass{color:var(--soft);opacity:.55}
-.tg-hmc{min-width:0;overflow:hidden}
-.tg-hm{max-width:100%;font-size:13px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;padding:0;cursor:pointer}
-.tg-hm:hover{text-decoration:underline}
 .tg-mail{width:20px;height:20px;display:grid;place-items:center;color:var(--soft)}
 a.tg-mail:hover{color:var(--ink)}
 
 /* Applied already: the whole line in the muted grey, a grey tag in place
    of the verdict pill. A "maybe" tag's 是 / 不是 show on hover, always
    where there is no hover. */
-.tg-row.applied .tg-co,.tg-row.applied .tg-role,.tg-row.applied .tg-hm,.tg-row.applied .tg-mail{color:var(--soft)}
-.tg-row.applied .tg-co,.tg-row.applied .tg-role,.tg-row.applied .tg-hm{opacity:.75}
+.tg-row.applied .tg-co,.tg-row.applied .tg-role,.tg-row.applied .tg-mail{color:var(--soft)}
+.tg-row.applied .tg-co,.tg-row.applied .tg-role{opacity:.75}
 .tg-row.applied .tg-logo{opacity:.5;filter:grayscale(1)}
 .tg-at{display:inline-flex;align-items:baseline;gap:10px;max-width:100%;min-width:0;font-size:12px;color:var(--soft);white-space:nowrap}
 .tg-atl{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -136,19 +140,19 @@ a.tg-mail:hover{color:var(--ink)}
 /* Phone: the time goes under the title; still one column, one height. */
 @media(max-width:760px){
  .tg-head{display:none}
- .tg-row{grid-template-columns:24px minmax(0,1fr) 48px minmax(0,64px) 20px auto;grid-template-rows:auto auto;column-gap:10px;row-gap:1px;height:56px;align-content:center}
+ .tg-row{grid-template-columns:24px minmax(0,1fr) 48px 20px auto;grid-template-rows:auto auto;column-gap:10px;row-gap:1px;height:56px;align-content:center}
  .tg-logo{grid-row:1/3}
  .tg-what{grid-column:2;grid-row:1}
  .tg-time{grid-column:2;grid-row:2;line-height:1.2;overflow:hidden;text-overflow:ellipsis}
  .tg-what .tg-src{display:none}
  .tg-src2{display:inline}
  .tg-v{grid-column:3;grid-row:1/3}
- .tg-hmc{grid-column:4;grid-row:1/3}
- .tg-mail{grid-column:5;grid-row:1/3}
- .tg-del{grid-column:6;grid-row:1/3;opacity:1}
- /* The applied tag takes the verdict and HM room, its actions under it. */
- .tg-row .tg-at{grid-column:3/5;grid-row:1/3;flex-direction:column;align-items:flex-start;gap:3px}
- .tg-row.applied .tg-hmc{display:none}
+ .tg-mail{grid-column:4;grid-row:1/3}
+ .tg-del{grid-column:5;grid-row:1/3;opacity:1}
+ /* The applied tag needs more room than a pill: its line widens the
+    verdict track, its actions under it. Mail and Delete stay aligned. */
+ .tg-row.applied{grid-template-columns:24px minmax(0,1fr) 122px 20px auto}
+ .tg-row .tg-at{grid-column:3;grid-row:1/3;flex-direction:column;align-items:flex-start;gap:3px}
  .tg-am{opacity:1}
  .tg-co{max-width:50%}
 }

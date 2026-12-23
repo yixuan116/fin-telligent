@@ -3,8 +3,8 @@
  * own script or state.
  *
  * It adds its tab just before Sweet Spot's, draws into a content area of
- * its own beside the page's #canvas, and talks to /api/targets/*; it reads
- * /api/pipeline only for the names of hiring managers. Whether it is open
+ * its own beside the page's #canvas, and talks to /api/targets/* only.
+ * Whether it is open
  * is this device's own, in localStorage. The server answers
  * /api/targets/access only for admin links; anyone else never sees the tab.
  */
@@ -15,7 +15,7 @@ const KEY_ON = "shsf-targets";
 const VERDICT = { go: "冲", hold: "待定", pass: "不冲" };
 const NEXT = { go: "hold", hold: "pass", pass: "", "": "go" };
 
-let admin = false, on = false, roles = [], people = {};
+let admin = false, on = false, roles = [];
 /* The role whose Delete is waiting for its confirm, or null. */
 let asking = null;
 /* Verdict saves still on their way; a refresh waits for them. */
@@ -87,19 +87,12 @@ async function load() {
   if (!admin || loading || saving) return;
   loading = true;
   try {
-    const [t, p] = await Promise.all([
-      api("GET", ""),
-      /* Hiring managers' names, read from Sweet Spot. */
-      fetch("/api/pipeline", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    ]);
+    const t = await api("GET", "");
     if (saving) return;
     const plain = (k, v) => (k === "_n" || k === "_q" ? undefined : v);
     const next = JSON.stringify(t.roles || [], plain), had = JSON.stringify(roles, plain);
     roles = t.roles || [];
-    const names = {};
-    if (p && Array.isArray(p.people)) p.people.forEach((x) => { if (!x.deleted_at) names[x.id] = x.full_name || ""; });
-    const pchanged = JSON.stringify(names) !== JSON.stringify(people); people = names;
-    if (shown() && (next !== had || pchanged || !listEl.childElementCount)) draw();
+    if (shown() && (next !== had || !listEl.childElementCount)) draw();
   } catch (e) {} finally { loading = false; }
 }
 setInterval(() => { if (shown() && !document.hidden) load(); }, 10000);
@@ -151,8 +144,6 @@ function parts(r) {
     /* Applied already: a grey tag in place of the pill. */
     verdict: r.applied_at ? appliedTag(r)
       : `<button class="tg-v${v ? " " + v : ""}" data-tg-v="${r.id}" aria-label="Verdict${v ? ": " + VERDICT[v] : ""}">${v ? VERDICT[v] : ""}</button>`,
-    hm: r.hm_person_id && people[r.hm_person_id] != null
-      ? `<button class="tg-hm" data-tg-hm="${r.hm_person_id}">${esc(people[r.hm_person_id])}</button>` : "",
     mail: r.email_link
       ? `<a class="tg-mail" href="${esc(r.email_link)}" target="_blank" rel="noopener" aria-label="Open the email">${MAIL}</a>`
       : `<span class="tg-mail"></span>`,
@@ -171,17 +162,20 @@ function parts(r) {
 const COLS = {
   company: { label: "Company", w: 190 }, role: { label: "Role", w: null },   /* null: takes the room left */
   src: { label: "Source", w: 140 }, time: { label: "Time", w: 40 },   /* the minimum: widened to fit its text, below */
-  verdict: { label: "Verdict", w: 64 }, hm: { label: "HM", w: 120 }, mail: { label: "Mail", w: 44 }
+  verdict: { label: "Verdict", w: 64 }, mail: { label: "Mail", w: 44 }
 };
-const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "mail", "hm"];
+const DEFAULT_ORDER = ["company", "role", "src", "time", "verdict", "mail"];
 /* The saved layout's key. -cols2 came with HM moving to the end: a layout
    saved under the old key gives up its order once, and keeps its widths
-   except Verdict's, which now fits its tags by itself. */
+   except Verdict's, which now fits its tags by itself. HM has since gone:
+   a saved order that still names it drops it and keeps the rest. */
 const MIN_W = 40, DEL_W = 52, GAP = 14, KEY_COLS = "shsf-targets-cols2", OLD_KEY_COLS = "shsf-targets-cols";
 /* ---- filters ----
    Verdict (with 已投 / 可能已投), Category, Company and Source platform,
    each a checklist of the values present. OR inside one, AND across them;
-   none checked is no filter. Saved with the column layout. */
+   none checked is no filter. Saved with the column layout. Date, on
+   Time, is a range instead: From and To, California days, either bound
+   optional, kept in cols.d. */
 const CATS = ["R&D / Product", "GTM", "Ops / Supply Chain", "Corporate", "Accounting", "Non-finance"];
 const FILTERS = {
   verdict: { label: "Verdict", of: (r) => (r.applied_at ? (r.applied_match === "maybe" ? "可能已投" : "已投") : VERDICT[r.verdict || ""] || ""), order: ["冲", "待定", "不冲", "已投", "可能已投", ""] },
@@ -191,15 +185,18 @@ const FILTERS = {
 };
 /* Which header carries which filters. Category has no column of its own:
    its tag sits in Verdict's, so Verdict's checklist holds both. */
-const HEAD_F = { verdict: ["verdict", "category"], company: ["company"], src: ["platform"] };
-let cols = { order: [...DEFAULT_ORDER], w: {}, f: {} };
+const HEAD_F = { verdict: ["verdict", "category"], company: ["company"], src: ["platform"], time: ["date"] };
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+let cols = { order: [...DEFAULT_ORDER], w: {}, f: {}, d: {} };
 try {
   const keepW = (c, skip) => { if (c && c.w && typeof c.w === "object") for (const k of DEFAULT_ORDER) if (k !== skip && Number.isFinite(c.w[k])) cols.w[k] = Math.max(MIN_W, Math.round(c.w[k])); };
   const c = JSON.parse(localStorage.getItem(KEY_COLS) || "null");
   if (c) {
-    if (Array.isArray(c.order) && c.order.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => c.order.includes(k))) cols.order = c.order;
+    const o = Array.isArray(c.order) ? c.order.filter((k) => k !== "hm") : null;
+    if (o && o.length === DEFAULT_ORDER.length && DEFAULT_ORDER.every((k) => o.includes(k))) cols.order = o;
     keepW(c);
     if (c.f && typeof c.f === "object") for (const k in FILTERS) if (Array.isArray(c.f[k])) cols.f[k] = c.f[k].filter((x) => typeof x === "string");
+    if (c.d && typeof c.d === "object") for (const b of ["from", "to"]) if (DAY_RE.test(c.d[b] || "")) cols.d[b] = c.d[b];
   } else {
     const old = JSON.parse(localStorage.getItem(OLD_KEY_COLS) || "null");
     if (old) { keepW(old, "verdict"); localStorage.setItem(KEY_COLS, JSON.stringify(cols)); localStorage.removeItem(OLD_KEY_COLS); }
@@ -207,8 +204,6 @@ try {
 } catch (e) {}
 const saveCols = () => { try { localStorage.setItem(KEY_COLS, JSON.stringify(cols)); } catch (e) {} };
 const phone = matchMedia("(max-width:760px)");
-/* HM stays narrow while no role has one. */
-const hasHm = () => roles.some((r) => r.hm_person_id && people[r.hm_person_id] != null);
 /* Verdict and Time never cut what they show: each is at least as wide as
    its widest entry (a pill, or 已投 / 可能已投 with the date and 是 / 不是;
    "Dec 13 · 10:14 PM"), measured on each draw. A narrower width, set or
@@ -217,7 +212,7 @@ const FIT = ["verdict", "time"];
 const need = { verdict: 0, time: 0 };
 const MIN_COL = (k) => Math.max(MIN_W, need[k] || 0);
 const widthOf = (k) => {
-  const w = k in cols.w ? cols.w[k] : k === "hm" ? (hasHm() ? COLS.hm.w : MIN_W) : COLS[k].w;
+  const w = k in cols.w ? cols.w[k] : COLS[k].w;
   return FIT.includes(k) && w != null ? Math.max(w, need[k]) : w;
 };
 function measureVerdict() {
@@ -240,9 +235,14 @@ function applyCols() {
 }
 /* A column filters only if some role falls outside what is ticked: every
    value ticked (全选) is no filter, the same as none. */
-const active = (k) => { const sel = cols.f[k] || []; return sel.length > 0 && roles.some((r) => !sel.includes(FILTERS[k].of(r))); };
-const anyActive = () => Object.keys(FILTERS).some(active);
-const passes = (r) => Object.keys(FILTERS).every((k) => !active(k) || cols.f[k].includes(FILTERS[k].of(r)));
+const active = (k) => {
+  if (k === "date") return !!(cols.d.from || cols.d.to);
+  const sel = cols.f[k] || []; return sel.length > 0 && roles.some((r) => !sel.includes(FILTERS[k].of(r)));
+};
+const anyActive = () => ["date", ...Object.keys(FILTERS)].some(active);
+/* A role's day is the California day of the time the list sorts by. */
+const inRange = (r) => { const d = laDay(at(r)); return (!cols.d.from || d >= cols.d.from) && (!cols.d.to || d <= cols.d.to); };
+const passes = (r) => inRange(r) && Object.keys(FILTERS).every((k) => !active(k) || cols.f[k].includes(FILTERS[k].of(r)));
 /* The page's search reads what a line shows under Company, Role and
    Verdict: the verdict (or 已投 / 可能已投) and the category tag beside it. */
 const searched = (r) => [r.company, r.title, FILTERS.verdict.of(r), r.category].filter(Boolean).join("\n");
@@ -260,18 +260,17 @@ function wideLine(r) {
     src: `<span class="tg-c tg-src" data-col="src">${esc(x.src)}</span>`,
     time: `<span class="tg-c tg-time" data-col="time"><span class="tg-tt">${esc(x.time)}</span></span>`,
     verdict: `<span class="tg-c tg-vc" data-col="verdict"><span class="tg-vw">${x.verdict}${x.cat}</span></span>`,
-    hm: `<span class="tg-c tg-hmc" data-col="hm">${x.hm}</span>`,
     mail: `<span class="tg-c tg-mc" data-col="mail">${x.mail}</span>`
   };
   return `<div class="tg-row wide${x.ask ? " asking" : ""}${r.applied_at ? " applied" : ""}" role="listitem" data-tg="${r.id}">${cols.order.map((k) => cell[k]).join("")}${x.del}${x.ask}</div>`;
 }
 /* On a phone: the line as it was, time and source under the title. */
 function line(r) {
-  const { src, time, title, verdict, hm, mail, del, ask, cat } = parts(r);
+  const { src, time, title, verdict, mail, del, ask, cat } = parts(r);
   return `<div class="tg-row${ask ? " asking" : ""}${r.applied_at ? " applied" : ""}" role="listitem" data-tg="${r.id}">${logo(r)}
    <span class="tg-what"><span class="tg-co">${esc(r.company)}</span>${title}${src ? `<span class="tg-src">${esc(src)}</span>` : ""}</span>
    <span class="tg-time">${esc(time)}${src ? `<span class="tg-src2">${time ? " · " : ""}${esc(src)}</span>` : ""}${cat ? `<span class="tg-src2"> · ${esc(r.category)}</span>` : ""}</span>
-   ${verdict}<span class="tg-hmc">${hm}</span>${mail}${del}${ask}</div>`;
+   ${verdict}${mail}${del}${ask}</div>`;
 }
 /* One flat list, newest alert email first (received_at, or created_at
    when there is none); applied lines stay in their place, greyed. */
@@ -352,7 +351,13 @@ pop.className = "tg-pop"; pop.hidden = true; pop.setAttribute("role", "dialog");
 document.body.appendChild(pop);
 let popFor = null;
 function closePop() { pop.hidden = true; popFor = null; }
+/* Date: From and To, the page's native date inputs. */
+function dateSection() {
+  const { from = "", to = "" } = cols.d;
+  return `<div class="tg-fs tg-fd"><div class="tg-fh">Date</div><label class="tg-fdl"><span>From</span><input type="date" data-tg-fd="from" value="${from}"${to ? ` max="${to}"` : ""} aria-label="From"></label><label class="tg-fdl"><span>To</span><input type="date" data-tg-fd="to" value="${to}"${from ? ` min="${from}"` : ""} aria-label="To"></label></div>`;
+}
 function section(k) {
+  if (k === "date") return dateSection();
   const F = FILTERS[k], sel = cols.f[k] || [], n = {};
   roles.forEach((r) => { const v = F.of(r); n[v] = (n[v] || 0) + 1; });
   sel.forEach((v) => { if (!(v in n)) n[v] = 0; });
@@ -365,7 +370,7 @@ function section(k) {
 function openPop(key, anchor) {
   popFor = key;
   const sheet = phone.matches;
-  const keys = key === "all" ? ["verdict", "category", "company", "platform"] : HEAD_F[key];
+  const keys = key === "all" ? ["date", "verdict", "category", "company", "platform"] : HEAD_F[key];
   pop.className = "tg-pop" + (sheet ? " sheet" : "");
   pop.innerHTML = (sheet ? `<div class="tg-ph"><span>Filter</span><button data-tg-pclose>Done</button></div>` : "") + `<div class="tg-pb">${keys.map(section).join("")}<p class="tg-pe" hidden>No match</p></div>`;
   pop.hidden = false;
@@ -391,6 +396,7 @@ function addPopSearch(sheet) {
     const hit = SearchBox.starts(q);
     let any = false;
     pop.querySelectorAll(".tg-fs").forEach((s) => {
+      if (s.classList.contains("tg-fd")) return;
       let n = 0;
       s.querySelectorAll("[data-tg-fk]").forEach((i) => { const l = i.closest("label"); l.hidden = !hit($(".tg-fv", l).textContent); if (!l.hidden) n++; });
       s.hidden = !n; any = any || n > 0;
@@ -413,6 +419,14 @@ function syncAll() {
   });
 }
 pop.addEventListener("change", (ev) => {
+  const d = ev.target.closest("[data-tg-fd]");
+  if (d) {
+    const b = d.dataset.tgFd;
+    if (DAY_RE.test(d.value)) cols.d[b] = d.value; else delete cols.d[b];
+    const other = pop.querySelector(`[data-tg-fd="${b === "from" ? "to" : "from"}"]`);
+    if (other) other[b === "from" ? "min" : "max"] = cols.d[b] || "";
+    saveCols(); draw(); return;
+  }
   const a = ev.target.closest("[data-tg-fa]"), c = ev.target.closest("[data-tg-fk]");
   if (!a && !c) return;
   const k = a ? a.dataset.tgFa : c.dataset.tgFk, sel = new Set(cols.f[k] || []);
@@ -438,7 +452,7 @@ main.addEventListener("click", async (ev) => {
     if (popFor === k) closePop(); else openPop(k, fi);
     return;
   }
-  if (ev.target.closest("[data-tg-fall]")) { cols.f = {}; saveCols(); closePop(); draw(); return; }
+  if (ev.target.closest("[data-tg-fall]")) { cols.f = {}; cols.d = {}; saveCols(); closePop(); draw(); return; }
   const v = ev.target.closest("[data-tg-v]");
   if (v) {
     const r = roles.find((x) => x.id === +v.dataset.tgV); if (!r) return;
@@ -459,8 +473,6 @@ main.addEventListener("click", async (ev) => {
     if (got !== want) { r.verdict = got; draw(); }
     return;
   }
-  const h = ev.target.closest("[data-tg-hm]");
-  if (h) { openPerson(+h.dataset.tgHm); return; }
   /* 是: the match is right. 不是: not applied after all. Both by hand, so
      an import never changes them back. */
   const am = ev.target.closest("[data-tg-am]");
@@ -488,23 +500,6 @@ main.addEventListener("click", async (ev) => {
   }
 });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !pop.hidden) { closePop(); return; } if (ev.key === "Escape" && asking !== null && shown()) { asking = null; draw(); } });
-
-/* Sweet Spot, in Org chart, with that person open: through its own tab
-   and buttons, as a click would. */
-function openPerson(id) {
-  const tab = nav.querySelector("[data-pipe]"); if (!tab) return;
-  tab.click();
-  let tries = 0, org = false;
-  const step = () => {
-    const pc = $("#pipe-canvas");
-    const seg = pc && pc.querySelector('[data-pp="view"][data-v="org"]');
-    if (seg && !org) { seg.click(); org = true; }
-    const card = pc && pc.querySelector(`.oc[data-pp="open"][data-id="${id}"]`);
-    if (card) { card.scrollIntoView({ block: "center", inline: "center" }); card.click(); return; }
-    if (++tries < 40) setTimeout(step, 100);
-  };
-  setTimeout(step, 50);
-}
 
 /* ---- start: the tab appears only if the server says this link may use it ---- */
 fetch("/api/targets/access", { cache: "no-store" })
