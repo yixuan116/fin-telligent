@@ -15,6 +15,10 @@
  *   Mar 28                          birthday-alex (the same birthday, Alex)
  *   any other date                  nothing: no canvas, no greeting
  *
+ * Dec 1–25 Calendar's header also holds one small gold star where the
+ * tree's top star goes: a button (Play Christmas) that plays Christmas on
+ * this page, and folds it again. Never stored: a reload is the normal day.
+ *
  * ?fx=stars|christmas|newyear|birthday|birthday-alex shows that effect on any day, on
  * Calendar and the other hosts only; it is read from the address, never
  * stored.
@@ -107,7 +111,10 @@ const FX = {
     goldFade: 0.4,
     twinkle: [2.4, 4.2],    // s per twinkle, each small star its own
     low: 0.55,              // a small star never below this share of full opacity
-    pulse: 0.05, pulsePeriod: 4   // the gold star's size, give or take this share, over this many s
+    pulse: 0.05, pulsePeriod: 4,  // the gold star's size, give or take this share, over this many s
+    fold: 1,                // s for the ribbon to unwind downwards when the top star is tapped
+    /* The small gold star in the header, Dec 1–25: it grows into the top star. */
+    star: { from: 1, to: 25, width: 14, tap: 40, glow: 3.2, grow: 0.4 }   // December days; px wide; px tap area; s per glow; s to grow
   },
   newyear: {
     burstEvery: [4000, 6000],   // ms
@@ -236,6 +243,9 @@ let midnight = 0;
 /* Christmas's tree: its own canvas (Calendar, or 🪄 with reduced motion),
    its box in page px, its scale, where it is drawn, the small stars' clocks. */
 let tcv = null, tctx = null, tbox = null, tk = 0, tdpr = 1, tWhere = "", twk = [];
+/* The small gold star (a button), the star's own scale, whether the tap has
+   Christmas on ("on") or folded ("off") on this page, and when a fold began. */
+let star = null, sk = 0, forced = null, foldAt = null, starFull = false;
 let greet = null, greetText = "";
 let ro = null;
 
@@ -254,7 +264,7 @@ function makeGreet() {
   return el;
 }
 
-function placeGreet() { placeGreetOnly(); placeTree(); }
+function placeGreet() { placeGreetOnly(); placeTree(); placeStar(); }
 function placeGreetOnly() {
   if (!greetText) { if (greet) greet.remove(); return; }
   if (host && !host.fixed) { placeGreetTop(); return; }
@@ -449,9 +459,11 @@ function ribbonGold(g, k, alpha, size) {
 /* When each part shows, in s of the effect's clock. */
 const treeTimes = () => { const c = FX.ribbon, s0 = c.draw + c.starsAfter, g0 = s0 + (RT.stars.length - 1) * c.starStep + c.starFade + c.goldAfter; return { s0, g0, done: g0 + c.goldFade }; };
 /* The tree at its top left (0,0) in g's px, k px a unit; still: finished, nothing moving. */
-function drawRibbonTree(g, k, d, time, still) {
+function drawRibbonTree(g, k, d, time, still, noGold) {
   const c = FX.ribbon, T = treeTimes(), clamp = (v) => Math.max(0, Math.min(1, v));
   g.globalAlpha = 1;
+  /* Folding: the ribbon unwinds downwards, its stars gone. */
+  if (foldAt !== null && !still) { ribbonPart(g, k, Math.floor((1 - clamp((time - foldAt) / c.fold)) * Math.min(1, foldAt / c.draw) * RT.N)); return; }
   const prog = still ? 1 : clamp(time / c.draw);
   if (prog < 1) { ribbonPart(g, k, Math.floor(prog * RT.N)); return; }
   ribbonFull(g, k, d);
@@ -460,7 +472,7 @@ function drawRibbonTree(g, k, d, time, still) {
     const w = twk[j] || [3, 0], tw = still ? 1 : c.low + (1 - c.low) * (0.5 + 0.5 * Math.cos((2 * Math.PI * (time - T.s0)) / w[0] + w[1]));
     ribbonStar(g, k, j, a * tw);
   }
-  const a = still ? 1 : clamp((time - T.g0) / c.goldFade); if (!a) return;
+  const a = still ? 1 : clamp((time - T.g0) / c.goldFade); if (!a || noGold) return;
   ribbonGold(g, k, a, still ? 1 : 1 + c.pulse * Math.sin((2 * Math.PI * (time - T.g0)) / c.pulsePeriod));
 }
 
@@ -488,7 +500,7 @@ function drawTreeCanvas() {
   if (!tcv || !tcv.isConnected) return;
   tctx.setTransform(tdpr, 0, 0, tdpr, 0, 0);
   tctx.clearRect(0, 0, tcv.width, tcv.height);
-  drawRibbonTree(tctx, tk, tdpr, t, reduced());
+  drawRibbonTree(tctx, tk, tdpr, t, reduced(), !!star);
 }
 const hits = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
@@ -507,7 +519,7 @@ function headerSpot(head) {
     range.selectNodeContents(n);
     for (const q of range.getClientRects()) if (q.width && q.height) obs.push(q);
   }
-  area.querySelectorAll("button,a,input,select,textarea,svg,img,[role=button],[data-day],[data-vw]").forEach((e) => { const q = R(e); if (q.width && q.height) obs.push(q); });
+  area.querySelectorAll("button,a,input,select,textarea,svg,img,[role=button],[data-day],[data-vw]").forEach((e) => { if (e.closest(".hfx-star")) return; const q = R(e); if (q.width && q.height) obs.push(q); });
   const tick = $(".ticker"); if (tick) { const q = R(tick); if (q.width && q.height) obs.push(q); }
   /* Below the header's controls: the first thing there is the floor. */
   const vw = area.querySelector("[data-vw]"), sw = vw && vw.parentElement;
@@ -532,7 +544,7 @@ function headerSpot(head) {
         best = b; bd = dd;
       }
     }
-    if (best) return { ...best, h };
+    if (best) return { ...best, h, band: top };
   }
   return null;
 }
@@ -590,6 +602,99 @@ function placeTree() {
   tbox = sp; tWhere = "header";
   drawTreeCanvas();
 }
+
+/* ---- the small gold star: Play Christmas ----
+   One button in Calendar's header, Dec 1–25, its star where the tree's top
+   star lands with the greeting showing. On Christmas it is the top star
+   itself (the tree draws none of its own), small while the ribbon winds,
+   grown once the coloured stars are out, small again as it folds. */
+const starDay = (d) => d.getMonth() === 11 && d.getDate() >= FX.ribbon.star.from && d.getDate() <= FX.ribbon.star.to;
+const STAR_CSS = `.hfx-star{position:absolute;z-index:2;margin:0;padding:0;border:0;background:none;cursor:pointer;display:block;-webkit-tap-highlight-color:transparent}
+.hfx-star:focus{outline:none}.hfx-star:focus-visible{outline:1px solid #E0B030;outline-offset:-4px;border-radius:50%}
+.hfx-star>span{position:absolute;display:block;pointer-events:none;transition:transform var(--hfx-grow,.4s) ease}
+.hfx-star>span>svg{display:block;animation:hfx-glow var(--hfx-glow,3.2s) ease-in-out infinite}
+.hfx-star.full>span>svg{animation:hfx-top var(--hfx-pulse,4s) ease-in-out infinite}
+@keyframes hfx-glow{0%,100%{transform:scale(.7);opacity:.7}50%{transform:scale(1);opacity:1}}
+@keyframes hfx-top{0%,100%{transform:scale(1)}25%{transform:scale(1.05)}75%{transform:scale(.95)}}
+@media (prefers-reduced-motion:reduce){.hfx-star>span{transition:none}.hfx-star>span>svg,.hfx-star.full>span>svg{animation:none}}`;
+/* The tree's gold star, the same ten points, in the same units. */
+const STAR_PTS = Array.from({ length: 10 }, (_, i) => { const a = i * Math.PI / 5 - Math.PI / 2, s = i % 2 ? 5.9 : 13; return (80 + s * Math.cos(a)).toFixed(3) + "," + (18 + s * Math.sin(a)).toFixed(3); }).join(" ");
+const STAR_U = 2 * 13 * Math.cos(Math.PI / 10) + 2;   // its width in units, the stroke included
+function makeStar() {
+  if (!document.getElementById("hfx-star-css")) { const st = document.createElement("style"); st.id = "hfx-star-css"; st.textContent = STAR_CSS; document.head.appendChild(st); }
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "hfx-star"; b.setAttribute("aria-label", "Play Christmas");
+  b.innerHTML = `<span><svg viewBox="66 4 28 28" aria-hidden="true" focusable="false"><polygon points="${STAR_PTS}" fill="${RT.gold}" stroke="${RT.gold}" stroke-width="2" stroke-linejoin="round"/></svg></span>`;
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); tapStar(); });
+  b.addEventListener("pointerdown", (e) => e.stopPropagation());
+  return b;
+}
+function dropStar() { if (star) star.remove(); star = null; starFull = false; }
+/* Where the tree would stand with Christmas's greeting showing: the
+   greeting placed for a moment, hidden, then put back as it was. */
+function ghostSpot(head) {
+  const keep = greetText;
+  greetText = greetingFor("christmas", today());
+  placeGreetOnly();
+  if (greet) greet.style.visibility = "hidden";
+  const sp = headerSpot(head);
+  if (greet) greet.style.visibility = "";
+  greetText = keep;
+  placeGreetOnly();
+  return sp;
+}
+function placeStar() {
+  const head = $("#canvas .mhead");
+  if (!host || !host.fixed || preview || !starDay(today()) || !head) { dropStar(); return; }
+  const sp = effect === "christmas" && tWhere === "header" && tbox ? tbox : ghostSpot(head);
+  if (!sp) { if (star) star.remove(); return; }
+  const c = FX.ribbon.star, k = sp.h / RT.h, cx = sp.left + 80 * k, cy = sp.top + 18 * k;
+  if (!star) star = makeStar();
+  if (star.parentNode !== head) head.appendChild(star);   // moved only when the header is new, so focus stays
+  if (getComputedStyle(head).position === "static") head.style.position = "relative";
+  const hr = head.getBoundingClientRect();
+  /* Its tap area: centred on the star, never above the area's content. */
+  const L = Math.round(cx - c.tap / 2 - hr.left), Tp = Math.round(Math.max(cy - c.tap / 2, (sp.band || sp.top) - 4) - hr.top);
+  Object.assign(star.style, { left: L + "px", top: Tp + "px", width: c.tap + "px", height: c.tap + "px" });
+  const bl = hr.left + L, bt = hr.top + Tp;
+  star.style.setProperty("--hfx-glow", c.glow + "s");
+  star.style.setProperty("--hfx-pulse", FX.ribbon.pulsePeriod + "s");
+  const sp2 = star.firstChild, svg = sp2.firstChild, px = 28 * k;
+  sk = k;
+  svg.style.width = svg.style.height = px + "px";
+  sp2.style.left = cx - bl + "px"; sp2.style.top = cy - bt + "px";
+  setStarSize();
+  if (reduced()) syncStar();
+}
+/* Small (its glow), or grown into the top star. */
+function setStarSize(dur) {
+  if (!star) return;
+  const sp2 = star.firstChild, small = FX.ribbon.star.width / (STAR_U * sk);
+  sp2.style.setProperty("--hfx-grow", (dur || FX.ribbon.star.grow) + "s");
+  sp2.style.transform = `translate(-50%,-50%) scale(${starFull ? 1 : small})`;
+  star.classList.toggle("full", starFull);
+  star.setAttribute("aria-pressed", String(effect === "christmas" && foldAt === null));
+}
+/* Each frame on Christmas: grown once the coloured stars are out. */
+function syncStar() {
+  if (!star) return;
+  const want = effect === "christmas" && foldAt === null && (reduced() || t >= treeTimes().g0);
+  if (want !== starFull) { starFull = want; setStarSize(want ? FX.ribbon.star.grow : FX.ribbon.fold); }
+}
+function tapStar() {
+  if (effect === "christmas" && foldAt === null) {
+    /* Fold: the ribbon unwinds, the greeting goes, the star shrinks back. */
+    if (reduced() || !cv) { forced = "off"; recheck(); return; }
+    foldAt = t; starFull = false; setStarSize(FX.ribbon.fold);
+    if (greet) { greet.style.transition = `opacity ${FX.ribbon.fold}s ease`; greet.style.opacity = "0"; }
+    return;
+  }
+  /* Play: Christmas from its start, as on Dec 24. */
+  forced = "on"; foldAt = null;
+  if (effect === "christmas") start("christmas"); else recheck();
+}
+/* At the end of a fold: the day as it normally is. */
+function endFold() { foldAt = null; forced = "off"; recheck(); }
 
 /* ---- each frame ---- */
 /* A four-point star: four quadratic sides, each pulled in towards the centre. */
@@ -808,6 +913,8 @@ function frame(now) {
   if (effect === "christmas") {
     if (tWhere === "canvas" && tbox) { ctx.save(); ctx.translate(tbox.x, tbox.y); drawRibbonTree(ctx, tk, dpr, t, false); ctx.restore(); }
     else if (tWhere === "header") drawTreeCanvas();
+    syncStar();
+    if (foldAt !== null && t - foldAt >= FX.ribbon.fold) { endFold(); return; }
   }
   else if (effect === "newyear") drawNewYear(dt);
   else if (kind(effect) === "birthday") drawBirthday(dt);
@@ -821,11 +928,19 @@ function setPalette() {
 
 /* ---- start, stop, pause ---- */
 function today() { return new Date(); }
-function wanted() { return preview || effectFor(today()); }
+/* The date's effect, or what the small star has asked for on this page. */
+function wanted() {
+  if (preview) return preview;
+  const d = today(), fx = effectFor(d);
+  if (!starDay(d)) forced = null;
+  if (forced === "on") return "christmas";
+  if (forced === "off" && fx === "christmas") return "stars";
+  return fx;
+}
 
 function start(fx) {
   stop();
-  effect = fx;
+  effect = fx; foldAt = null; starFull = false; t = 0;
   greetText = greetingFor(fx, today());
   twk = RT.stars.map(() => [rnd(FX.ribbon.twinkle), Math.random() * Math.PI * 2]);
   placeGreet();
@@ -877,14 +992,14 @@ function armMidnight() {
    left alone: a sync or a re-render never restarts it. */
 function sync() {
   const h = openHost();
-  if (!h) { if (host || effect || cv || greet) stop(); host = null; return; }
-  if (h !== host) { stop(); host = h; recheck(); return; }   // a host just opened: read the date
+  if (!h) { if (host || effect || cv || greet) stop(); dropStar(); host = null; return; }
+  if (h !== host) { stop(); dropStar(); host = h; recheck(); return; }   // a host just opened: read the date
   placeGreet();
 }
 function recheck() {
   const h = openHost();
-  if (!h) { stop(); host = null; return; }
-  if (h !== host) { stop(); host = h; }
+  if (!h) { stop(); dropStar(); host = null; return; }
+  if (h !== host) { stop(); dropStar(); host = h; }
   const fx = wanted();
   if (!fx) { stop(); return; }
   if (fx !== effect) { start(fx); return; }
@@ -926,7 +1041,7 @@ window.paHoliday = {
     t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
     stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
     shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
-    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H, tree: treeState() }),
+    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H, tree: treeState(), star: starState(), forced }),
   /* Which look an effect draws: stars and christmas share one. */
   look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : kind(fx) === "birthday" ? FX.birthday : null),
   planShot: (dir, w, h) => planShot(dir, w, h),
@@ -941,8 +1056,17 @@ function treeState() {
     : tcv && tcv.isConnected ? tcv.getBoundingClientRect() : null;
   if (!b) return null;
   return { where: tWhere, box: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, h: RT.h * tk, k: tk,
-    wound: still ? 1 : Math.min(1, t / FX.ribbon.draw), stars: still || t >= T.s0, gold: still || t >= T.g0, done: still || t >= T.done,
+    wound: still ? 1 : Math.min(1, t / FX.ribbon.draw), stars: still || t >= T.s0, gold: still || t >= T.g0, done: still || t >= T.done, canvasGold: !(star && tWhere === "header"), folding: foldAt !== null,
     inHeader: !!tcv && !!tcv.parentNode && tcv.parentNode.matches(".mhead"), pe: tcv ? tcv.style.pointerEvents : "", aria: tcv ? tcv.getAttribute("aria-hidden") : "" };
+}
+/* The small gold star, for a test: its tap area, its star's centre and
+   size, whether it is grown, and the tree's top star's centre. */
+function starState() {
+  if (!star || !star.isConnected) return null;
+  const b = star.getBoundingClientRect(), s2 = star.firstChild.firstChild.getBoundingClientRect(), sc = star.firstChild.style.transform;
+  return { btn: { left: b.left, top: b.top, right: b.right, bottom: b.bottom }, c: { x: s2.left + s2.width / 2, y: s2.top + s2.height / 2 }, w: s2.width,
+    full: starFull, folding: foldAt !== null, label: star.getAttribute("aria-label"), cursor: getComputedStyle(star).cursor, scale: sc,
+    top: tbox && tWhere === "header" ? { x: tbox.left + 80 * tk, y: tbox.top + 18 * tk } : null };
 }
 /* Hosts handed in before this file ran. */
 try { for (const h of window.paHolidayHosts || []) addHost(h); } catch {}

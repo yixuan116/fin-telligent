@@ -24,6 +24,14 @@
      removes, doubles nor replays it; it draws above the sky; on 🪄 it sits
      beside the greeting, clear of it, the preview and the status line;
      nothing of the old tree of stars is left
+   - the small gold star (Dec 1–25, Calendar's header): on Dec 22 alone, no
+     tree, no greeting; a tap plays Christmas, the star stays put (within
+     2 px of the tree's top star) and grows into it, one gold star only; a
+     second tap folds it back; quick taps never leave a half-drawn tree; a
+     reload is the normal day; on Dec 24 a tap folds the tree; none on Nov
+     30 or Dec 26; at 1440 and 390, in all four views, its tap area covers
+     no word or control; Enter works it; 🪄 shows Christmas while it is on;
+     reduced motion: no glow, the still tree at once
    - stars (and christmas, the same sky from one config, plus its greeting and tree):
      75 or 42 stars, a shooting star within 4 s, eight in a row fly all
      eight directions, every path an arc wholly inside the area; ?fx=snow
@@ -78,8 +86,16 @@ const tree=p=>ev(p,`({t:paHoliday.state().tree,n:document.querySelectorAll('.hfx
 const treeHits=p=>ev(p,`(()=>{const tr=paHoliday.state().tree;if(!tr)return ['no tree'];const b=tr.box,o=[],area=document.querySelector('#canvas'),g=document.createRange(),w=document.createTreeWalker(area,NodeFilter.SHOW_TEXT);
  const hit=(q,n)=>{if(q.width&&q.height&&q.left<b.right&&b.left<q.right&&q.top<b.bottom&&b.top<q.bottom)o.push(n)};
  for(let n=w.nextNode();n;n=w.nextNode()){if(!n.nodeValue.trim())continue;g.selectNodeContents(n);for(const q of g.getClientRects())hit(q,'text:'+n.nodeValue.trim().slice(0,20))}
- area.querySelectorAll('button,a,input,select,svg,img,[data-day],[data-vw],h1').forEach(e=>hit(e.getBoundingClientRect(),e.tagName+(e.dataset.day?':'+e.dataset.day:'')));
+ area.querySelectorAll('button,a,input,select,svg,img,[data-day],[data-vw],h1').forEach(e=>{if(!e.closest('.hfx-star'))hit(e.getBoundingClientRect(),e.tagName+(e.dataset.day?':'+e.dataset.day:''))});
  const t=document.querySelector('.ticker');if(t)hit(t.getBoundingClientRect(),'ticker');return o})()`);
+const starS=p=>ev(p,`paHoliday.state().star`);
+/* What the star's tap area overlaps on Calendar: words, controls, day cells, the ticker. */
+const starHits=p=>ev(p,`(()=>{const s=paHoliday.state().star;if(!s)return ['no star'];const b=s.btn,o=[],area=document.querySelector('#canvas'),g=document.createRange(),w=document.createTreeWalker(area,NodeFilter.SHOW_TEXT);
+ const hit=(q,n)=>{if(q.width&&q.height&&q.left<b.right&&b.left<q.right&&q.top<b.bottom&&b.top<q.bottom)o.push(n)};
+ for(let n=w.nextNode();n;n=w.nextNode()){if(!n.nodeValue.trim()||n.parentElement.closest('.hfx-star'))continue;g.selectNodeContents(n);for(const q of g.getClientRects())hit(q,'text:'+n.nodeValue.trim().slice(0,20))}
+ area.querySelectorAll('button,a,input,select,svg,img,[data-day],[data-vw],[role=button],h1').forEach(e=>{if(!e.closest('.hfx-star'))hit(e.getBoundingClientRect(),e.tagName+(e.dataset.day?':'+e.dataset.day:'')+(e.className?'.'+String(e.className).slice(0,20):''))});
+ const t=document.querySelector('.ticker');if(t)hit(t.getBoundingClientRect(),'ticker');return o})()`);
+const near=(a,b,d=2)=>!!a&&!!b&&Math.abs(a.x-b.x)<=d&&Math.abs(a.y-b.y)<=d;
 const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
 
 const prof=SP+"/chrome-prof-holiday";rmSync(prof,{recursive:true,force:true});
@@ -297,8 +313,8 @@ try{
   {await fake(p,"2026-12-24T12:00:00");await reopen(p);await wait(700);
    const half=await ev(p,`(()=>{const c=document.querySelector('.hfx-tree');if(!c)return null;const g=c.getContext('2d'),W=c.width,H=c.height,sum=(y0,y1)=>{const d=g.getImageData(0,y0,W,y1-y0).data;let n=0;for(let i=3;i<d.length;i+=4)n+=d[i]>0;return n};return {top:sum(0,Math.floor(H*0.4)),bottom:sum(Math.floor(H*0.6),H),w:paHoliday.state().tree.wound}})()`);
    check("the ribbon winds up from the bottom: part way, its lower part drawn, its top not yet",!!half&&half.w>0&&half.w<1&&half.bottom>50&&half.top===0,half);
-   await wait(3000);const full=await ev(p,`(()=>{const c=document.querySelector('.hfx-tree'),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,Math.floor(c.height*0.15)).data;let n=0;for(let i=3;i<d.length;i+=4)n+=d[i]>0;return {n,done:paHoliday.state().tree.done}})()`);
-   check("…then the stars and the gold star at the top",full.done&&full.n>50,full);}
+   await wait(3000);const full=await ev(p,`(()=>{const c=document.querySelector('.hfx-tree'),g=c.getContext('2d'),d=g.getImageData(0,0,c.width,Math.floor(c.height*0.15)).data;let n=0;for(let i=3;i<d.length;i+=4)n+=d[i]>0;const s=paHoliday.state();return {n,done:s.tree.done,canvasGold:s.tree.canvasGold,star:!!s.star&&s.star.full}})()`);
+   check("…then the stars and the gold star at the top (on Calendar the gold star is the star button, Dec 1–25)",full.done&&full.star&&full.canvasGold===false,full);}
   check("nothing of the old tree of stars is left: no skyDim, no star tree code or config",await ev(p,`fetch('/holiday/fx.js',{cache:'no-store'}).then(r=>r.text()).then(t=>!/skyDim|makeTree|dimTree|inTree|ornament|tree of stars|heightShare/.test(t))`));
  }
  /* New Year and the birthday: the very config that shipped before stars. */
@@ -326,6 +342,95 @@ try{
    if(off<0.08*L||q.box.top<0||q.box.left<0||q.box.right>w||q.box.bottom>h||((d==='lr'||d==='rl')&&!(q.p1[1]<mid)))bad.push({w,h,d,off,L,box:q.box})}return bad.slice(0,4)})()`);
   check("planner: 2,400 paths in both sizes, each a real arc, wholly inside, left/right ones rising",!res.length,res);
  }
+
+ /* ---- the small gold star: Play Christmas, Dec 1–25 ----
+    In a browser of its own, alongside the shooting stars below (they only
+    wait), so the suite stays inside run.sh's time. */
+ const starRun=(async()=>{
+  const sprof=SP+"/chrome-prof-holiday-star";rmSync(sprof,{recursive:true,force:true});
+  const sb=await launch(sprof,{size:"1440,900"});
+  try{
+   const p=await sb.page("about:blank");
+   await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
+
+ for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
+  await p.emulate(phone?{width:w,height:h,dpr:3,mobile:true}:{width:w,height:h,dpr:1,mobile:false});
+  await p.goto(`${B}/`);await wait(1200);await setup(p);
+  await fake(p,"2026-12-22T12:00:00");await click(p,CAL);await wait(200);await reopen(p);await view(p,"month");await wait(200);
+  let s=await st(p),sv=await starS(p);
+  check(`${w}px Dec 22: the small gold star alone, no tree, no greeting`,s.effect==="stars"&&!!sv&&!sv.full&&s.tree===null&&s.greeting===""&&s.greets===0&&(await ev(p,`document.querySelectorAll('.hfx-star').length`))===1,{s:{effect:s.effect,greeting:s.greeting,tree:s.tree},sv});
+  check(`${w}px the star: a real button, Play Christmas, cursor pointer, a 40px tap area, about 14px wide, no text`,!!sv&&sv.label==="Play Christmas"&&sv.cursor==="pointer"&&sv.btn.right-sv.btn.left>=40&&sv.btn.bottom-sv.btn.top>=40&&sv.w>=9&&sv.w<=15.5&&await ev(p,`(()=>{const b=document.querySelector('.hfx-star');return b.tagName==='BUTTON'&&b.textContent.trim()===''&&b.tabIndex===0&&getComputedStyle(b).borderTopWidth==='0px'})()`),sv);
+  {const gl=await ev(p,`(()=>{const a=getComputedStyle(document.querySelector('.hfx-star svg'));let k='';for(const x of document.styleSheets){try{for(const r of x.cssRules)if(r.name==='hfx-glow')k=r.cssText}catch(e){}}return {name:a.animationName,dur:a.animationDuration,k}})()`);
+   check(`${w}px the star glows: a slow pulse of size and opacity, 70 to 100%`,gl.name==='hfx-glow'&&parseFloat(gl.dur)>=2&&/scale\(0?\.7\)/.test(gl.k)&&/opacity: 0?\.7/.test(gl.k)&&/scale\(1\)/.test(gl.k),gl);}
+  /* The tap area covers nothing, in every view. */
+  for(const v of ["month","week","day","year"]){await view(p,v);await wait(250);const o=await starHits(p);check(`${w}px ${v}: the star's tap area overlaps no text or control`,o.length===0&&!!(await starS(p)),o)}
+  await view(p,"month");await wait(250);
+  /* The layout is the same with and without it. */
+  {const L=`JSON.stringify([...document.querySelectorAll('#canvas .mhead > *:not(.hfx-star), #canvas [data-vw], #canvas [data-day]')].slice(0,60).map(e=>{const r=e.getBoundingClientRect();return [Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)]}))`;
+   const a=await ev(p,L);await ev(p,`document.querySelector('.hfx-star').remove();true`);const b2=await ev(p,L);await ev(p,`paHoliday.sync();true`);await wait(100);
+   check(`${w}px the star moves nothing in the layout`,a===b2&&!!(await starS(p)));}
+  const c0=(await starS(p)).c;
+  await p.shot(`${SHOTS}/holiday-star-before-${w}.png`);
+  /* Tap: Christmas from its start. */
+  await p.click(c0.x,c0.y);await wait(1000);
+  s=await st(p);sv=await starS(p);
+  check(`${w}px a tap: Christmas at once, its greeting, the ribbon winding, the star small in its place`,s.effect==="christmas"&&s.running&&s.greeting==="Merry Christmas, A&Y"&&!!s.tree&&s.tree.wound>0&&s.tree.wound<1&&!s.tree.done&&!!sv&&!sv.full&&near(sv.c,c0),{s:{e:s.effect,g:s.greeting,tree:s.tree},sv,c0});
+  check(`${w}px halfway: the star sits on the tree's top star, within 2px; the tree draws no gold star of its own`,!!sv&&near(sv.c,sv.top)&&s.tree&&s.tree.canvasGold===false,{c:sv&&sv.c,top:sv&&sv.top});
+  await p.shot(`${SHOTS}/holiday-star-half-${w}.png`);
+  let q=await st(p);for(let k=0;k<60&&!(q.tree&&q.tree.done&&q.star&&q.star.full);k++){await wait(100);q=await st(p)}
+  await wait(500);q=await st(p);
+  check(`${w}px then the stars, and the gold star grows into the top star: one gold star, the same centre, never a jump`,q.tree&&q.tree.done&&q.star.full&&near(q.star.c,q.star.top)&&near(q.star.c,c0)&&q.tree.canvasGold===false&&await ev(p,`document.querySelectorAll('.hfx-star').length===1`),q.star);
+  for(let k=0;k<40&&!(q.shots>0);k++){await wait(100);q=await st(p)}
+  check(`${w}px exactly as on Dec 24: shooting stars too`,q.shots>0);
+  await p.shot(`${SHOTS}/holiday-star-after-${w}.png`);
+  /* 🪄 while it is on, and back. */
+  await click(p,GS);await wait(700);
+  {const g=await st(p);check(`${w}px 🪄 while it is on: Christmas there too, with its tree and greeting, no star button`,g.host==="gesture"&&g.effect==="christmas"&&!!g.tree&&g.tree.where==="canvas"&&g.greeting==="Merry Christmas, A&Y"&&g.star===null,g);}
+  await click(p,CAL);await wait(500);
+  q=await st(p);for(let k=0;k<60&&!(q.tree&&q.tree.done&&q.star&&q.star.full);k++){await wait(100);q=await st(p)}
+  check(`${w}px back on Calendar: still Christmas, wound again`,q.effect==="christmas"&&q.tree&&q.tree.done&&q.star.full);
+  /* Tap the top star: it folds. */
+  const c1=(await starS(p)).c;await p.click(c1.x,c1.y);await wait(450);
+  q=await st(p);
+  check(`${w}px a tap on the top star: the ribbon unwinds, the star shrinks back`,q.effect==="christmas"&&q.tree&&q.tree.folding&&!q.star.full,q.tree);
+  await wait(1100);q=await st(p);
+  check(`${w}px folded: the normal day, the stars, no greeting, the small star in its place`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&q.greets===0&&!!q.star&&!q.star.full&&near(q.star.c,c0),{e:q.effect,g:q.greeting,star:q.star});
+  if(phone){await realDate(p);continue}   /* the rest once, at 1440 */
+  /* Quick taps: never a half-drawn tree left. */
+  for(let i=0;i<5;i++){const c=(await starS(p)).c;await p.click(c.x,c.y);await wait(130)}
+  for(let k=0;k<45;k++){q=await st(p);if(q.tree===null||(q.tree.done&&!q.tree.folding&&q.star.full))break;await wait(100)}
+  await wait(300);q=await st(p);
+  check(`${w}px five quick taps: then a whole tree or none, never half`,(q.effect==="stars"&&q.tree===null)||(q.effect==="christmas"&&q.tree&&q.tree.done&&!q.tree.folding&&q.star.full),{e:q.effect,tree:q.tree});
+  if(q.effect==="christmas"){const c=(await starS(p)).c;await p.click(c.x,c.y);await wait(1500)}
+  /* The keyboard. */
+  await ev(p,`document.querySelector('.hfx-star').focus();true`);await p.key("Enter",{text:"\r"});await wait(400);
+  q=await st(p);
+  check(`${w}px Enter on the focused star plays it, the focus stays on it`,q.effect==="christmas"&&await ev(p,`document.activeElement===document.querySelector('.hfx-star')`),{e:q.effect,active:await ev(p,`document.activeElement&&document.activeElement.className`)});
+  for(let k=0;k<45&&!(await st(p)).star.full;k++)await wait(100);await p.key(" ",{text:" ",code:"Space"});await wait(1600);
+  check(`${w}px Space folds it again`,(await st(p)).effect==="stars");
+  /* Never stored. */
+  await p.click(c0.x,c0.y);await wait(400);
+  await p.goto(`${B}/`);await wait(1200);await setup(p);await fake(p,"2026-12-22T12:00:00");await click(p,CAL);await wait(200);await reopen(p);
+  q=await st(p);
+  check(`${w}px a reload: the normal day again, the small star`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&!!q.star&&!q.star.full&&q.forced===null&&!(await ev(p,`JSON.stringify({...localStorage,...sessionStorage})`)).includes('hfx'),{e:q.effect,f:q.forced});
+  /* Dec 24: up by itself; a tap on its top star folds it. */
+  await fake(p,"2026-12-24T12:00:00");await reopen(p);
+  q=await st(p);for(let k=0;k<60&&!(q.tree&&q.tree.done&&q.star&&q.star.full);k++){await wait(100);q=await st(p)}
+  check(`${w}px Dec 24: the tree up by itself, its top star the star button`,q.effect==="christmas"&&q.tree&&q.tree.done&&q.star&&q.star.full&&near(q.star.c,q.star.top)&&q.tree.canvasGold===false,q.star);
+  {const c=q.star.c;await p.click(c.x,c.y);await wait(1600);q=await st(p);
+   check(`${w}px Dec 24, a tap on the top star: the tree folds, the greeting goes, the small star stays`,q.effect==="stars"&&q.tree===null&&q.greeting===""&&!!q.star&&!q.star.full,{e:q.effect,g:q.greeting});
+   await p.click(c.x,c.y);await wait(500);check(`${w}px Dec 24, tapped again: Christmas again, wound from the start`,(await st(p)).effect==="christmas"&&!(await st(p)).tree.done);}
+  /* Other dates: no star. */
+  for(const d of ["2026-11-30","2026-12-26","2027-01-16"]){await fake(p,d+"T12:00:00");await reopen(p);check(`${w}px ${d}: no star`,(await starS(p))===null&&(await ev(p,`document.querySelectorAll('.hfx-star').length`))===0)}
+  await fake(p,"2026-12-01T12:00:00");await reopen(p);check(`${w}px Dec 1: the star is there`,!!(await starS(p)));
+  await fake(p,"2026-12-25T23:00:00");await reopen(p);check(`${w}px Dec 25: the star is there`,!!(await starS(p)));
+  await realDate(p);
+ }
+   const errs=await ev(p,`window.__errs||[]`);
+   check("the gold star: no page errors on the way",!errs.length,errs);
+  }catch(e){bad++;console.log("FAIL","gold star threw",String(e&&e.stack||e).slice(0,600))}
+  finally{await sb.close();rmSync(sprof,{recursive:true,force:true})}
+ })();
 
  /* ---- eight shooting stars in a row, live, at 1440 and 390 ---- */
  for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
@@ -437,6 +542,8 @@ try{
  const late1=await st(p);await wait(5500);const late2=await st(p);
  check("New Year after 30 s: gold dust, no more bursts",late1.dust>0&&late2.bursts===late1.bursts,{late1,late2});
  await ev(p,`delete document.hidden;true`);
+
+ await starRun;   /* the gold star's checks, run alongside in their own browser */
  const errs=await ev(p,`window.__errs||[]`);
  check("no page errors on the way",!errs.length,errs);
  await b.close();b=null;
@@ -447,6 +554,16 @@ try{
  try{
   const r=await rb.page("about:blank");
   await r.goto(`${B}/join?t=ADMINTOKEN`);await wait(1200);
+  {await r.goto(`${B}/`);await wait(900);await setup(r);await fake(r,"2026-12-22T12:00:00");await click(r,CAL);await wait(200);await reopen(r);
+   const s0=await starS(r);
+   check("reduced motion, Dec 22: the small star, still (no glow)",!!s0&&await ev(r,`getComputedStyle(document.querySelector('.hfx-star svg')).animationName==='none'`),s0);
+   await r.click(s0.c.x,s0.c.y);await wait(300);
+   const q=await st(r);
+   check("reduced motion, a tap: the finished tree and the greeting at once, the star its top star",q.effect==="christmas"&&q.tree&&q.tree.done&&q.greeting==="Merry Christmas, A&Y"&&q.star.full&&near(q.star.c,q.star.top)&&!q.canvas,{tree:q.tree,star:q.star});
+   await r.shot(`${SHOTS}/holiday-star-reduced-1440.png`);
+   await r.click(s0.c.x,s0.c.y);await wait(300);
+   check("reduced motion, a second tap: the normal day again",(await st(r)).effect==="stars"&&(await st(r)).tree===null);
+   await realDate(r);}
   for(const fx of ["christmas","stars","birthday-alex"]){
    await r.goto(`${B}/?fx=${fx}`);await wait(900);await setup(r);await click(r,CAL);await wait(500);
    const s=await st(r);
@@ -493,6 +610,7 @@ try{
   check("offline, the effect's file missing: the app still opens on Calendar, no effect",await ev(o,`!window.paHoliday&&!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0&&!document.querySelector('.hfx-canvas')`));
   for(let k=0;k<30&&!(await ev(o,`!!document.querySelector('${GS}')`));k++)await wait(100);
   await click(o,GS);await wait(700);
+  for(let k=0;k<40&&!(await ev(o,`/^camera /.test(document.querySelector('.gs-state')?.textContent||'')`));k++)await wait(100);   /* offline, the status line can take a moment past "waiting" */
   check("offline, the effect's file missing: 🪄 opens as today (no camera here: its status line says so), no effect",await ev(o,`document.body.classList.contains('gesture-open')&&getComputedStyle(document.querySelector('#gs-canvas')).display==='block'&&/^camera /.test(document.querySelector('.gs-state').textContent)&&!document.querySelector('.hfx-canvas')&&!document.querySelector('.hfx-greet')`),await ev(o,`[document.querySelectorAll('.gs-tok').length,document.querySelector('.gs-state')?.textContent]`));
  }finally{await ob.close();rmSync(oprof,{recursive:true,force:true})}
 }catch(e){bad++;console.log("FAIL","threw",String(e&&e.stack||e).slice(0,600))}
