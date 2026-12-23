@@ -16,7 +16,12 @@
      switching between Calendar and 🪄 leaves one effect running; leaving
      🪄 removes it; reduced motion and offline as on Calendar (the
      animals, the dimming and the detection rate: gesture-test)
-   - stars (and christmas, the same sky from one config, plus its greeting):
+   - christmas: a tree of stars bottom left, Dec 24 and 25 only: 70 or 45
+     pieces in the five aurora colours, 12 ornaments, a gold top star; it
+     lights up once, wholly inside the area at 1440 and 390, after a
+     resize too; on 🪄 clear of the preview and status line; a piece over
+     calendar text is dimmed; a day cell under it opens and saves
+   - stars (and christmas, the same sky from one config, plus its greeting and tree):
      75 or 42 stars, a shooting star within 4 s, eight in a row fly all
      eight directions, every path an arc wholly inside the area; ?fx=snow
      is ignored; newyear and birthday keep the config they shipped with
@@ -65,6 +70,13 @@ const setup=async p=>{
  for(let k=0;k<60&&!(await ev(p,`!!window.paHoliday&&!!document.querySelector('${CAL}')`));k++)await wait(100);
 };
 const view=async(p,v)=>{if(await ev(p,`!!document.querySelector('[data-vw=${v}]')&&document.querySelector('[data-vw=${v}]').getAttribute('aria-pressed')!=='true'`)){await click(p,`[data-vw=${v}]`);await wait(250)}};
+const AURU=AUR.map(c=>c.toUpperCase());
+/* The tree: every piece inside the area, its colours, its top star. */
+const treeOk=(tr,phone)=>!!tr&&tr.pieces===(phone?45:70)&&tr.ornaments===12&&tr.box.left>=tr.area.left-0.5&&tr.box.right<=tr.area.right+0.5&&tr.box.top>=tr.area.top-0.5&&tr.box.bottom<=tr.area.bottom+0.5&&tr.box.left-tr.area.left<40&&tr.area.bottom-tr.box.bottom<40;
+const treeColorsOk=tr=>!!tr&&tr.top.color.toUpperCase()==="#C9A24B"&&tr.colors.every(c=>AURU.includes(c.toUpperCase()))&&tr.colors.length===5;
+/* Every piece that touches calendar text is dimmed. */
+const dimOk=p=>ev(p,`(()=>{const tr=paHoliday.state().tree;if(!tr)return false;const R=[],w=document.createTreeWalker(document.querySelector('#canvas'),NodeFilter.SHOW_TEXT),g=document.createRange();for(let n=w.nextNode();n;n=w.nextNode()){if(!n.nodeValue.trim()||n.parentElement.closest('.hfx-greet'))continue;g.selectNodeContents(n);for(const q of g.getClientRects())if(q.width)R.push(q)}
+ const over=tr.at.filter(([x,y,r])=>R.some(q=>x+r>q.left&&x-r<q.right&&y+r>q.top&&y-r<q.bottom));return {over:over.length,undimmed:over.filter(a=>!a[3]).length}})()`);
 const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
 
 const prof=SP+"/chrome-prof-holiday";rmSync(prof,{recursive:true,force:true});
@@ -91,7 +103,8 @@ try{
   await fake(p,day+"T12:00:00");await reopen(p);await wait(150);
   const s=await st(p);
   if(fx)check(`${day}: ${fx}, its canvas running${g?`, "${g}"`:", no greeting"}`,s.effect===fx&&s.canvas&&s.dom===1&&s.running&&s.greeting===(g||"")&&s.greets===(g?1:0),s);
-  else check(`${day}: nothing, no canvas and no greeting`,s.effect===null&&!s.canvas&&s.dom===0&&s.greets===0&&!s.running,s);
+  check(`${day}: ${fx==="christmas"?"the tree of stars":"no tree"}`,fx==="christmas"?treeOk(s.tree,false)&&treeColorsOk(s.tree):s.tree===null,s.tree&&{...s.tree,at:undefined});
+  if(!fx)check(`${day}: nothing, no canvas and no greeting`,s.effect===null&&!s.canvas&&s.dom===0&&s.greets===0&&!s.running,s);
  }
  check("New Year: Dec 31, 2026 and Jan 1, 2027 both read Happy New Year 2027",await(async()=>{const r=[];for(const d of["2026-12-31T20:00:00","2027-01-01T09:00:00"]){await fake(p,d);await reopen(p);r.push(await ev(p,`document.querySelector('.hfx-greet')?.textContent`))}return r.every(x=>x==="Happy New Year 2027")||r})());
  check("New Year in another year: Dec 31, 2030 reads Happy New Year 2031",(await fake(p,"2030-12-31T10:00:00"),await reopen(p),await ev(p,`document.querySelector('.hfx-greet')?.textContent`))==="Happy New Year 2031");
@@ -148,7 +161,41 @@ try{
     check(`${w}px ${fx}: a shooting star in view, sparkles behind it, for the screenshot`,q.shooting&&q.sparkles>5,q);
     check(`${w}px ${fx}: the sky in aurora only: stars in the five, the shooting star one of the four, sparkles a mix of the four`,q.starColors.every(c=>AUR.includes(c))&&(phone||q.starColors.length===5)&&SEQ.includes(q.shotColor)&&q.sparkleColors.every(c=>SEQ.includes(c)),{stars:q.starColors,shot:q.shotColor,sparkles:q.sparkleColors});
    }else await wait(fx==="newyear"?700:900);
+   if(fx==="christmas"){
+    let tq=await st(p);for(let k=0;k<60&&!(tq.tree&&tq.tree.topLit);k++){await wait(100);tq=await st(p)}
+    check(`${w}px christmas: the tree fully lit, top star last, within about 2 s of the start`,tq.tree&&tq.tree.topLit&&tq.tree.lit===1&&tq.t<12,tq.tree&&{lit:tq.tree.lit,t:tq.t});
+    check(`${w}px christmas: the whole tree inside the area, bottom left, ${phone?45:70} pieces and 12 ornaments`,treeOk(tq.tree,phone),tq.tree&&{...tq.tree,at:undefined});
+    {const vis=tq.tree.area.bottom-tq.tree.area.top,hh=tq.tree.box.bottom-tq.tree.box.top;
+     check(`${w}px christmas: about ${phone?30:45}% of the visible height${phone?"":", at most 380px"}`,hh>=vis*(phone?0.22:0.35)&&hh<=Math.min(vis*(phone?0.36:0.5),phone?1e9:400),{vis,hh});}
+    check(`${w}px christmas: the top star gold, radius ${phone?10:14}px; the rest in the five aurora colours, mixed`,treeColorsOk(tq.tree)&&tq.tree.top.r===(phone?10:14),{colors:tq.tree.colors,top:tq.tree.top});
+    {const d=await dimOk(p);check(`${w}px christmas: every piece over calendar text is dimmed (${d.over} over text)`,d&&d.undimmed===0,d);}
+    /* A sync and a re-render do not light it up again. */
+    const t0=tq.t;await ev(p,`paHoliday.sync();true`);if(!phone){await view(p,"week");await view(p,"month")}await wait(200);
+    {const q=await st(p);check(`${w}px christmas: a sync${phone?"":" and a re-render"} leave the tree lit, no replay`,q.effect==="christmas"&&q.tree&&q.tree.lit===1&&q.tree.topLit&&q.t>=t0,{t0,t:q.t,lit:q.tree&&q.tree.lit});}
+   }
    await p.shot(`${SHOTS}/holiday-${fx}-${w}.png`);
+   if(fx==="christmas"){
+    /* A day cell under the tree opens, and a plan saves. */
+    const tq=await st(p),bx=tq.tree.box;
+    const cell=await ev(p,`(()=>{const b=${JSON.stringify(bx)};for(const e of document.querySelectorAll('#canvas [data-day]')){const r=e.getBoundingClientRect();const L=Math.max(r.left,b.left),R=Math.min(r.right,b.right),T=Math.max(r.top,b.top),B=Math.min(r.bottom,b.bottom);if(r.height>0&&R-L>8&&B-T>8)return {x:(L+R)/2,y:(T+B)/2,day:e.dataset.day}}return null})()`);
+    const hit=cell&&await ev(p,`(()=>{const e=document.elementFromPoint(${cell&&cell.x},${cell&&cell.y});return !!e&&!!e.closest('[data-day]')&&!e.closest('.hfx-canvas')})()`);
+    let saved=false,opened=false;const tt=`Tree check ${w}`;
+    if(hit){await p.click(cell.x,cell.y);await wait(400);opened=await ev(p,`!!document.querySelector('[data-act=new]')`);
+     if(opened){await click(p,'[data-act=new]');await wait(200);await ev(p,`document.querySelector('#et').focus();true`);await p.type(tt);await click(p,'[data-act=save]');await wait(300)}
+     for(let k=0;k<30&&!saved;k++){saved=await ev(p,`fetch('/api/state',{cache:'no-store'}).then(r=>r.json()).then(d=>JSON.stringify(d.state.events||[]).includes(${JSON.stringify(tt)}))`);if(!saved)await wait(250)}}
+    check(`${w}px christmas: a day cell under the tree opens and a plan saves`,hit&&opened&&saved,{cell,hit,opened,saved});
+    if(phone){await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);await wait(300)}
+    if(!phone){
+     /* A smaller window: still wholly inside. */
+     await p.emulate({width:1000,height:640,dpr:1,mobile:false});await wait(700);
+     const q=await st(p);check("1000x640 after a resize: the tree still wholly inside the area",treeOk(q.tree,false),q.tree&&{...q.tree,at:undefined});
+     await p.emulate({width:1440,height:900,dpr:1,mobile:false});await wait(500);
+    }else{
+     await p.emulate({width:844,height:390,dpr:3,mobile:true});await wait(700);
+     const q=await st(p);check("390px phone turned sideways: the tree still wholly inside the area",!!q.tree&&q.tree.box.left>=q.tree.area.left-0.5&&q.tree.box.right<=q.tree.area.right+0.5&&q.tree.box.top>=q.tree.area.top-0.5&&q.tree.box.bottom<=q.tree.area.bottom+0.5,q.tree&&{...q.tree,at:undefined});
+     await p.emulate({width:w,height:h,dpr:3,mobile:true});await wait(500);
+    }
+   }
    if(isBday(fx)){const s3=await st(p);check(`${w}px ${fx}: confetti and its one burst`,s3.confetti>0&&s3.bursts===1,s3)}
    const fontOk=await ev(p,`(()=>{const e=document.querySelector('.hfx-greet');if(!e)return true;const c=getComputedStyle(e);return /Cormorant|var|serif/.test(c.fontFamily)&&parseFloat(c.fontSize)>=9&&parseFloat(c.opacity)>0.8})()`);
    check(`${w}px ${fx}: the greeting is in the A&Y serif, readable size`,fontOk);
@@ -196,6 +243,13 @@ try{
    }else if(isBday(fx))check(`${w}px ${fx} on 🪄: half the confetti (${phone?17:33})`,gq.confetti===(phone?17:33),gq);
    else await wait(1800);
    if(fx==="newyear")check(`${w}px newyear on 🪄: the fireworks burst`,(await st(p)).bursts>=1,await st(p));
+   if(fx==="christmas"){
+    let q=await st(p);for(let k=0;k<60&&!(q.tree&&q.tree.topLit);k++){await wait(100);q=await st(p)}
+    const g2=await gsGeo(p);
+    check(`${w}px christmas on 🪄: the whole tree inside the 🪄 area, bottom left, all ${phone?45:70} pieces, fully lit`,q.host==="gesture"&&treeOk(q.tree,phone)&&q.tree.topLit&&Math.abs(q.tree.area.left-g2.area.left)<1&&Math.abs(q.tree.area.bottom-g2.area.bottom)<1,q.tree&&{...q.tree,at:undefined});
+    check(`${w}px christmas on 🪄: clear of the camera preview and the status line`,!overlap(q.tree.box,g2.cam)&&!overlap(q.tree.box,g2.status),{box:q.tree.box,cam:g2.cam,status:g2.status});
+    check(`${w}px christmas on 🪄: gold top star, aurora pieces`,treeColorsOk(q.tree),q.tree.colors);
+   }
    await p.shot(`${SHOTS}/holiday-gesture-${fx}-${w}.png`);
    /* On none of the other five pages. */
    const seen=[];
@@ -233,7 +287,8 @@ try{
   await fake(p,"2026-12-10T12:00:00");await reopen(p);await wait(300);const a=await st(p);
   await fake(p,"2026-12-24T12:00:00");await reopen(p);await wait(300);const c=await st(p);
   const keys=["stars","dom","running"];
-  check("stars and christmas: the same sky (count, canvas, loop); only christmas has a greeting",keys.every(k=>a[k]===c[k])&&a.greeting===""&&c.greeting==="Merry Christmas, A&Y"&&a.greets===0&&c.greets===1,{a,c});
+  check("stars and christmas: the same sky (count, canvas, loop); they differ only by the greeting and the tree",keys.every(k=>a[k]===c[k])&&a.greeting===""&&c.greeting==="Merry Christmas, A&Y"&&a.greets===0&&c.greets===1&&a.tree===null&&!!c.tree,{a:{...a,tree:!!a.tree},c:{...c,tree:!!c.tree}});
+  check("the tree has its own config: the sky's stays aurora only",await ev(p,`paHoliday.look('stars')===paHoliday.look('christmas')&&!JSON.stringify(paHoliday.look('stars')).includes('C9A24B')`));
  }
  /* New Year and the birthday: the very config that shipped before stars. */
  /* Colours: aurora for stars and christmas, no gold anywhere in them;
@@ -296,7 +351,11 @@ try{
   s=await gsDay("2026-12-10T12:00:00");
   check("🪄 on Dec 10, a stars day: the stars, no greeting",s.host==="gesture"&&s.effect==="stars"&&s.dom===1&&s.greets===0&&s.running,s);
   s=await gsDay("2026-12-24T12:00:00");
-  check("🪄 on Dec 24: christmas and its greeting",s.effect==="christmas"&&s.greeting==="Merry Christmas, A&Y"&&s.greets===1,s);
+  check("🪄 on Dec 24: christmas and its greeting, with the tree",s.effect==="christmas"&&s.greeting==="Merry Christmas, A&Y"&&s.greets===1&&!!s.tree,s);
+  s=await gsDay("2026-12-25T12:00:00");
+  check("🪄 on Dec 25: the tree too",s.effect==="christmas"&&!!s.tree&&s.tree.pieces===70,s.tree&&s.tree.pieces);
+  s=await gsDay("2026-12-26T12:00:00");
+  check("🪄 on Dec 26: stars, no tree",s.effect==="stars"&&s.tree===null,s);
   s=await gsDay("2027-01-01T12:00:00");
   check("🪄 on Jan 1: New Year, Happy New Year 2027",s.effect==="newyear"&&s.greeting==="Happy New Year 2027",s);
   s=await gsDay("2027-01-16T12:00:00");

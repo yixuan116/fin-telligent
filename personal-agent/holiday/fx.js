@@ -9,7 +9,7 @@
  * classes) and the page's visibility itself. It never touches the data.
  *
  *   Dec 1–23, Dec 26–30, Jan 2–5   stars       (twinkling stars, shooting stars on rainbow arcs)
- *   Dec 24–25                       christmas   (the same sky, with its greeting)
+ *   Dec 24–25                       christmas   (the same sky, with its greeting and a tree of stars)
  *   Dec 31 – Jan 1                  newyear     (thin fireworks, then gold dust)
  *   Jan 16                          birthday    (champagne and pearl confetti, Yixuan)
  *   Mar 28                          birthday-alex (the same birthday, Alex)
@@ -83,6 +83,34 @@ const FX = {
       margin: 10,               // px: the whole arc, its top above all, stays this far inside
       sparkle: { every: 0.035, life: 1.6, radius: [1, 2.2], fall: [10, 26], spread: 5, alpha: 0.8, colors: ["#B79CFF", "#7CB8FF", "#D9829B", "#6FD3A8"] }
     }
+  },
+  /* Christmas only: a tree drawn in stars, bottom left, over the same sky.
+     No lines or fill: pieces along its outline, ornaments inside, a gold
+     star on top. Its own block, so the sky's config stays aurora only. */
+  tree: {
+    desktop: 70, phone: 45,         // pieces along the outline (never halved on another host)
+    heightShare: { desktop: 0.45, phone: 0.3 },   // of the area's visible height
+    maxHeight: 380, minHeight: 60,  // px
+    margin: 16,                     // px from the area's left and bottom, and from what it must avoid
+    shrink: 0.9,                    // a tree that would cover something to avoid shrinks by this, again and again
+    /* The outline's right half, in units of the tree's height, y up, from
+       the trunk's foot to the tip: trunk, then three tiers. Mirrored. */
+    outline: [[0.05, 0], [0.05, 0.1], [0.36, 0.1], [0.14, 0.38], [0.29, 0.38], [0.09, 0.64], [0.21, 0.64], [0, 0.95]],
+    width: 0.72,                    // of the height: twice the widest x above
+    ornaments: [[-0.2, 0.17], [0.02, 0.19], [0.22, 0.16], [-0.09, 0.29], [0.13, 0.3], [-0.15, 0.45], [0.05, 0.47], [0.17, 0.43],
+                [-0.03, 0.57], [-0.08, 0.71], [0.09, 0.73], [0.01, 0.84]],
+    pointShare: 0.5,                // outline pieces that are four-point stars; the rest dots
+    pointRadius: [2.6, 3.8], dotRadius: [1.6, 2.2], ornamentRadius: [4, 5.5],   // px, desktop; phone x phoneScale
+    phoneScale: 1,
+    skyDim: 0.15,                   // a sky star over the tree keeps this share of its opacity, so the outline reads clean
+    peak: 0.9,                      // opacity at its brightest
+    low: 0.5,                       // twinkles down to this share of its peak, never lower
+    twinkle: [1.6, 3.4],            // s per twinkle, each piece its own
+    lightUp: 2,                     // s from the trunk to the top star when it starts
+    fadeIn: 0.35,                   // s each piece takes to light
+    textDim: 0.3,                   // Calendar: a piece over a number or word keeps this share of its opacity
+    textPad: 2,                     // px around the text that counts as over it
+    top: { color: "#C9A24B", desktop: 14, phone: 10, y: 0.985, alpha: 0.95, pulse: 0.08, period: 3.2, glow: 0.28 }
   },
   newyear: {
     burstEvery: [4000, 6000],   // ms
@@ -206,6 +234,7 @@ let frames = 0, bursts = 0, nextBurst = 0, burstDone = false;
 let W = 0, H = 0, dpr = 1, rectT = 0, rect = null;
 let pal = FX.light, dark = false, palT = 0;
 let stars = [], sparks = [], dust = [], confetti = [];
+let tree = null;         // Christmas's tree: its pieces, in units, and where it stands now
 let shot = null, trail = [], nextShot = 0, bag = [], lastDir = "", shots = 0, flown = [];
 let midnight = 0;
 let greet = null, greetText = "";
@@ -317,6 +346,7 @@ function fit() {
   W = w; H = h; dpr = nd;
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   if (ow && oh) for (const p of [...stars, ...confetti, ...dust]) { p.x = (p.x / ow) * W; p.y = (p.y / oh) * H; }
+  placeTree();
 }
 
 /* ---- the pieces ---- */
@@ -367,6 +397,92 @@ function softDot(color) {
   g.fillStyle = grad; g.beginPath(); g.arc(R, R, R, 0, Math.PI * 2); g.fill();
   sprites.set(key, s);
   return s;
+}
+
+/* ---- Christmas's tree ----
+   Made once when the effect starts, in units of its height; placed (and
+   placed again after a resize, a rotation or a host's corner moving) in
+   the area's px. Its lighting runs on the effect's own clock, so a sync
+   or a re-render never replays it. */
+function makeTree() {
+  const c = FX.tree, ph = isPhone(), k = ph ? c.phoneScale : 1;
+  const half = c.outline, pts = [...half, ...half.slice(0, -1).reverse().map(([x, y]) => [-x, y])];
+  pts.push(pts[0]);   // closed: the trunk's foot, left to right
+  const segs = [];
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i++) { const [a, b] = [pts[i], pts[i + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]); segs.push([a, b, l]); total += l; }
+  /* Even steps along the outline, from the tip, half a step off it: the top star sits there. */
+  const tip = half.length - 1;
+  let off = 0; for (let i = 0; i < tip; i++) off += segs[i][2];
+  const n = ph ? c.phone : c.desktop, cols = FX.stars.colors.map(([x]) => x);
+  const at = (d) => { d = ((d % total) + total) % total; for (const [a, b, l] of segs) { if (d <= l) { const u = l ? d / l : 0; return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]; } d -= l; } return pts[0]; };
+  const piece = (u, point, r) => ({ u: u[0], v: u[1], point, r: r * k, x: 0, y: 0, color: cols[Math.floor(Math.random() * cols.length)],
+    per: rnd(c.twinkle), ph: Math.random() * Math.PI * 2, on: (Math.min(u[1], 0.95) / 0.95) * c.lightUp * 0.85, dim: false });
+  const pieces = Array.from({ length: n }, (_, i) => { const point = Math.random() < c.pointShare; return piece(at(off + ((i + 0.5) * total) / n), point, point ? rnd(c.pointRadius) : rnd(c.dotRadius)); });
+  /* Neighbours never share a colour, so the five always read mixed. */
+  for (let i = 1; i < pieces.length; i++) while (pieces[i].color === pieces[i - 1].color || (i === pieces.length - 1 && pieces[i].color === pieces[0].color)) pieces[i].color = cols[Math.floor(Math.random() * cols.length)];
+  const orns = c.ornaments.map((u, i) => { const o = piece(u, true, rnd(c.ornamentRadius)); o.color = cols[i % cols.length]; return o; });
+  tree = { pieces, orns, top: { r: ph ? c.top.phone : c.top.desktop, dim: false }, h: 0, left: 0, bottom: 0, key: "" };
+  placeTree();
+}
+/* Bottom left, its height a share of what shows of the area, inside it,
+   and clear of what the host asks to avoid (🪄's preview and status line). */
+function placeTree() {
+  if (!tree || !W || !H || !cv) return;
+  const c = FX.tree, ph = isPhone(), m = c.margin, topR = tree.top.r;
+  const cr = cv.getBoundingClientRect();
+  const avoid = host && !host.fixed ? host.avoid().filter(Boolean).map((e) => e.getBoundingClientRect()).filter((b) => b.width && b.height)
+    .map((b) => ({ left: b.left - cr.left - m, top: b.top - cr.top - m, right: b.right - cr.left + m, bottom: b.bottom - cr.top + m })) : [];
+  let h = Math.min(c.maxHeight, H * c.heightShare[ph ? "phone" : "desktop"], (H - 2 * m - topR) / c.top.y, (W - 2 * m) / c.width);
+  const box = (h) => ({ left: m, right: m + h * c.width, bottom: H - m, top: H - m - h * c.top.y - topR });
+  while (h > c.minHeight && avoid.some((a) => { const b = box(h); return b.left < a.right && a.left < b.right && b.top < a.bottom && a.top < b.bottom; })) h *= c.shrink;
+  h = Math.max(0, h);
+  const key = [W, H, Math.round(h * 10)].join();
+  tree.h = h; tree.left = m + (h * c.width) / 2; tree.bottom = H - m; tree.box = box(h);
+  for (const p of [...tree.pieces, ...tree.orns]) { p.x = tree.left + p.u * h; p.y = tree.bottom - p.v * h; }
+  tree.top.x = tree.left; tree.top.y = tree.bottom - c.top.y * h;
+  if (key !== tree.key) { tree.key = key; dimTree(); }
+}
+/* Calendar: a piece over a day number or a word is drawn fainter, so the
+   text over it stays easy to read. */
+function dimTree() {
+  if (!tree || !cv) return;
+  const all = [...tree.pieces, ...tree.orns, tree.top];
+  all.forEach((p) => (p.dim = false));
+  if (!host || !host.fixed) return;
+  const area = host.area(), cr = cv.getBoundingClientRect(), b = tree.box, pad = FX.tree.textPad;
+  if (!area || !b) return;
+  const rects = [], walk = document.createTreeWalker(area, NodeFilter.SHOW_TEXT), range = document.createRange();
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (!n.nodeValue.trim() || (n.parentElement && n.parentElement.closest(".hfx-greet"))) continue;
+    range.selectNodeContents(n);
+    for (const q of range.getClientRects()) {
+      const x = { left: q.left - cr.left - pad, top: q.top - cr.top - pad, right: q.right - cr.left + pad, bottom: q.bottom - cr.top + pad };
+      if (q.width && x.left < b.right && b.left < x.right && x.top < b.bottom && b.top < x.bottom) rects.push(x);
+    }
+  }
+  for (const p of all) p.dim = rects.some((x) => p.x + p.r > x.left && p.x - p.r < x.right && p.y + p.r > x.top && p.y - p.r < x.bottom);
+}
+/* Is a sky star over the tree's box? */
+const inTree = (s) => { const b = tree.box; return s.x + s.r > b.left && s.x - s.r < b.right && s.y + s.r > b.top && s.y - s.r < b.bottom; };
+function drawTree() {
+  const c = FX.tree, T = c.top, lit = (on) => Math.max(0, Math.min(1, (t - on) / c.fadeIn));
+  for (const p of [...tree.pieces, ...tree.orns]) {
+    const l = lit(p.on); if (!l) continue;
+    const tw = c.low + (1 - c.low) * (0.5 + 0.5 * Math.sin((2 * Math.PI * t) / p.per + p.ph));
+    ctx.globalAlpha = c.peak * tw * l * (p.dim ? c.textDim : 1);
+    ctx.fillStyle = p.color;
+    if (p.point) { starPath(p.x, p.y, p.r * (1 + FX.stars.grow * Math.pow(tw, 6))); ctx.fill(); }
+    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
+  }
+  /* The top star, last to light, always lit after, a slow pulse. */
+  const l = lit(c.lightUp); if (!l) return;
+  const s = tree.top, pulse = 1 + T.pulse * Math.sin((2 * Math.PI * t) / T.period), a = l * (s.dim ? c.textDim : 1);
+  ctx.globalAlpha = T.glow * a;
+  ctx.drawImage(softDot(T.color), s.x - s.r * 1.8, s.y - s.r * 1.8, s.r * 3.6, s.r * 3.6);
+  ctx.globalAlpha = T.alpha * a;
+  ctx.fillStyle = T.color;
+  starPath(s.x, s.y, s.r * pulse); ctx.fill();
 }
 
 /* ---- each frame ---- */
@@ -443,7 +559,7 @@ function drawStars(dt) {
     if (s.y > H + s.r) s.y -= H + 2 * s.r;
     if (s.age <= 0) continue;
     const k = Math.sin(Math.PI * (s.age / s.life));
-    ctx.globalAlpha = s.peak * Math.pow(k, 1.4);
+    ctx.globalAlpha = s.peak * Math.pow(k, 1.4) * (tree && tree.box && inTree(s) ? FX.tree.skyDim : 1);
     ctx.fillStyle = s.color;
     if (s.point) { starPath(s.x, s.y, s.r * (1 + c.grow * Math.pow(k, 6))); ctx.fill(); }
     else { ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill(); }
@@ -578,11 +694,12 @@ function frame(now) {
   t += dt; frames++;
   rectT += dt; palT += dt;
   if (rectT >= FX.rectEvery) { rectT = 0; fit(); }
-  if (palT >= 1) { palT = 0; setPalette(); }
+  if (palT >= 1) { palT = 0; setPalette(); if (tree) { tree.key = ""; placeTree(); } }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, W, H);
   if (effect === "stars" || effect === "christmas") drawStars(dt);
+  if (effect === "christmas" && tree) drawTree();
   else if (effect === "newyear") drawNewYear(dt);
   else if (kind(effect) === "birthday") drawBirthday(dt);
   raf = requestAnimationFrame(frame);
@@ -611,6 +728,7 @@ function start(fx) {
   sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null; shots = 0; flown = []; bag = []; lastDir = "";
   nextBurst = FX.newyear.firstBurst; burstDone = false; nextShot = FX.stars.shooting.first;
   if (fx === "stars" || fx === "christmas") seedStars();
+  if (fx === "christmas") makeTree();
   if (kind(fx) === "birthday") confetti = Array.from({ length: count(isPhone() ? FX.birthday.phone : FX.birthday.desktop) }, () => newConfetti(true));
   if (!ro && window.ResizeObserver) { ro = new ResizeObserver(() => { fit(); placeGreet(); }); ro.observe(host.area()); }
   resume();
@@ -633,7 +751,7 @@ function stop() {
   greet = null;   // made again for the next host, in its own layer
   greetText = "";
   effect = null;
-  sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null;
+  sparks = []; dust = []; confetti = []; stars = []; trail = []; shot = null; tree = null;
   if (ro) { ro.disconnect(); ro = null; }
   clearTimeout(midnight); midnight = 0;
 }
@@ -698,13 +816,27 @@ window.paHoliday = {
     t, frames, bursts, preview, confetti: confetti.length, dust: dust.length, dark,
     stars: stars.length, points: stars.filter((s) => s.point).length, large: stars.filter((s) => s.point && s.r >= FX.stars.largeFrom).length,
     shots, shooting: !!shot, shotColor: shot ? shot.color : "", sparkles: trail.length, sparkleColors: [...new Set(trail.map((p) => p.c))],
-    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H }),
+    starColors: [...new Set(stars.map((s) => s.color))], flown: flown.slice(), w: W, h: H, tree: treeState() }),
   /* Which look an effect draws: stars and christmas share one. */
   look: (fx) => (fx === "stars" || fx === "christmas" ? FX.stars : fx === "newyear" ? FX.newyear : kind(fx) === "birthday" ? FX.birthday : null),
   planShot: (dir, w, h) => planShot(dir, w, h),
   /* The light and dark palettes New Year and the birthday draw from. */
   palettes: () => ({ light: FX.light, dark: FX.dark })
 };
+/* The tree, for a test: its pieces and their box in page px, and how lit it is. */
+function treeState() {
+  if (!tree || !cv) return null;
+  const cr = cv.getBoundingClientRect(), all = [...tree.pieces, ...tree.orns], c = FX.tree;
+  const xs = [...all.map((p) => [p.x - p.r, p.x + p.r]).flat(), tree.top.x - tree.top.r, tree.top.x + tree.top.r];
+  const ys = [...all.map((p) => [p.y - p.r, p.y + p.r]).flat(), tree.top.y - tree.top.r, tree.top.y + tree.top.r];
+  return { pieces: tree.pieces.length, ornaments: tree.orns.length, h: tree.h,
+    box: { left: cr.left + Math.min(...xs), right: cr.left + Math.max(...xs), top: cr.top + Math.min(...ys), bottom: cr.top + Math.max(...ys) },
+    area: { left: cr.left, top: cr.top, right: cr.left + W, bottom: cr.top + H },
+    colors: [...new Set(all.map((p) => p.color))], top: { color: c.top.color, r: tree.top.r, x: cr.left + tree.top.x, y: cr.top + tree.top.y },
+    lit: all.filter((p) => t >= p.on + c.fadeIn).length / all.length, topLit: t >= c.lightUp + c.fadeIn,
+    dimmed: [...all, tree.top].filter((p) => p.dim).length,
+    at: all.map((p) => [cr.left + p.x, cr.top + p.y, p.r, p.dim]) };
+}
 /* Hosts handed in before this file ran. */
 try { for (const h of window.paHolidayHosts || []) addHost(h); } catch {}
 
