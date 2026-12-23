@@ -14,8 +14,9 @@
  * hold what was there before, are written in the same transaction: all of
  * them happen or none does.
  *
- * Reach: calendar events, tasks, page blocks, a page's own sections, and
- * what pages.js names.
+ * Reach: calendar events and the calendar's plans with no day yet (state.plans,
+ * newest first), tasks, page blocks, a page's own sections, and what
+ * pages.js names. A date of null makes a plan; a date makes an event.
  * Covers, daily items, settings and the chat are never returned or changed.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -38,7 +39,7 @@ const groupName = z.string().trim().max(60);
 /* What a caller may send, by kind of canvas. Anything else is refused by name. */
 const INPUT = {
   calendar: z.strictObject({
-    title: words(120), date: day, time: clock.nullable(), tmode: z.enum(["tbd", "none"]),
+    title: words(120), date: day.nullable(), time: clock.nullable(), tmode: z.enum(["tbd", "none"]),
     big: z.boolean(), link: webLink.or(z.literal("")), notes: z.string().max(4000)
   }).partial(),
   tasks: z.strictObject({
@@ -56,6 +57,8 @@ const RECORD = {
     id, date: day, time: clock.nullable(), tmode: z.enum(["tbd", "none"]).nullable(), title: z.string().min(1),
     big: z.boolean(), link: webLink.optional(), notes: z.string().optional()
   }).refine((e) => (e.time === null) !== (e.tmode === null), { path: ["tmode"], message: "an event has either a time or a tmode" }),
+  /* A plan, on the calendar with no day yet. */
+  plan: z.looseObject({ id, title: z.string().min(1), link: webLink.optional(), notes: z.string().optional() }),
   tasks: z.looseObject({
     id, group: z.string(), text: z.string().min(1), done: z.boolean(), doneAt: day.optional(),
     agent: z.string().optional(), star: z.literal(true).optional()
@@ -75,6 +78,18 @@ function putList(state, c, list) {
   if (c.type === "calendar") { state.events = list; return; }
   const k = c.type === "tasks" ? "tasks" : "pages";
   state[k] = { ...(state[k] || {}), [c.id]: list };
+}
+const plansOf = (state) => (Array.isArray(state.plans) ? state.plans : []);
+/* What an item keeps when it moves between events and plans. */
+const carry = (x) => ({ id: x.id, title: x.title, ...(x.link ? { link: x.link } : {}), ...(x.notes ? { notes: x.notes } : {}) });
+/* The fields laid over a plan: a title, a link and notes, nothing of a day. */
+function asPlan(base, f) {
+  const bad = ["time", "tmode", "big"].filter((k) => f[k] !== undefined && f[k] !== null);
+  if (bad.length) throw new Refused(`Invalid input: ${bad.join(", ")}: a plan has no date, so it has no time and no highlight; send a date to put it on a day`);
+  const o = { ...base };
+  if (f.title !== undefined) o.title = f.title;
+  for (const k of ["link", "notes"]) if (f[k] !== undefined) { if (f[k] === "") delete o[k]; else o[k] = f[k]; }
+  return check(RECORD.plan, o);
 }
 function canvasOf(state, canvasId) {
   const c = (state.canvases || []).find((x) => x && x.id === canvasId);
@@ -103,6 +118,10 @@ function find(state, itemId) {
     if (!c || !INPUT[c.type]) continue;
     const at = listOf(state, c).findIndex((x) => x && x.id === itemId);
     if (at >= 0) hits.push({ c, at, item: listOf(state, c)[at] });
+    if (c.type === "calendar") {
+      const k = plansOf(state).findIndex((x) => x && x.id === itemId);
+      if (k >= 0) hits.push({ c, at: k, item: plansOf(state)[k], plan: true });
+    }
   }
   if (hits.length > 1) throw new Refused("item_id: more than one item has that id, so nothing was changed");
   return hits[0] || null;
@@ -238,7 +257,9 @@ async function getCanvas(env, { canvas_id, from, to, offset, limit }) {
   if (c.type === "calendar") items = items.filter((e) => (!from || e.date >= from) && (!to || e.date <= to))
     .sort((a, b) => a.date.localeCompare(b.date) || (a.time || "").localeCompare(b.time || ""));
   const secs = sectionsOf(state, c);
-  return { id: c.id, name: c.name, type: c.type, ...(c.agents ? { agents: c.agents } : {}), ...(secs ? { sections: secs } : {}), items };
+  /* The plans have no day, so a date range never narrows them. */
+  return { id: c.id, name: c.name, type: c.type, ...(c.agents ? { agents: c.agents } : {}), ...(secs ? { sections: secs } : {}), items,
+    ...(c.type === "calendar" ? { plans: plansOf(state) } : {}) };
 }
 
 function addItem(env, { canvas_id, ...fields }) {
@@ -248,6 +269,13 @@ function addItem(env, { canvas_id, ...fields }) {
     if (missing.length) throw new Refused(`Invalid input: ${missing.join(", ")}: required`);
     if (c.type === "tasks" && hasAgents(c)) agentOk(c, f.agent);
     const newId = freshId(state);
+    /* No date: a plan, at the top of the list, newest first. */
+    if (c.type === "calendar" && f.date === null) {
+      const item = asPlan({ id: newId, title: "" }, f), plans = plansOf(state).slice();
+      plans.unshift(item);
+      state.plans = plans;
+      return { action: "add", c, item, at: 0 };
+    }
     const secs = sectionsOf(state, c);
     const blank = c.type === "calendar" ? { id: newId, date: "", time: null, tmode: "none", title: "", big: false }
       : c.type === "tasks" ? { id: newId, group: "", text: "", done: false }
@@ -263,10 +291,28 @@ function addItem(env, { canvas_id, ...fields }) {
 
 function updateItem(env, { item_id, ...fields }) {
   return write(env, (state) => {
-    const { c, at, item: before } = need(find(state, item_id));
+    const hit = need(find(state, item_id)), { c, at, item: before } = hit;
     if (c.type === "tasks" && "agent" in fields) agentOk(c, fields.agent);
     const f = check(INPUT[c.type], fields);
     if (!Object.keys(f).length) throw new Refused("Invalid input: send at least one field to change");
+    /* Between events and plans: a date puts a plan on that day with no
+       time unless one is sent; null takes an event off its day, time and
+       all. The id, title, notes and link go with it either way. */
+    if (c.type === "calendar" && (hit.plan || f.date === null)) {
+      const plans = plansOf(state).slice(), events = (state.events || []).slice();
+      let item;
+      if (hit.plan && typeof f.date === "string") {
+        item = apply(state, c, { ...carry(before), date: "", time: null, tmode: "none", big: false }, f);
+        plans.splice(at, 1); events.push(item);
+      } else if (hit.plan) {
+        item = asPlan(before, f); plans[at] = item;
+      } else {
+        item = asPlan(carry(before), f);
+        events.splice(at, 1); plans.unshift(item);
+      }
+      state.plans = plans; state.events = events;
+      return { action: "update", c, item, at, before };
+    }
     const item = apply(state, c, before, f), list = listOf(state, c).slice();
     list[at] = item;
     putList(state, c, list);
@@ -276,7 +322,14 @@ function updateItem(env, { item_id, ...fields }) {
 
 function deleteItem(env, { item_id }) {
   return write(env, (state) => {
-    const { c, at, item } = need(find(state, item_id)), list = listOf(state, c).slice();
+    const hit = need(find(state, item_id));
+    if (hit.plan) {
+      const plans = plansOf(state).slice();
+      plans.splice(hit.at, 1);
+      state.plans = plans;
+      return { action: "delete", c: hit.c, item: hit.item, at: hit.at, before: hit.item };
+    }
+    const { c, at, item } = hit, list = listOf(state, c).slice();
     list.splice(at, 1);
     putList(state, c, list);
     return { action: "delete", c, item, at, before: item };
@@ -290,7 +343,15 @@ function restoreItem(env, { item_id }) {
       .prepare("SELECT canvas_id, position, record FROM mcp_versions WHERE user_id = ?1 AND item_id = ?2 AND action = 'delete' ORDER BY id DESC LIMIT 1")
       .bind(user, item_id).first();
     if (!row) throw new Refused("item_id: no item with that id was deleted here");
-    const c = canvasOf(state, row.canvas_id), item = check(RECORD[c.type], JSON.parse(row.record)), list = listOf(state, c).slice();
+    const c = canvasOf(state, row.canvas_id), saved = JSON.parse(row.record);
+    /* A deleted plan is the calendar's record with no date: back into the plans. */
+    if (c.type === "calendar" && saved && !("date" in saved)) {
+      const item = check(RECORD.plan, saved), plans = plansOf(state).slice(), at = Math.min(row.position, plans.length);
+      plans.splice(at, 0, item);
+      state.plans = plans;
+      return { action: "restore", c, item, at };
+    }
+    const item = check(RECORD[c.type], saved), list = listOf(state, c).slice();
     const at = Math.min(row.position, list.length);
     list.splice(at, 0, item);
     putList(state, c, list);
@@ -444,7 +505,7 @@ const bySection = (p, s) => either("section_id", pages.hasSection, p, s);
 /* ---- the protocol ---- */
 const ITEM_FIELDS = {
   title: z.string().describe("Calendar: the event's title, up to 120 characters. Targets: the role. Sweet Spot: the person's job title. Train of Thought: the page's title"),
-  date: z.string().describe("Calendar: YYYY-MM-DD"),
+  date: z.string().nullable().describe("Calendar: YYYY-MM-DD. null means a plan with no day yet: add_item with null adds one to plans, update_item with a date puts a plan on that day as an event, and with null takes an event off its day into plans, its time cleared; the id, title, notes and link stay the same both ways"),
   time: z.string().nullable().describe("Calendar: HH:MM, 24 hour; null removes it"),
   tmode: z.string().describe("Calendar, when there is no time: tbd (to be decided) or none"),
   big: z.boolean().describe("Calendar: true makes it a highlight of the month"),
@@ -505,16 +566,16 @@ function serverFor(env, origin) {
     });
   tool("list_canvases", "List the canvases: id, name and type (calendar, tasks, blank for a page, targets for job roles, people for Sweet Spot, drawings for Train of Thought).",
     z.strictObject({}), { readOnlyHint: true }, listCanvases);
-  tool("get_canvas", "Read one canvas and its items. from and to (YYYY-MM-DD, inclusive) narrow the calendar, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot's sections are its companies, the newest post first, each with is_agency, and its items stand in that order, each with its company's section as s; role_sections lists the role ids add_items and move_item also take. A person's emails each carry an id for update_email and delete_email, and by_hand when entered on the page. Every person has a status; statuses lists the ones to pick from, the presets first, then mine, oldest first. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
+  tool("get_canvas", "Read one canvas and its items. The calendar also returns plans: the ones with no day yet, newest first, each with id, title and maybe notes and link; from and to never narrow them. from and to (YYYY-MM-DD, inclusive) narrow the calendar's items, or Targets by the day a role arrived. Targets, Sweet Spot and Train of Thought come in parts: total counts every item, and next_offset, when there, is the offset to ask for next. Sweet Spot's sections are its companies, the newest post first, each with is_agency, and its items stand in that order, each with its company's section as s; role_sections lists the role ids add_items and move_item also take. A person's emails each carry an id for update_email and delete_email, and by_hand when entered on the page. Every person has a status; statuses lists the ones to pick from, the presets first, then mine, oldest first. Sweet Spot also has signals: who (from) liked, commented on, reposted or posted what put whose (to) post in the feed, with each one's weight.",
     z.strictObject({ canvas_id: z.string(), from: day.optional(), to: day.optional(),
       offset: z.number().int().min(0).optional().describe("Targets, Sweet Spot, Train of Thought: how many items to skip"),
       limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
-  tool("add_item", "Add one new item to a canvas. Calendar needs title and date; tasks and pages need text; Targets needs company and title; Sweet Spot needs full_name for a person, or person_id and hiring_for for a post under one; Train of Thought needs title and gets an empty drawing. Send only fields that belong to that kind of canvas.",
+  tool("add_item", "Add one new item to a canvas. Calendar needs title and date, where a date of null adds a plan with no day yet (title, notes and link only); tasks and pages need text; Targets needs company and title; Sweet Spot needs full_name for a person, or person_id and hiring_for for a post under one; Train of Thought needs title and gets an empty drawing. Send only fields that belong to that kind of canvas.",
     z.strictObject({ canvas_id: z.string(), ...fields }), { destructiveHint: false }, byCanvas(pages.addPageItem, addItem));
-  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept. In Targets and Sweet Spot a field in an item's by_hand list was set by a person and is refused, except a Sweet Spot person's status, where the latest write wins; in Train of Thought only the title and the topic can change, not the drawing.",
+  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept. On the calendar a date moves a plan onto that day as an event, and a date of null moves an event into plans with its time cleared, keeping its id, title, notes and link. In Targets and Sweet Spot a field in an item's by_hand list was set by a person and is refused, except a Sweet Spot person's status, where the latest write wins; in Train of Thought only the title and the topic can change, not the drawing.",
     z.strictObject({ item_id: id, ...fields }), { destructiveHint: true }, byItem(pages.updatePageItem, updateItem));
-  tool("delete_item", "Delete one item, by id. restore_item brings it back.", itemId, { destructiveHint: true }, byItem(pages.deletePageItem, deleteItem));
-  tool("restore_item", "Bring back an item that delete_item removed, by its id.", itemId, { destructiveHint: false }, byItem(pages.restorePageItem, restoreItem));
+  tool("delete_item", "Delete one item, by id, a calendar plan included. restore_item brings it back.", itemId, { destructiveHint: true }, byItem(pages.deletePageItem, deleteItem));
+  tool("restore_item", "Bring back an item that delete_item removed, by its id; a plan goes back into plans.", itemId, { destructiveHint: false }, byItem(pages.restorePageItem, restoreItem));
   tool("add_items", "Add several items to one section at once, up to 50. On a page they go at the top of the section in the order given, each needing text; in Targets, Sweet Spot and Train of Thought each has the fields add_item takes there.",
     z.strictObject({ section_id: sectionId, items: z.array(BLOCK).describe("The blocks to add, in the order they should read") }),
     { destructiveHint: false }, bySection(pages.addPageItems, addItems));

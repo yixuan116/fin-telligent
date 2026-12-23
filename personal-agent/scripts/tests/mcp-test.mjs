@@ -28,7 +28,7 @@ const tl=await rpc("tools/list",{});
 check("exactly the eighteen tools",JSON.stringify(tl.result?.tools.map(t=>t.name))===JSON.stringify(["list_canvases","get_canvas","add_item","update_item","delete_item","restore_item","add_items","move_item","add_section","update_section","delete_section","restore_section","move_section","add_signal","delete_signal","add_email","update_email","delete_email"]),tl);
 check("list_canvases: id, name, type only",JSON.stringify((await tool("list_canvases")).v.canvases.map(c=>Object.keys(c).join()))===JSON.stringify(Array(6).fill("id,name,type")));
 const cal=(await tool("get_canvas",{canvas_id:"cal"})).v;
-check("get_canvas calendar, no settings or covers",cal.items.length===4&&Object.keys(cal).join()==="id,name,type,items",cal);
+check("get_canvas calendar, no settings or covers; plans, none in an old state",cal.items.length===4&&Object.keys(cal).join()==="id,name,type,items,plans"&&Array.isArray(cal.plans)&&cal.plans.length===0,cal);
 const d=cal.items[1].date;
 check("date range",(await tool("get_canvas",{canvas_id:"cal",from:d,to:d})).v.items.length===1);
 check("get_canvas tasks",(await tool("get_canvas",{canvas_id:"launch"})).v.items.length===63);
@@ -155,6 +155,38 @@ await put(one,sl.updatedAt,sl.userId);
 const last=await tool("delete_section",{section_id:"k1"});
 check("delete_section: a page keeps its last section",await ids()==="k1"&&last.err&&String(last.v).includes("at least one"),last);
 
+/* ---- the calendar's plans, with no day yet ---- */
+const pa=(await tool("add_item",{canvas_id:"cal",title:"Someday hike",date:null,notes:"Mt Tam",link:"https://example.com/tam"})).v.item;
+check("plans: add_item with date null makes a plan of id, title, link and notes",pa&&JSON.stringify(pa)===JSON.stringify({id:pa.id,title:"Someday hike",link:"https://example.com/tam",notes:"Mt Tam"}),pa);
+const st1=(await state()).state;
+check("plans: it is in plans, not in events",st1.plans.some(x=>x.id===pa.id)&&!st1.events.some(e=>e.id===pa.id)&&st1.events.every(e=>/^\d{4}-\d{2}-\d{2}$/.test(e.date)));
+const pb=(await tool("add_item",{canvas_id:"cal",title:"Second plan",date:null})).v.item;
+check("plans: newest first",(await state()).state.plans.map(x=>x.id).join()===[pb.id,pa.id].join());
+const far=(await tool("get_canvas",{canvas_id:"cal",from:"2031-01-01",to:"2031-01-02"})).v;
+check("plans: a date range narrows the events, never the plans",far.items.length===0&&far.plans.map(x=>x.id).join()===[pb.id,pa.id].join(),far);
+for(const [n,a,f] of [["a time",{canvas_id:"cal",title:"x",date:null,time:"10:00"},"time"],["a highlight",{canvas_id:"cal",title:"x",date:null,big:true},"big"],["no title",{canvas_id:"cal",date:null},"title"]])
+ {const r=await tool("add_item",a);check("plans: refused, "+n,r.err&&String(r.v).includes(f),r)}
+check("plans: update_item edits a plan and keeps it one",(await tool("update_item",{item_id:pb.id,title:"Second plan, renamed",notes:"later"})).v.item?.title==="Second plan, renamed"&&(await state()).state.plans[0].notes==="later");
+const pe=(await tool("update_item",{item_id:pa.id,date:"2026-12-28"})).v.item;
+check("plans: update_item with a date makes the plan an event, no time, same id, title, notes, link",pe&&pe.id===pa.id&&pe.date==="2026-12-28"&&pe.time===null&&pe.tmode==="none"&&pe.title==="Someday hike"&&pe.notes==="Mt Tam"&&pe.link==="https://example.com/tam",pe);
+const st2=(await state()).state;
+check("plans: and it left plans, standing once in events",!st2.plans.some(x=>x.id===pa.id)&&st2.events.filter(e=>e.id===pa.id).length===1);
+const timed=(await tool("add_item",{canvas_id:"cal",title:"Timed one",date:"2026-12-29",time:"10:15",notes:"nn",link:"https://example.com/x",big:true})).v.item;
+const tp=(await tool("update_item",{item_id:timed.id,date:null})).v.item;
+check("plans: update_item with date null makes an event a plan, its time gone, same id, title, notes, link",tp&&JSON.stringify(tp)===JSON.stringify({id:timed.id,title:"Timed one",link:"https://example.com/x",notes:"nn"}),tp);
+const st3=(await state()).state;
+check("plans: off events, at the top of plans",!st3.events.some(e=>e.id===timed.id)&&st3.plans[0].id===timed.id);
+const tb=(await tool("update_item",{item_id:timed.id,date:"2026-12-30"})).v.item;
+check("plans: and back again, the same id, title, notes and link, no time",tb&&tb.id===timed.id&&tb.date==="2026-12-30"&&tb.time===null&&tb.tmode==="none"&&tb.title==="Timed one"&&tb.notes==="nn"&&tb.link==="https://example.com/x",tb);
+await tool("update_item",{item_id:timed.id,date:null});
+check("plans: a time sent with date null is refused",(await tool("update_item",{item_id:pb.id,date:null,time:"10:00"})).err);
+check("plans: move_item turns a plan away",(await tool("move_item",{item_id:pb.id,after_item_id:timed.id})).err);
+const order=(await state()).state.plans.map(x=>x.id).join();
+check("plans: delete_item takes a plan away",!(await tool("delete_item",{item_id:pb.id})).err&&!(await state()).state.plans.some(x=>x.id===pb.id)&&!(await tool("get_canvas",{canvas_id:"cal"})).v.plans.some(x=>x.id===pb.id));
+check("plans: restore_item puts it back in its place, as it was",!(await tool("restore_item",{item_id:pb.id})).err&&(await state()).state.plans.map(x=>x.id).join()===order&&(await state()).state.plans.find(x=>x.id===pb.id).title==="Second plan, renamed");
+check("plans: restore twice refused",(await tool("restore_item",{item_id:pb.id})).err);
+check("plans: the tool descriptions say so",["get_canvas","add_item","update_item","delete_item","restore_item"].every(n=>/plan/.test(tl.result.tools.find(t=>t.name===n).description)));
+
 /* several writers at once */
 const race=await Promise.all([1,2,3,4].map(i=>tool("add_item",{canvas_id:"launch",text:"race "+i,agent:"📅 A&Y Calendar"})));
 const rs=(await state()).state.tasks.launch.filter(t=>/^race/.test(t.text)).length,rw=race.filter(r=>!r.err).length;
@@ -165,7 +197,7 @@ const old=await state();await tool("add_item",{canvas_id:"cal",title:"while away
 check("stale device write gets 409",(await put(old.state,old.updatedAt,old.userId)).status===409);
 const end=await state();
 /* secs too: the sections above are the suite's own. */
-check("nothing else in the state changed",without(start.state,"events","tasks","pages","secs")===without(end.state,"events","tasks","pages","secs"));
+check("nothing else in the state changed",without(start.state,"events","tasks","pages","secs","plans")===without(end.state,"events","tasks","pages","secs","plans"));
 
 /* the log's gate */
 const lg=await get(A,"/api/mcp-log");

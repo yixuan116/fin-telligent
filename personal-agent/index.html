@@ -275,6 +275,27 @@ h1 em{font-style:italic;color:var(--soft);font-weight:500}
 /* The view switcher, under the month name in every view. */
 .vsw{margin:0 0 14px}
 .vsw button{min-height:40px;padding:6px 16px;font-size:14px}
+/* Month and Week: the view switch, and Now | Plan at the right end of the
+   same row. The row keeps the switch's own margin, so nothing under it
+   moves; on a phone the second switch may wrap under the first. */
+.vrow{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px;margin:0 0 14px}
+.vrow .vsw{margin:0}
+.pmode{flex:none}
+.pmode button{min-height:40px;padding:6px 16px;font-size:14px}
+/* Anytime: plans with no day yet, at the foot of the day panel. */
+.anytime{margin-top:26px}
+.plh{display:flex;align-items:baseline;gap:8px;width:100%;min-height:36px;text-align:left}
+.plh b{font:500 12px/1 Jost,sans-serif;color:var(--soft);letter-spacing:.02em}
+.plh i{font-style:normal;font-size:12px;color:var(--soft)}
+.pl{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--rule)}
+.plb{flex:1;min-width:0;display:grid;gap:2px;text-align:left}
+.plb .ttl{font-size:17px;font-weight:400;overflow-wrap:anywhere}
+.plb .nts{font-size:13px;color:var(--soft);white-space:pre-line;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.plput{flex:none;font-size:13px;color:var(--blue);border:1px solid var(--rule);border-radius:999px;padding:0 12px;min-height:34px;white-space:nowrap}
+.plput:hover{border-color:var(--blue)}
+.anytime .addev{display:block;border-top:1px solid var(--rule);width:100%}
+.plundo{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--soft);padding:2px 0 8px}
+.plundo button{color:var(--blue);font-size:13px;min-height:34px}
 
 /* A month cell on a phone carries marks, not words. */
 .marks{display:none;gap:3px;flex-wrap:wrap;justify-content:center;margin-top:auto;align-items:center}
@@ -931,6 +952,12 @@ function prepare(){
  /* Covers: {id, from, to, text, c}, dates as keys, c the colour's turn. */
  S.covers=Array.isArray(S.covers)?S.covers.filter(c=>c&&c.id!=null&&/^\d{4}-\d{2}-\d{2}$/.test(c.from)&&/^\d{4}-\d{2}-\d{2}$/.test(c.to)):[];
  S.covers.forEach(c=>{if(c.from>c.to)[c.from,c.to]=[c.to,c.from];c.text=String(c.text||'');c.c=(+c.c||0)%6});
+ /* Plans with no day yet: {id, title, notes, link}, newest first. An
+    event always has a date, so one that is also standing in events (two
+    devices placed and edited it apart) is kept there, once. */
+ S.plans=Array.isArray(S.plans)?S.plans.filter(p=>p&&typeof p==='object'&&!Array.isArray(p)&&p.id!=null):[];
+ S.plans.forEach(p=>{p.title=String(p.title||'')});
+ {const ev=new Set((S.events||[]).map(e=>e&&String(e.id)));if(S.plans.some(p=>ev.has(String(p.id))))S.plans=S.plans.filter(p=>!ev.has(String(p.id)))}
  S.seq=S.seq||10;
 }
 
@@ -1398,7 +1425,7 @@ function renderCal(){
   <section>
    <div class="mhead"><h1>${MONTHS[view.m]} <em>${view.y}</em></h1>
     <div class="nav"><button data-nav="-1" aria-label="Previous month">‹</button><button data-nav="1" aria-label="Next month">›</button></div></div>
-   ${viewSwitch()}
+   ${viewRow()}
    <div class="dow">${(S.settings.weekStart==='sun'?['Sun','Mon','Tue','Wed','Thu','Fri','Sat']:['Mon','Tue','Wed','Thu','Fri','Sat','Sun']).map(d=>`<span class="${d==='Sat'||d==='Sun'?'we':''}">${d}</span>`).join('')}</div>
    <div class="grid">${cells}${covs}</div>
   </section>
@@ -1416,8 +1443,23 @@ function sheetHtml(){
    <div class="dhd"><h2>${sd.toLocaleDateString('en-US',{weekday:'long'})}</h2>${S.covers.some(c=>c.from<=sel&&c.to>=sel)?'':'<button class="cvadd" data-cvadd>+ Cover</button>'}</div>
    <p class="sub">${sd.toLocaleDateString('en-US',{month:'long',day:'numeric'})}</p>
    ${sheetInner()}
+   ${planList()}
   </aside>`;
 }
+
+/* The one event form: an event, a plan, or a new one of either. A plan's
+   date starts empty and may stay so. */
+function evForm(e){const tm=e.time?'set':(e.tmode||'none');return `
+  <div class="edit" data-edit="${e.id||'new'}" data-tm="${tm}">
+   <input id="et" value="${esc(e.title||'')}" placeholder="What is happening" aria-label="Title">
+   <input id="ed" type="date" value="${esc(e.date||'')}" aria-label="Date">
+   <div class="seg" role="group" aria-label="Time"><button data-tm="set" aria-pressed="${tm==='set'}">Time</button><button data-tm="tbd" aria-pressed="${tm==='tbd'}">TBD</button><button data-tm="none" aria-pressed="${tm==='none'}">No time</button></div>
+   <input id="eh" type="time" value="${esc(e.time||'')}" aria-label="Time" ${tm==='set'?'':'hidden'}>
+   <input id="el" type="url" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(e.link||'')}" placeholder="https://" aria-label="Link">
+   <textarea id="en" rows="1" placeholder="Details" aria-label="Notes">${esc(e.notes||'')}</textarea>
+   <label class="tog"><input type="checkbox" id="eb" ${e.big?'checked':''}> Highlight of the month</label>
+   <div class="row"><button class="ok" data-act="save">Save</button>${e.id?'<button class="del" data-act="del">Delete</button>':''}<button class="del" data-act="cancel">Cancel</button></div>
+  </div>`}
 
 /* Everything a day holds, with no frame around it: the sheet wraps this on
    a phone, the day view shows it on its own. */
@@ -1425,17 +1467,7 @@ function sheetInner(){
  const byDay={};S.events.forEach(e=>(byDay[e.date]??=[]).push(e));
  Object.values(byDay).forEach(a=>a.sort((a,b)=>(a.time||'').localeCompare(b.time||'')));
  const list=byDay[sel]||[];
- const form=e=>{const tm=e.time?'set':(e.tmode||'none');return `
-  <div class="edit" data-edit="${e.id||'new'}" data-tm="${tm}">
-   <input id="et" value="${esc(e.title||'')}" placeholder="What is happening" aria-label="Title">
-   <input id="ed" type="date" value="${esc(e.date)}" aria-label="Date">
-   <div class="seg" role="group" aria-label="Time"><button data-tm="set" aria-pressed="${tm==='set'}">Time</button><button data-tm="tbd" aria-pressed="${tm==='tbd'}">TBD</button><button data-tm="none" aria-pressed="${tm==='none'}">No time</button></div>
-   <input id="eh" type="time" value="${esc(e.time||'')}" aria-label="Time" ${tm==='set'?'':'hidden'}>
-   <input id="el" type="url" inputmode="url" autocapitalize="off" spellcheck="false" value="${esc(e.link||'')}" placeholder="https://" aria-label="Link">
-   <textarea id="en" rows="1" placeholder="Details" aria-label="Notes">${esc(e.notes||'')}</textarea>
-   <label class="tog"><input type="checkbox" id="eb" ${e.big?'checked':''}> Highlight of the month</label>
-   <div class="row"><button class="ok" data-act="save">Save</button>${e.id?'<button class="del" data-act="del">Delete</button>':''}<button class="del" data-act="cancel">Cancel</button></div>
-  </div>`};
+ const form=evForm;
  const agenda=(list.length?list.map(e=>editing===e.id?form(e):`
   <button class="ev${tlabel(e)?'':' nt'}" data-ev="${e.id}" draggable="true" data-drag="${e.id}"><span class="t">${tlabel(e)}</span><span><div class="ttl${isRec(e)?' rec':''}">${esc(e.title)}${e.big?'<span class="hl">◆ Highlight</span>':''}</div>${shanghai(e.date,e.time)?`<div class="sh">${shanghai(e.date,e.time)}</div>`:''}${e.notes?`<div class="nts">${esc(e.notes)}</div>`:''}${evUrl(e.link)?`<span class="lnk" role="link" tabindex="0" data-href="${esc(evUrl(e.link))}">${esc(evHost(evUrl(e.link)))} ↗</span>`:''}</span></button>`).join('')
   :'')
@@ -1505,7 +1537,7 @@ function renderWeek(){
  $('#canvas').innerHTML=`<div class="week">
   <div class="mhead"><h1>${MONTHS[m.getMonth()]} <em>${m.getFullYear()}</em></h1>
    <div class="nav"><button data-wnav="-7" aria-label="Previous week">‹</button><button data-wnav="7" aria-label="Next week">›</button></div></div>
-  ${viewSwitch()}
+  ${viewRow()}
   <div class="wkl">${rows}${segs.map(g=>covHtml(g,`grid-row:1;grid-column:${g.ai+1}/span ${g.n}`)).join('')}</div>
  </div>
  ${sheetHtml()}`;
@@ -2385,6 +2417,47 @@ const setView=v=>{if(!VIEWS.includes(v)||v===viewMode)return;viewMode=v;
  editing=null;render()};
 const viewSwitch=()=>`<div class="seg vsw" role="group" aria-label="View">${
  VIEWS.map(v=>`<button data-vw="${v}" aria-pressed="${v===viewMode}">${v[0].toUpperCase()+v.slice(1)}</button>`).join('')}</div>`;
+/* Now is the calendar as it is; Plan adds the plans with no day yet to
+   the foot of the day panel. Month and Week only; this device's choice,
+   like the views, and so is whether the list is folded. */
+const PMODE='shsf-calmode',PSHUT='shsf-anytime-shut';
+let calMode='now',plShut=false;
+try{if(localStorage.getItem(PMODE)==='plan')calMode='plan';plShut=localStorage.getItem(PSHUT)==='1'}catch(e){}
+const viewRow=()=>`<div class="vrow">${viewSwitch()}<div class="seg pmode" role="group" aria-label="Now or plan">${
+ ['now','plan'].map(v=>`<button data-pm="${v}" aria-pressed="${v===calMode}">${v==='now'?'Now':'Plan'}</button>`).join('')}</div></div>`;
+const shortDay=k=>fromKey(k).toLocaleDateString('en-US',{month:'short',day:'numeric'});
+/* The last plan put on a day, while its Undo shows. */
+let plUndo=null,plUndoT=0;
+function planList(){
+ if(calMode!=='plan')return '';
+ const on=shortDay(sel);
+ const rows=S.plans.map(p=>editing===p.id?evForm({...p,date:'',time:null,tmode:'none'}):`
+  <div class="pl" draggable="true" data-drag="${p.id}"><button class="plb" data-pl="${p.id}"><span class="ttl">${esc(p.title)}</span>${p.notes?`<span class="nts">${esc(p.notes)}</span>`:''}</button><button class="plput" data-plput="${p.id}">Add to ${on}</button></div>`).join('');
+ return `
+   <section class="anytime" id="anytime">
+    <button class="plh" data-plfold aria-expanded="${!plShut}"><b>Anytime</b><i>${S.plans.length}</i></button>
+    ${plUndo?`<div class="plundo" role="status">On ${shortDay(plUndo.day)} <button data-plundo>Undo</button></div>`:''}
+    ${plShut?'':rows+(editing==='newplan'?evForm({date:'',title:'',time:null,tmode:'none'}):'<button class="addev" data-act="newplan">+ Add a plan</button>')}
+   </section>`;
+}
+/* A plan onto a day: out of the list, into events with its own id, title,
+   details and link, no time. The day opens; Undo puts it back where it was. */
+function placePlan(id,day){
+ const i=S.plans.findIndex(p=>p.id===id);if(i<0||!/^\d{4}-\d{2}-\d{2}$/.test(day))return;
+ const p=S.plans.splice(i,1)[0];
+ const e={id:p.id,date:day,time:null,tmode:'none',title:p.title,big:false};
+ if(p.link)e.link=p.link;if(p.notes)e.notes=p.notes;
+ S.events.push(e);sel=day;sheet=true;editing=null;
+ plUndo={plan:p,at:i,day};clearTimeout(plUndoT);
+ plUndoT=setTimeout(()=>{plUndo=null;document.querySelectorAll('.plundo').forEach(x=>x.remove())},8000);
+ save();render();
+}
+function undoPlace(){
+ if(!plUndo)return;const {plan,at}=plUndo;plUndo=null;clearTimeout(plUndoT);
+ S.events=S.events.filter(x=>x.id!==plan.id);
+ if(!S.plans.some(p=>p.id===plan.id))S.plans.splice(Math.min(at,S.plans.length),0,plan);
+ save();render();
+}
 
 const narrow=window.matchMedia('(max-width:760px)');
 const phone=()=>narrow.matches;
@@ -2585,6 +2658,30 @@ $('#canvas').addEventListener('click',ev=>{
  if(b.dataset.day){sel=b.dataset.day;editing=null;render();return}
  if(b.dataset.ev){editing=+b.dataset.ev;render();const t=$('#et');t&&t.focus();const n=$('#en');n&&growNotes(n);return}
  if(b.dataset.act==='new'){editing='new';render();$('#et').focus();return}
+ if(b.dataset.pm){if(b.dataset.pm!==calMode){calMode=b.dataset.pm;try{localStorage.setItem(PMODE,calMode)}catch(e){}if(editing==='newplan'||S.plans.some(p=>p.id===editing))editing=null;render()}return}
+ if(b.hasAttribute('data-plfold')){plShut=!plShut;try{localStorage.setItem(PSHUT,plShut?'1':'0')}catch(e){}render();return}
+ if(b.hasAttribute('data-plundo')){undoPlace();return}
+ if(b.dataset.plput){placePlan(+b.dataset.plput,sel);return}
+ if(b.dataset.pl){editing=+b.dataset.pl;render();const t=$('#et');t&&t.focus();const n=$('#en');n&&growNotes(n);return}
+ if(b.dataset.act==='newplan'){editing='newplan';render();$('#et').focus();return}
+ if(b.dataset.act&&(editing==='newplan'||S.plans.some(p=>p.id===editing))){
+  /* A plan's form: with a date it becomes that day's event, without one
+     it stays in the list. */
+  const i=S.plans.findIndex(p=>p.id===editing),old=i>=0?S.plans[i]:null;
+  if(b.dataset.act==='save'){
+   const f=$('.edit'),tm=f.dataset.tm,title=$('#et').value.trim(),date=/^\d{4}-\d{2}-\d{2}$/.test($('#ed').value)?$('#ed').value:null;
+   const time=tm==='set'&&$('#eh').value?$('#eh').value:null,tmode=time?null:(tm==='tbd'?'tbd':'none');
+   const link=evUrl($('#el').value),notes=$('#en').value.replace(/\s+$/,'').slice(0,4000);
+   const extra=o=>{if(link)o.link=link;else delete o.link;if(notes)o.notes=notes;else delete o.notes;return o};
+   const t=title||(old?old.title:'');
+   if(t&&date){if(old)S.plans.splice(i,1);S.events.push(extra({id:old?old.id:nid(),date,time,tmode,title:t,big:$('#eb').checked}));
+    sel=date;const d=fromKey(date);view={y:d.getFullYear(),m:d.getMonth()}}
+   else if(old){old.title=t;extra(old)}
+   else if(t)S.plans.unshift(extra({id:nid(),title:t}));
+  }
+  if(b.dataset.act==='del'&&old)S.plans.splice(i,1);
+  editing=null;save();render();return;
+ }
  if(b.dataset.act){
   if(b.dataset.act==='save'){
    const f=$('.edit'),tm=f.dataset.tm,title=$('#et').value.trim(),date=/^\d{4}-\d{2}-\d{2}$/.test($('#ed').value)?$('#ed').value:sel;
@@ -3033,7 +3130,10 @@ $('#canvas').addEventListener('pointerdown',ev=>{
 $('#canvas').addEventListener('dragstart',ev=>{const t=ev.target.closest('[data-drag]');if(!t)return;dragId=+t.dataset.drag;ev.dataTransfer.effectAllowed='move';try{ev.dataTransfer.setData('text/plain',String(dragId))}catch(e){}});
 $('#canvas').addEventListener('dragover',ev=>{const d=ev.target.closest('[data-day]');if(!d||dragId==null)return;ev.preventDefault();document.querySelectorAll('.day.drop').forEach(x=>x!==d&&x.classList.remove('drop'));d.classList.add('drop')});
 $('#canvas').addEventListener('dragleave',ev=>{const d=ev.target.closest('[data-day]');d&&!d.contains(ev.relatedTarget)&&d.classList.remove('drop')});
-$('#canvas').addEventListener('drop',ev=>{const d=ev.target.closest('[data-day]');if(!d||dragId==null)return;ev.preventDefault();const e=S.events.find(x=>x.id===dragId);if(e){e.date=d.dataset.day;sel=e.date}dragId=null;editing=null;save();render()});
+$('#canvas').addEventListener('drop',ev=>{const d=ev.target.closest('[data-day]');if(!d||dragId==null)return;ev.preventDefault();const e=S.events.find(x=>x.id===dragId);
+ /* A plan from the Anytime list is placed on the day, as its button would. */
+ if(!e&&S.plans.some(p=>p.id===dragId)){const id=dragId;dragId=null;placePlan(id,d.dataset.day);return}
+ if(e){e.date=d.dataset.day;sel=e.date}dragId=null;editing=null;save();render()});
 $('#canvas').addEventListener('dragend',()=>{dragId=null;document.querySelectorAll('.day.drop').forEach(x=>x.classList.remove('drop'))});
 /* inline edit: name */
 $('#mark').addEventListener('click',()=>{const m=$('#mark');if(m.isContentEditable)return;m.contentEditable='true';m.focus();const r=document.createRange();r.selectNodeContents(m);const sl=getSelection();sl.removeAllRanges();sl.addRange(r)});
