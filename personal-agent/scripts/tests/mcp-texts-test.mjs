@@ -53,9 +53,22 @@ const e2=(await scene(pid)).scene.elements.find(e=>e.id===add.texts[1].id);
 check("update_text: the words, a higher version, same place",up.text?.text==="2. Retention M1/M3/M6"&&e2.text==="2. Retention M1/M3/M6"&&e2.originalText===e2.text&&e2.version===2&&e2.x===add.texts[1].x,{up,e2});
 check("update_text: the earlier words are kept in the log",JSON.parse(sql(D,`SELECT record r FROM mcp_versions WHERE id>${log0} AND item_id=${sheet.id} ORDER BY id DESC LIMIT 1`)[0].r).texts[0].text==="2. Retention");
 
+/* ---- moving ---- */
+const mv=(await tool("update_text",{item_id:sheet.id,text_id:add.texts[1].id,x:30,y:900})).v;
+const e3=(await scene(pid)).scene.elements.find(e=>e.id===add.texts[1].id);
+check("update_text: x and y move a box, the words stay",mv.text?.x===30&&mv.text?.y===900&&e3.x===30&&e3.y===900&&e3.text==="2. Retention M1/M3/M6"&&e3.version===3,{mv,e3});
+check("update_text: the earlier place is kept in the log",JSON.parse(sql(D,`SELECT record r FROM mcp_versions WHERE id>${log0} AND item_id=${sheet.id} ORDER BY id DESC LIMIT 1`)[0].r).texts[0].y===e2.y);
+const both=(await tool("update_text",{item_id:sheet.id,text_id:add.texts[1].id,text:"2. Retention",x:40,y:920})).v.text;
+check("update_text: words and place at once",both?.text==="2. Retention"&&both?.x===40&&both?.y===920,both);
+const n0=sql(D,"SELECT count(*) n FROM mcp_versions")[0].n;
+check("update_text: the same place again changes nothing",!(await tool("update_text",{item_id:sheet.id,text_id:add.texts[1].id,x:40,y:920})).err&&sql(D,"SELECT count(*) n FROM mcp_versions")[0].n===n0);
+
 /* ---- refusals write nothing ---- */
 const before=JSON.stringify((await scene(pid)).scene),logN=sql(D,"SELECT count(*) n FROM mcp_versions")[0].n;
 await refused("a text typed by hand","update_text",{item_id:sheet.id,text_id:"typed-1",text:"x"},"by hand");
+await refused("moving a text typed by hand","update_text",{item_id:sheet.id,text_id:"typed-1",x:1,y:1},"by hand");
+await refused("a move with x only","update_text",{item_id:sheet.id,text_id:add.texts[1].id,x:1},"x");
+await refused("neither words nor a place","update_text",{item_id:sheet.id,text_id:add.texts[1].id},"send text");
 await refused("a text that is not there","update_text",{item_id:sheet.id,text_id:"nope",text:"x"},"text_id");
 await refused("empty words","add_texts",{item_id:sheet.id,texts:[{text:"  \n "}]},"texts.0.text");
 await refused("x without y","add_texts",{item_id:sheet.id,texts:[{text:"a",x:1}]},"x");

@@ -28,7 +28,7 @@
  * A Train of Thought page's text boxes are the text elements of its
  * drawing: get_texts reads them, add_texts and update_text write them
  * through the module's own saveScene, which merges by element version, so
- * strokes drawn meanwhile on any device stay. What an agent writes goes on
+ * strokes drawn meanwhile on any device stay; update_text also moves a box. What an agent writes goes on
  * the page's AI layer, as the chat's own writes do (customData.ai and
  * writeRun); a text box typed on the page is by hand and never changed here.
  * The version kept in mcp_versions is in another database than the row, so
@@ -731,17 +731,20 @@ export async function addTexts(env, user, { item_id, texts }) {
   return answer("update", "thought", { item_id, texts: made.map(textOut) });
 }
 
-export async function updateText(env, user, { item_id, text_id, text }) {
-  const t = check(z.strictObject({ text_id: z.string().min(1), text: textBody }), { text_id, text });
+export async function updateText(env, user, { item_id, text_id, ...rest }) {
+  const t = check(z.strictObject({ text_id: z.string().min(1), text: textBody.optional(), x: z.number().finite().optional(), y: z.number().finite().optional() })
+    .refine((v) => (v.x === undefined) === (v.y === undefined), { path: ["x"], message: "send both x and y, or neither" })
+    .refine((v) => v.text !== undefined || v.x !== undefined, { path: ["text"], message: "send text, or x and y, or both" }), { text_id, ...rest });
   const sheet = await sheetOf(env, user, item_id), els = sheet.scene.elements || [];
   const el = liveTexts(sheet.scene).find((e) => e.id === t.text_id);
   if (!el) throw new Refused("text_id: no text box with that id on this page; get_texts lists them");
   if (!isAI(el)) throw new Refused("text_id: typed by hand on the page, so it is only changed there; nothing was changed");
   if (el.containerId) throw new Refused("text_id: a label inside a shape, which is changed on the page; nothing was changed");
-  if ((el.originalText || el.text) === t.text) return answer("update", "thought", { item_id, text: textOut(el) });
-  const m = measure(t.text, el.fontSize || TEXT_FS);
-  const next = { ...el, text: t.text, originalText: t.text, width: m.width, height: m.height, baseline: m.baseline,
-    version: (el.version || 0) + 1, versionNonce: seed(), updated: Date.now() };
+  const words = t.text !== undefined && (el.originalText || el.text) !== t.text, moved = t.x !== undefined && (t.x !== el.x || t.y !== el.y);
+  if (!words && !moved) return answer("update", "thought", { item_id, text: textOut(el) });
+  const m = words ? measure(t.text, el.fontSize || TEXT_FS) : null;
+  const next = { ...el, ...(words ? { text: t.text, originalText: t.text, width: m.width, height: m.height, baseline: m.baseline } : {}),
+    ...(moved ? { x: t.x, y: t.y } : {}), version: (el.version || 0) + 1, versionNonce: seed(), updated: Date.now() };
   await saveTexts(env, user, sheet, els.map((e) => (e === el ? next : e)), [el]);
   return answer("update", "thought", { item_id, text: textOut(next) });
 }

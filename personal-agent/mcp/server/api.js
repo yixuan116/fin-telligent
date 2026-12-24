@@ -611,8 +611,10 @@ function serverFor(env, origin) {
       texts: z.array(z.looseObject({ text: z.string().describe("The words; line breaks start new lines in the same box"),
         x: z.number().optional().describe("Left edge on the page; send with y, or leave both out"), y: z.number().optional().describe("Top edge on the page") })).describe("The text boxes, in reading order") }),
     { destructiveHint: false }, async (e, args) => pages.addTexts(e, await ownerOf(e), args));
-  tool("update_text", "Train of Thought: change the words of one text box that an agent wrote, by its id from get_texts. One typed by hand on the page, or a label inside a shape, is refused. The earlier version is kept.",
-    z.strictObject({ item_id: id.describe("The page's id, from get_canvas"), text_id: z.string().describe("The text box's id, from get_texts"), text: z.string().describe("The new words") }),
+  tool("update_text", "Train of Thought: change the words of one text box that an agent wrote, move it, or both, by its id from get_texts. One typed by hand on the page, or a label inside a shape, is refused. The earlier version is kept.",
+    z.strictObject({ item_id: id.describe("The page's id, from get_canvas"), text_id: z.string().describe("The text box's id, from get_texts"),
+      text: z.string().optional().describe("The new words; left out, the words stay"),
+      x: z.number().optional().describe("New left edge on the page; send with y, or leave both out to keep it in place"), y: z.number().optional().describe("New top edge on the page") }),
     { destructiveHint: true }, async (e, args) => pages.updateText(e, await ownerOf(e), args));
   tool("add_signal", "Sweet Spot: record that one person put another's post in my feed. from is who liked, commented on, reposted or posted it; to is the post's author. Both must be people in Sweet Spot already; add_item adds one, with no role_type if they have no role.",
     z.strictObject({
