@@ -148,7 +148,7 @@ const livePage = (env, userId, id) =>
 
 /* ---- the scene ---- */
 const emptyScene = () => ({ type: "excalidraw", version: 2, elements: [], appState: {}, files: {} });
-async function readScene(env, key) {
+export async function readScene(env, key) {
   const obj = key && await env.PHOTOS.get(key);
   if (!obj) return { scene: emptyScene(), etag: null };
   try { return { scene: { ...emptyScene(), ...JSON.parse(await obj.text()) }, etag: obj.etag }; }
@@ -188,7 +188,7 @@ const keepState = (a) => {
   return o;
 };
 
-async function saveScene(env, userId, id, body) {
+export async function saveScene(env, userId, id, body) {
   const page = await livePage(env, userId, id);
   if (!page) return { status: 404, body: { error: "not found" } };
   if (!Array.isArray(body.elements)) return { status: 400, body: { error: "elements must be a list" } };

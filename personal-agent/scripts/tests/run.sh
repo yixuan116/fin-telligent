@@ -143,11 +143,13 @@ load_state; run launch-test
 load_state; run link-test
 # Key Materials as a library: the fixture state, its page replaced by the suite.
 load_state; run materials-test
-# MCP: its fifteen tools, its log and its backup, from the fixture state.
+# MCP: its tools, its log and its backup, from the fixture state.
 load_state; run mcp-test
 # MCP on Targets, Sweet Spot and Train of Thought: its own rows in their
 # databases, taken out again at the end, because targets-test starts empty.
 load_state; run mcp-pages-test
+# MCP on a Train of Thought page's text boxes: its own topic and pages, taken out again at the end.
+load_state; run mcp-texts-test
 # Targets: its own database, from empty; Sweet Spot's seeded people for the HM name.
 load_state; run targets-test
 # 🪄 Gesture: recorded landmark frames, a canvas stream for the camera.

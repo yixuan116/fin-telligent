@@ -25,11 +25,18 @@
  * status is the one field set by the latest write: it goes through the
  * page's own setStatus, is never in by_hand and is never refused. A person's avatar is the photo the page shows: the same field and
  * the same place in R2 as one put in by hand.
+ * A Train of Thought page's text boxes are the text elements of its
+ * drawing: get_texts reads them, add_texts and update_text write them
+ * through the module's own saveScene, which merges by element version, so
+ * strokes drawn meanwhile on any device stay. What an agent writes goes on
+ * the page's AI layer, as the chat's own writes do (customData.ai and
+ * writeRun); a text box typed on the page is by hand and never changed here.
  * The version kept in mcp_versions is in another database than the row, so
  * it is written first, and taken back if the write does not happen.
  */
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
+import { readScene, saveScene } from "../../thought/server/api.js";
 import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail, setStatus, statusOptions, STATUS_PRESETS, STATUS_MAX } from "../../pipeline/server/api.js";
 
 const PAGES = [
@@ -650,4 +657,91 @@ export async function restorePageSection(env, user, { section_id }) {
 export async function movePageSection(env, user, { section_id }) {
   onlyTopics(pageOfSection(section_id));
   throw new Refused("section_id: topics stand in the order they were made, in the app too, so they cannot be moved");
+}
+
+/* ---- Train of Thought: the text boxes of a page ---- */
+const TEXT_FS = 20, TEXT_GAP = 120, NORMAL_FONT = 2, LINE_H = 1.25;   // as thought/ui.js writes a run
+const WIDE = /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\ufe30-\ufe4f\uff00-\uffef]/;
+const isAI = (e) => !!(e && e.customData && e.customData.ai);
+const seed = () => Math.floor(Math.random() * 2 ** 31);
+/* About the size the editor measures; it measures again once the text is touched. */
+function measure(text, fs) {
+  const lines = text.split("\n");
+  const width = Math.max(1, ...lines.map((l) => [...l].reduce((w, c) => w + (WIDE.test(c) ? fs : fs * 0.55), 0)));
+  const height = Math.round(lines.length * fs * LINE_H);
+  return { width: Math.ceil(width), height, baseline: Math.round(height - fs * 0.3) };
+}
+const textBody = z.string().transform((v) => v.replace(/\r\n?/g, "\n").replace(/[ \t]+$/gm, "").replace(/^\n+|\n+$/g, "")).pipe(z.string().min(1).max(4000));
+const TEXT_IN = z.strictObject({ text: textBody, x: z.number().finite().optional(), y: z.number().finite().optional() })
+  .refine((t) => (t.x === undefined) === (t.y === undefined), { path: ["x"], message: "send both x and y, or neither" });
+
+async function sheetOf(env, user, item_id) {
+  const at = locate(item_id);
+  if (!at || at.kind !== "sheet") throw new Refused("item_id: must be a Train of Thought page's id, from get_canvas");
+  const row = await liveRow(env, user, "sheet", at.rowId);
+  if (!row) throw new Refused("item_id: no item with that id");
+  return { ...at, row, scene: (await readScene(env, row.r2_key)).scene };
+}
+const liveTexts = (scene) => (scene.elements || []).filter((e) => e && e.type === "text" && !e.isDeleted);
+const textOut = (e) => ({ id: e.id, text: e.originalText || e.text || "", x: Math.round(e.x), y: Math.round(e.y),
+  by_hand: !isAI(e), ...(e.containerId ? { in_shape: true } : {}) });
+
+/** Save the page with these elements, logging what the texts were before. */
+async function saveTexts(env, user, sheet, elements, before) {
+  const pageId = "thought", now = Date.now();
+  let saved;
+  await logged(env, user, now, "update", pageId, { item_id: idOut("sheet", sheet.rowId), title: sheet.row.title, before: { texts: before } }, async () => {
+    saved = await saveScene(env, user, sheet.rowId, { elements, appState: sheet.scene.appState, files: {}, known_files: Object.keys(sheet.scene.files || {}) });
+    if (saved.status === 413) throw new Refused("This page is too large to save; nothing was saved.");
+    return saved.status === 200;
+  });
+}
+
+export async function getTexts(env, user, { item_id }) {
+  const sheet = await sheetOf(env, user, item_id);
+  const texts = liveTexts(sheet.scene).sort((a, b) => a.y - b.y || a.x - b.x).map(textOut);
+  return { canvas_id: "thought", item_id, title: sheet.row.title, texts };
+}
+
+export async function addTexts(env, user, { item_id, texts }) {
+  if (!Array.isArray(texts) || !texts.length || texts.length > 50) throw new Refused("Invalid input: texts: send 1 to 50");
+  const list = texts.map((t, i) => { try { return check(TEXT_IN, t); } catch (e) { throw new Refused(e.message.replace("Invalid input: ", `Invalid input: texts.${i}.`)); } });
+  const sheet = await sheetOf(env, user, item_id), els = sheet.scene.elements || [];
+  /* As the page writes a run: right of everything, top-aligned with it; on an empty page, the top left. */
+  const live = els.filter((e) => e && !e.isDeleted && Number.isFinite(e.x) && Number.isFinite(e.y));
+  let x0 = 0, y0 = 0;
+  if (live.length) {
+    x0 = Math.ceil(Math.max(...live.map((e) => e.x + Math.max(0, e.width || 0)))) + TEXT_GAP;
+    y0 = Math.floor(Math.min(...live.map((e) => e.y)));
+  }
+  const now = Date.now(), run = `mcp-${now}`;
+  let y = y0;
+  const made = list.map((t, i) => {
+    const m = measure(t.text, TEXT_FS), at = t.x !== undefined ? { x: t.x, y: t.y } : { x: x0, y };
+    if (t.x === undefined) y += m.height + TEXT_FS;
+    return {
+      id: `${run}-${i}-${crypto.randomUUID().slice(0, 8)}`, type: "text", x: at.x, y: at.y, width: m.width, height: m.height, angle: 0,
+      strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100,
+      groupIds: [], frameId: null, roundness: null, seed: seed(), version: 1, versionNonce: seed(), isDeleted: false, boundElements: null,
+      updated: now, link: null, locked: false, text: t.text, fontSize: TEXT_FS, fontFamily: NORMAL_FONT, textAlign: "left", verticalAlign: "top",
+      baseline: m.baseline, containerId: null, originalText: t.text, lineHeight: LINE_H, customData: { ai: true, writeRun: run }
+    };
+  });
+  await saveTexts(env, user, sheet, [...els, ...made], made.map((e) => ({ id: e.id, absent: true })));
+  return answer("update", "thought", { item_id, texts: made.map(textOut) });
+}
+
+export async function updateText(env, user, { item_id, text_id, text }) {
+  const t = check(z.strictObject({ text_id: z.string().min(1), text: textBody }), { text_id, text });
+  const sheet = await sheetOf(env, user, item_id), els = sheet.scene.elements || [];
+  const el = liveTexts(sheet.scene).find((e) => e.id === t.text_id);
+  if (!el) throw new Refused("text_id: no text box with that id on this page; get_texts lists them");
+  if (!isAI(el)) throw new Refused("text_id: typed by hand on the page, so it is only changed there; nothing was changed");
+  if (el.containerId) throw new Refused("text_id: a label inside a shape, which is changed on the page; nothing was changed");
+  if ((el.originalText || el.text) === t.text) return answer("update", "thought", { item_id, text: textOut(el) });
+  const m = measure(t.text, el.fontSize || TEXT_FS);
+  const next = { ...el, text: t.text, originalText: t.text, width: m.width, height: m.height, baseline: m.baseline,
+    version: (el.version || 0) + 1, versionNonce: seed(), updated: Date.now() };
+  await saveTexts(env, user, sheet, els.map((e) => (e === el ? next : e)), [el]);
+  return answer("update", "thought", { item_id, text: textOut(next) });
 }

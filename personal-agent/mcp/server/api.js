@@ -1,5 +1,5 @@
 /**
- * MCP, server side: eighteen tools over the same saved state the page uses
+ * MCP, server side: twenty-one tools over the same saved state the page uses
  * (personal-agent-db, states), so a change shows on every device at its
  * next pull. worker.js routes /mcp/<secret> and /api/mcp-log here. Targets,
  * Sweet Spot and Train of Thought are not in that state but in databases of
@@ -572,7 +572,7 @@ function serverFor(env, origin) {
       limit: z.number().int().min(1).max(500).optional().describe("Targets, Sweet Spot, Train of Thought: at most this many items") }), { readOnlyHint: true }, byCanvas(pages.getPage, getCanvas));
   tool("add_item", "Add one new item to a canvas. Calendar needs title and date, where a date of null adds a plan with no day yet (title, notes and link only); tasks and pages need text; Targets needs company and title; Sweet Spot needs full_name for a person, or person_id and hiring_for for a post under one; Train of Thought needs title and gets an empty drawing. Send only fields that belong to that kind of canvas.",
     z.strictObject({ canvas_id: z.string(), ...fields }), { destructiveHint: false }, byCanvas(pages.addPageItem, addItem));
-  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept. On the calendar a date moves a plan onto that day as an event, and a date of null moves an event into plans with its time cleared, keeping its id, title, notes and link. In Targets and Sweet Spot a field in an item's by_hand list was set by a person and is refused, except a Sweet Spot person's status, where the latest write wins; in Train of Thought only the title and the topic can change, not the drawing.",
+  tool("update_item", "Change one item, by id. Send only the fields to change. The earlier version is kept. On the calendar a date moves a plan onto that day as an event, and a date of null moves an event into plans with its time cleared, keeping its id, title, notes and link. In Targets and Sweet Spot a field in an item's by_hand list was set by a person and is refused, except a Sweet Spot person's status, where the latest write wins; in Train of Thought only the title and the topic change here; a page's text boxes go through get_texts, add_texts and update_text.",
     z.strictObject({ item_id: id, ...fields }), { destructiveHint: true }, byItem(pages.updatePageItem, updateItem));
   tool("delete_item", "Delete one item, by id, a calendar plan included. restore_item brings it back.", itemId, { destructiveHint: true }, byItem(pages.deletePageItem, deleteItem));
   tool("restore_item", "Bring back an item that delete_item removed, by its id; a plan goes back into plans.", itemId, { destructiveHint: false }, byItem(pages.restorePageItem, restoreItem));
@@ -604,6 +604,16 @@ function serverFor(env, origin) {
   tool("move_section", "Move one section of a page behind another.",
     z.strictObject({ section_id: sectionId, after_section_id: z.string().nullable().describe("The section it should follow; null puts it first") }),
     { destructiveHint: true }, bySection(pages.movePageSection, moveSection));
+  tool("get_texts", "Train of Thought: read the text boxes on one page, by the page's item id from get_canvas, top to bottom. Each has its id, text and position; by_hand marks one typed on the page, which only the page changes; in_shape marks a label inside a shape.",
+    itemId, { readOnlyHint: true }, async (e, args) => pages.getTexts(e, await ownerOf(e), args));
+  tool("add_texts", "Train of Thought: add text boxes to one page, up to 50, each one text that may run to several lines. Without x and y they go one below another, to the right of everything on the page, so nothing there is moved or covered. They go on the page's AI layer, as the page's own chat writes do. The earlier version is kept.",
+    z.strictObject({ item_id: id.describe("The page's id, from get_canvas"),
+      texts: z.array(z.looseObject({ text: z.string().describe("The words; line breaks start new lines in the same box"),
+        x: z.number().optional().describe("Left edge on the page; send with y, or leave both out"), y: z.number().optional().describe("Top edge on the page") })).describe("The text boxes, in reading order") }),
+    { destructiveHint: false }, async (e, args) => pages.addTexts(e, await ownerOf(e), args));
+  tool("update_text", "Train of Thought: change the words of one text box that an agent wrote, by its id from get_texts. One typed by hand on the page, or a label inside a shape, is refused. The earlier version is kept.",
+    z.strictObject({ item_id: id.describe("The page's id, from get_canvas"), text_id: z.string().describe("The text box's id, from get_texts"), text: z.string().describe("The new words") }),
+    { destructiveHint: true }, async (e, args) => pages.updateText(e, await ownerOf(e), args));
   tool("add_signal", "Sweet Spot: record that one person put another's post in my feed. from is who liked, commented on, reposted or posted it; to is the post's author. Both must be people in Sweet Spot already; add_item adds one, with no role_type if they have no role.",
     z.strictObject({
       from_person_id: id.describe("Who surfaced the post, a person's id from get_canvas"), to_person_id: id.describe("The post's author, a person's id from get_canvas"),
