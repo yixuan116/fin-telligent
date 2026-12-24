@@ -504,6 +504,17 @@ button.wkv.pht img{width:100%;height:100%;object-fit:cover}
 .tsh .tself{font:inherit;color:inherit;padding:0;text-align:left;cursor:pointer}
 .tsh .tsst{font-size:14px;color:var(--soft);padding:0 2px;white-space:nowrap;cursor:pointer}
 @media(hover:hover){.tsh .tself:hover,.tsh .tsst:hover{color:var(--blue)}}
+/* The total stars under the bar: a button that looks like the words it
+   was, its tap area grown 40px tall by a pseudo-element, so nothing in the
+   line moves; below it, every starred item with its topic and done date. */
+.pc .pcst{font:inherit;color:inherit;padding:0;cursor:pointer;position:relative;white-space:nowrap}
+.pc .pcst::before{content:'';position:absolute;left:-6px;right:-6px;top:50%;height:40px;transform:translateY(-50%)}
+.stl{margin:0 0 12px}
+.str{display:flex;align-items:baseline;gap:10px;padding:9px 0;border-top:1px solid var(--rule);font-size:15px}
+.str .stt{flex:1;min-width:0;overflow-wrap:anywhere}
+.str em{font-style:normal;font-size:12px;color:var(--soft);white-space:nowrap}
+@media(max-width:760px){.str{display:grid;grid-template-columns:auto 1fr;column-gap:10px;row-gap:2px}.str .stm{grid-column:2;display:flex;gap:10px;flex-wrap:wrap}}
+@media(min-width:761px){.str .stm{display:contents}}
 .tselfb h4:first-child{margin-top:14px}
 .addtk{border:0;border-bottom:1px solid var(--rule);background:none;font-size:15px;padding:10px 0;width:100%;outline:none;margin-top:18px}
 .dock.drag{box-shadow:inset 0 0 0 2px var(--blue)}
@@ -1261,7 +1272,7 @@ const agName=(c,a)=>{const id=c&&c.agentTabs&&typeof c.agentTabs==='object'?c.ag
 let agTimer=0;
 new MutationObserver(()=>{clearTimeout(agTimer);agTimer=setTimeout(()=>{
  const c=S.canvases.find(x=>x.id===S.active);if(!c||c.type!=='tasks'||!c.agentTabs)return;
- if([...document.querySelectorAll('#canvas .agn[data-agk]')].some(e=>e.textContent!==agName(c,e.dataset.agk)))render();
+ if([...document.querySelectorAll('#canvas .agn[data-agk],#canvas .stg[data-agk]')].some(e=>e.textContent!==agName(c,e.dataset.agk)))render();
 },30)}).observe(document.querySelector('#tabs'),{childList:true,subtree:true,characterData:true});
 function renderTabs(){
  $('#tabs').innerHTML=S.canvases.map(c=>`<button class="tab" role="tab" data-id="${esc(c.id)}" aria-selected="${c.id===S.active}">${esc(c.name)}</button>`).join('');
@@ -1579,6 +1590,9 @@ let tself={};try{const x=JSON.parse(localStorage.getItem(TSELF)||'{}');if(x&&typ
    own, so they show under the title rather than as a card. */
 const selfAgent=c=>Array.isArray(c.agents)&&c.agentTabs&&typeof c.agentTabs==='object'?c.agents.find(a=>c.agentTabs[a]===c.id)||null:null;
 const NOGROUP='未归类';
+/* Whether a list's starred items are unfolded under its bar: this page
+   only, folded on every load. */
+const starsOpen={};
 const setTaskView=(k,v)=>{
  if(k==='g'){if(v===tgroup)return;tgroup=v;try{localStorage.setItem(TGROUP,v)}catch(e){}}
  else if(k==='f'){if(v===tfirst)return;tfirst=v;try{localStorage.setItem(TFIRST,v)}catch(e){}}
@@ -1636,7 +1650,16 @@ function renderTasks(c){
  const mine=me?L.filter(t=>t.agent===me):[],mst=mine.filter(t=>t.star).length,open=!!(me&&tself[c.id]);
  const title=me?`<div class="tsh"><h1><button class="tself" data-tself aria-expanded="${open}">${esc(c.name)}</button></h1>${mst?`<button class="tsst" data-tself aria-expanded="${open}" aria-label="${mst} highlighted in ${esc(c.name)}'s own items">⭐ ${mst}</button>`:''}</div>`:`<h1>${esc(c.name)}</h1>`;
  const own=open?`<div class="tselfb">${blocksOf(mine)}<input class="addtk" data-agent="${esc(me)}" placeholder="+ Task"></div>`:'';
- $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}">${title}<div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done${ns?` · ⭐ ${ns}`:''}</p>${own}
+ /* Every starred item, worked out from the items now: not done first,
+    then by done date, newest first; on one day, the one added later
+    first. Each with its topic, read as its group card reads its name. */
+ const so=ns&&starsOpen[c.id],idx=new Map(L.map((t,i)=>[t.id,i]));
+ const stRows=so?L.filter(t=>t.star).sort((a,b)=>{
+  const x=a.done?(a.doneAt||''):'~',y=b.done?(b.doneAt||''):'~';
+  return x!==y?(y>x?1:-1):idx.get(b.id)-idx.get(a.id);
+ }).map(t=>{const known=!ags||ags.includes(t.agent),topic=ags?(known?agName(c,t.agent):NOGROUP):c.name;
+  return `<div class="str"><span aria-hidden="true">⭐</span><span class="stt">${esc(t.text)}</span><span class="stm"><em class="stg"${ags&&known?` data-agk="${esc(t.agent)}"`:''}>${esc(topic)}</em>${t.done&&t.doneAt?`<em class="std">${fromKey(t.doneAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})}</em>`:''}</span></div>`}).join(''):'';
+ $('#canvas').innerHTML=`<div class="tasks${ags?' wide':''}">${title}<div class="prog"><i style="width:${n?Math.round(d/n*100):0}%"></i></div><p class="pc">${d} of ${n} done${ns?` · <button class="pcst" data-pcst aria-expanded="${!!so}" aria-label="${ns} starred, show them">⭐ ${ns}</button>`:''}</p>${so?`<div class="stl">${stRows}</div>`:''}${own}
  <div class="tsw">
   <div class="seg" role="group" aria-label="Group by"><button data-tg="section" aria-pressed="${tgroup==='section'}">Section</button><button data-tg="status" aria-pressed="${tgroup==='status'}">Status</button></div>
   <div class="seg" role="group" aria-label="What comes first"><button data-tf="todo" aria-pressed="${tfirst==='todo'}">To do first</button><button data-tf="done" aria-pressed="${tfirst==='done'}">Done first</button></div>
@@ -2751,6 +2774,8 @@ $('#canvas').addEventListener('keydown',ev=>{const inp=ev.target;if(!inp.classLi
  (S.tasks[S.active]=S.tasks[S.active]||[]).push(t);save();render();const f=ags?document.querySelector(`.addtk[data-agent="${CSS.escape(ai)}"]`):$('#addtk');if(f)f.focus()},true);
 $('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-agt]');if(!b)return;ev.preventDefault();ev.stopPropagation();
  const k=S.active+'|'+b.dataset.agt;if(tshut[k])delete tshut[k];else tshut[k]=true;try{localStorage.setItem(TSHUT,JSON.stringify(tshut))}catch(e){}render()},true);
+$('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-pcst]');if(!b)return;ev.preventDefault();ev.stopPropagation();
+ if(starsOpen[S.active])delete starsOpen[S.active];else starsOpen[S.active]=true;render();document.querySelector('#canvas [data-pcst]')?.focus()},true);
 $('#canvas').addEventListener('click',ev=>{const b=ev.target.closest('[data-tself]');if(!b)return;ev.preventDefault();ev.stopPropagation();
  if(tself[S.active])delete tself[S.active];else tself[S.active]=true;try{localStorage.setItem(TSELF,JSON.stringify(tself))}catch(e){}render()},true);
 /* ---- photos ----

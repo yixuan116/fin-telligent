@@ -201,6 +201,74 @@ try{
  await p.clickOn(`[data-rmtk="${sl.id}"]`);await wait(2800);
  check("star: test item removed, totals as before",JSON.stringify(totals(await tasksNow()))===JSON.stringify(t0));
 
+ /* ---- the total ⭐ under the bar opens every starred item, with its topic ----
+    Three starred fixture items join Launch's own and Sweet Spot's: one in
+    Calendar and one in Sweet Spot done the same day (the later one added
+    second), and one in Home Base not done yet, its text long. */
+ {
+  const LONG="zz star home open, a long line that has to wrap rather than be cut: "+"wordwithoutanybreaksatall".repeat(4)+" and then some more words after it";
+  const FX=[{id:1799300000000001,group:"",text:"zz star cal Dec 20",done:true,doneAt:"2026-12-20",star:true,agent:CAL},
+   {id:1799300000000002,group:"",text:"zz star ss Dec 20, added later",done:true,doneAt:"2026-12-20",star:true,agent:SS},
+   {id:1799300000000003,group:"",text:LONG,done:false,star:true,agent:HOME}];
+  check("starred list: fixture written",(await putState(`s=>{s.tasks.launch.push(...${JSON.stringify(FX)})}`))===200);
+  await ev(p,`localStorage.setItem('shsf-tagent-shut','{}');true`);await p.emulate({width:1440,height:900,dpr:1,mobile:false});await reopen();
+  const stl=()=>ev(p,`(()=>{const b=document.querySelector('.tasks > .pc .pcst'),l=document.querySelector('.tasks > .stl');return {btn:!!b&&b.tagName==='BUTTON',exp:b&&b.getAttribute('aria-expanded'),n:b?+(b.textContent.match(/⭐ (\\d+)/)||[0,0])[1]:0,
+   rows:l?[...l.querySelectorAll('.str')].map(r=>({star:r.firstElementChild.textContent,text:r.querySelector('.stt').textContent,topic:r.querySelector('.stg')?.textContent,date:r.querySelector('.std')?.textContent||''})):null,
+   afterPc:!!l&&l.previousElementSibling===document.querySelector('.tasks > .pc'),beforeTsw:!!l&&!!(l.compareDocumentPosition(document.querySelector('.tasks > .tsw'))&Node.DOCUMENT_POSITION_FOLLOWING),own:!!document.querySelector('.tselfb'),pc:document.querySelector('.tasks > .pc').textContent}})()`);
+  /* What the list should say, worked out here from the saved items. */
+  const want=async()=>{const st=(await ev(p,`fetch('/api/state').then(r=>r.json())`)).state,L=st.tasks.launch,lc2=st.canvases.find(c=>c.id==='launch');
+   const name=a=>{const id=(lc2.agentTabs||{})[a];const c=id&&st.canvases.find(x=>x.id===id);return c?c.name:a};
+   const fmt=k=>{const [y,m,d]=k.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-US',{month:'short',day:'numeric'})};
+   return L.map((t,i)=>({t,i})).filter(x=>x.t.star).sort((a,b)=>{const x=a.t.done?(a.t.doneAt||''):'~',y=b.t.done?(b.t.doneAt||''):'~';return x!==y?(y>x?1:-1):b.i-a.i})
+    .map(({t})=>({star:"⭐",text:t.text,topic:lc2.agents.includes(t.agent)?name(t.agent):"未归类",date:t.done&&t.doneAt?fmt(t.doneAt):""}))};
+  let q=await stl(),w=await want();
+  check("starred list: folded on load, the ⭐ N a real button, aria-expanded false, the line's words as they were",q.btn&&q.exp==="false"&&q.rows===null&&q.n===w.length&&w.length===5&&new RegExp(`^\\d+ of \\d+ done · ⭐ ${w.length}$`).test(q.pc),{q,w:w.length});
+  const look=await ev(p,`(()=>{const b=document.querySelector('.tasks > .pc .pcst'),pc=b.parentElement,cs=getComputedStyle(b),ps=getComputedStyle(pc),r=b.getBoundingClientRect(),h0=pc.getBoundingClientRect().height,x=r.left+r.width/2,y=r.top+r.height/2;
+   const hit=d=>document.elementFromPoint(x,y+d)===b;const cl=pc.cloneNode(true);cl.querySelector('.pcst').replaceWith(document.createTextNode(b.textContent));pc.after(cl);const h1=cl.getBoundingClientRect().height,w1=cl.textContent;cl.remove();
+   b.focus();return {cursor:cs.cursor,font:cs.fontSize===ps.fontSize&&cs.fontFamily===ps.fontFamily&&cs.color===ps.color,bg:cs.backgroundColor,border:cs.borderTopWidth,tall:hit(-19)&&hit(19)&&hit(0),same:h0===h1,focus:document.activeElement===b,tab:b.tabIndex}})()`);
+  check("starred list: the button looks as the words did (font, grey, no border or fill), cursor pointer, keyboard focus, a tap area 40px tall that moves nothing",look.cursor==="pointer"&&look.font&&look.border==="0px"&&/rgba\(0, 0, 0, 0\)|transparent/.test(look.bg)&&look.tall&&look.same&&look.focus&&look.tab===0,look);
+  await p.clickOn('.tasks > .pc .pcst');await wait(400);q=await stl();
+  check("starred list: a click unfolds as many rows as the number says, directly under the line, above the Section / Status toggles, Launch's own items still folded",q.exp==="true"&&q.rows&&q.rows.length===q.n&&q.afterPc&&q.beforeTsw&&!q.own,q);
+  check("starred list: each row ⭐, its text, its topic and its done date, newest first, the one not done yet on top with no date",JSON.stringify(q.rows)===JSON.stringify(w)&&q.rows[0].text===LONG&&q.rows[0].date===""&&q.rows[1].text==="zz star ss Dec 20, added later"&&q.rows[2].text==="zz star cal Dec 20"&&q.rows[1].date==="Dec 20",{rows:q.rows,w});
+  check("starred list: topics from the group names, Launch's own as Launch, Calendar, Sweet Spot and the linked Home Base tab's label",["Launch",CAL,SS,"Key Materials"].every(t=>q.rows.some(r=>r.topic===t))&&q.rows.find(r=>r.text===SELF_ITEMS[2])?.topic==="Launch",q.rows.map(r=>[r.text.slice(0,24),r.topic]));
+  await p.clickOn('.tasks > .pc .pcst');await wait(300);q=await stl();
+  check("starred list: a second click folds it",q.exp==="false"&&q.rows===null,q);
+  await ev(p,`document.querySelector('.tasks > .pc .pcst').focus();true`);await p.key("Enter",{text:"\r"});await wait(300);q=await stl();
+  check("starred list: Enter on the focused button unfolds it, the focus stays on it",q.exp==="true"&&q.rows&&q.rows.length===5&&await ev(p,`document.activeElement===document.querySelector('.tasks > .pc .pcst')`),q.exp);
+  /* Turning a star off in a card: its row goes, the number drops, the list stays open. */
+  await p.clickOn(`[data-sttk="1799300000000002"]`);await wait(500);q=await stl();
+  check("starred list: a star turned off removes its row and lowers the number at once",q.exp==="true"&&q.n===4&&q.rows.length===4&&!q.rows.some(r=>r.text.startsWith("zz star ss"))&&/ · ⭐ 4$/.test(q.pc),q);
+  await p.clickOn(`[data-sttk="1799300000000002"]`);await wait(500);q=await stl();
+  check("starred list: and turned on again, back in its place",q.n===5&&q.rows[1].text==="zz star ss Dec 20, added later",q.rows&&q.rows.map(r=>r.text.slice(0,20)));
+  /* The ⭐ beside the title: still only Launch's own items. */
+  await p.clickOn('.tasks > .pc .pcst');await wait(300);
+  await p.clickOn('.tasks .tsh .tsst');await wait(400);q=await stl();
+  check("the ⭐ beside the title still unfolds only Launch's own items, not the starred list",q.own&&q.rows===null&&q.exp==="false"&&(await tsh()).star==="⭐ 1",q);
+  await p.clickOn('.tasks .tsh .tsst');await wait(300);
+  /* Widths, with the list open. */
+  const geo=()=>ev(p,`(()=>{const l=document.querySelector('.tasks > .stl'),c=document.querySelector('#canvas'),cr=c.getBoundingClientRect();const rs=[...l.querySelectorAll('.str')].map(r=>{const t=r.querySelector('.stt'),m=r.querySelector('.stg'),rr=r.getBoundingClientRect(),tr=t.getBoundingClientRect(),mr=m.getBoundingClientRect();
+    return {over:rr.right>cr.right+0.5||rr.left<cr.left-0.5,cut:t.scrollWidth>t.clientWidth+1||getComputedStyle(t).textOverflow==='ellipsis',h:tr.height,under:mr.top>=tr.bottom-1,same:Math.abs(mr.top-tr.top)<8,msz:getComputedStyle(m).fontSize,tsz:getComputedStyle(t).fontSize}});
+    return {sw:document.documentElement.scrollWidth,iw:innerWidth,rs}})()`);
+  for(const [W,H,mob] of [[1440,900,false],[390,844,true]]){
+   await p.emulate({width:W,height:H,dpr:mob?2:1,mobile:mob});await reopen();
+   q=await stl();check(`${W}px starred list: folded on load again`,q.rows===null&&q.exp==="false");
+   await p.clickOn('.tasks > .pc .pcst');await wait(400);
+   const g=await geo();
+   check(`${W}px starred list: nothing overflows, the long text wraps and is never cut`,g.sw<=g.iw&&!g.rs.some(r=>r.over||r.cut)&&g.rs[0].h>1.5*g.rs[1].h,g);
+   check(`${W}px starred list: topic and date in small text, ${mob?"under the item's text":"on the item's line, after its text"}`,g.rs.every(r=>parseFloat(r.msz)<parseFloat(r.tsz))&&(mob?g.rs.every(r=>r.under):g.rs.slice(1).every(r=>r.same)),g.rs);
+   await p.eval(`document.querySelector('.tasks > .stl').scrollIntoView({block:'start'});window.scrollBy(0,-120);document.querySelectorAll('#canvas,#canvas *').forEach(e=>{if(e.scrollHeight>e.clientHeight&&e.scrollTop>0&&e.contains(document.querySelector('.stl')))e.scrollTop=Math.max(0,e.scrollTop-140)});true`);await wait(200);
+   await p.shot(`${SHOTS}/launch-starred-${W}.png`);
+  }
+  await p.emulate({width:1440,height:900,dpr:1,mobile:false});
+  /* A tab renamed in the fixture: its topic follows. */
+  check("starred list: fixture, the Home Base tab renamed",(await putState(`s=>{s.canvases.find(c=>c.id==='c1795812602618608').name='🏠 Starred Home'}`))===200);
+  await reopen();await p.clickOn('.tasks > .pc .pcst');await wait(400);q=await stl();
+  check("starred list: renaming a tab renames the topic",q.rows&&q.rows[0].topic==="🏠 Starred Home"&&JSON.stringify(q.rows)===JSON.stringify(await want()),q.rows&&q.rows.map(r=>r.topic));
+  check("starred list: nothing of it stored",!JSON.stringify(await ev(p,`({...localStorage})`)).includes('pcst')&&!/starsOpen|stl/.test(JSON.stringify((await ev(p,`fetch('/api/state').then(r=>r.json())`)).state.canvases.find(c=>c.id==='launch'))));
+  check("starred list: fixture removed, the tab named as before",(await putState(`s=>{s.tasks.launch=s.tasks.launch.filter(t=>!/^zz star/.test(t.text));s.canvases.find(c=>c.id==='c1795812602618608').name='Key Materials'}`))===200&&JSON.stringify(totals(await tasksNow()))===JSON.stringify(t0));
+  await reopen();
+ }
+
  /* ---- a module's tab: the 🪄 group reads that tab's label ----
     Train of Thought points at a tab that is not there and keeps its stored
     name; Sweet Spot has no link at all. */
