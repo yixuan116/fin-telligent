@@ -62,6 +62,7 @@ const KEY_LIST = "shsf-thought-list";     // "0": the list is folded away
 const KEY_SHUT = "shsf-thought-shut";     // topics folded on this device
 const KEY_PEN = "shsf-thought-pen";       // "1": a pencil was used here, so only the pen draws
 const KEY_AI = "shsf-thought-ai";         // "0": the AI layer is hidden on this device
+const KEY_VIEW = "shsf-thought-view";     // + ":<user>:<page>": where that page was left here, {x, y, z}
 const KEY_PROPS = "shsf-thought-props";   // "1": Excalidraw's style panel is shown on this device
 const SUMMARY_AFTER = 3 * 60 * 1000;      // quiet time after the last change, and the least time between reads
 const VENDOR = "thought/vendor/";
@@ -332,6 +333,53 @@ function allElements() {
   return [...ed, ...[...aiHidden.values()].filter((e) => !ids.has(e.id))];
 }
 
+/* ---- the view, kept per page on this device only ----
+   Scroll and zoom as each page was left: saved shortly after the view
+   stops moving, and at once on leaving the page, the tab or the site;
+   never while a page loads or switches, never in the scene or on the
+   server. A page with no saved view here, or whose saved view would show
+   none of its content, opens centred at 100%. */
+const VIEW_AFTER = 300;
+const viewKey = (pageId) => `${KEY_VIEW}:${keyOf(pageId)}`;
+let viewTimer = null, viewSeen = null;
+let placed = true;   // false: centred while the board had no size, so not worth keeping until it is moved
+function viewNow() {
+  const s = xapi && xapi.getAppState();
+  return !s || s.isLoading ? null : JSON.stringify({ x: s.scrollX, y: s.scrollY, z: s.zoom.value });
+}
+function viewMoved() {
+  const v = viewNow();
+  if (!v || v === viewSeen) return;
+  const first = !viewSeen;
+  viewSeen = v;
+  if (first) return;
+  placed = true;
+  clearTimeout(viewTimer); viewTimer = setTimeout(keepView, VIEW_AFTER);
+}
+function keepView() {
+  clearTimeout(viewTimer); viewTimer = null;
+  if (!ready || switching || !placed || !me || !cur || !pageById(cur.id)) return;
+  const v = viewNow();
+  if (v) store.set(viewKey(cur.id), v);
+}
+/** The open page's saved view as appState, or null when it should open centred. */
+function savedView(els) {
+  let view = null;
+  const { width, height } = board.getBoundingClientRect();
+  try {
+    const { x, y, z } = JSON.parse(store.get(viewKey(cur.id)));
+    const sound = [x, y, z].every(Number.isFinite) && z > 0;
+    const inView = (e) => {
+      if (e.isDeleted) return false;
+      const [a, b, c, d] = window.ExcalidrawLib.getCommonBounds([e]);
+      return c > -x && a < -x + width / z && d > -y && b < -y + height / z;
+    };
+    if (sound && (!width || els.some(inView))) view = { scrollX: x, scrollY: y, zoom: { value: z } };
+  } catch (e) {}
+  placed = !!(view || width);
+  return view;
+}
+
 let starting = null;
 function start() {
   if (xapi) { refresh(); return; }
@@ -408,11 +456,12 @@ function mount(scene) {
   knownFiles = new Set(Object.keys(scene.files || {}));
   const inline = {};
   Object.entries(scene.files || {}).forEach(([k, f]) => { if (f && !isRef(f) && f.dataURL) { inline[k] = f; loaded.add(k); } });
+  const elements = visibleOnly(scene.elements), view = savedView(elements);
   const initialData = {
-    elements: visibleOnly(scene.elements),
+    elements,
     files: inline,
-    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: penOn, penDetected: penOn, currentItemFontFamily: NORMAL_FONT },
-    scrollToContent: true
+    appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), activeTool: { type: "freedraw", customType: null, locked: false, lastActiveTool: null }, penMode: penOn, penDetected: penOn, currentItemFontFamily: NORMAL_FONT, ...view },
+    scrollToContent: !view
   };
   /* Menu: only the drawing's own items. No library, collaboration,
      export, socials or help. */
@@ -535,6 +584,7 @@ function touchGuard(e) {
 /* The drawing just loaded is not a change. */
 function settle() {
   seenVersion = sceneVersion(); sentVersion = dirty ? -1 : seenVersion; ready = true;
+  viewSeen = viewNow();
   if (dirty) schedule(0);
 }
 
@@ -544,6 +594,7 @@ async function openPage(pageId) {
   if (!xapi || switching || (cur && pageId === cur.id)) return;
   const next = pageById(pageId);
   if (!next) return;
+  keepView();
   switching = true; ready = false;
   clearTimeout(timer); timer = null; clearTimeout(retry); clearTimeout(copyTimer);
   /* Leaving a page that changed: it is read once the next page is open. */
@@ -574,11 +625,18 @@ function show(scene) {
   knownFiles = new Set(Object.keys(scene.files || {}));
   addSceneFiles(scene.files);
   aiHidden.clear();
-  xapi.updateScene({ elements: visibleOnly(scene.elements), appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT } });
+  /* Both steps are applied before anything is painted, so the page appears
+     once, in place, and the last page's view is gone before saving resumes.
+     scrollToContent runs even with a saved view: it also stops a scroll
+     still animating from the last page. */
+  const now = window.ReactDOM.flushSync;
+  now(() => xapi.updateScene({ elements: visibleOnly(scene.elements), appState: { viewBackgroundColor: (scene.appState && scene.appState.viewBackgroundColor) || paper(), currentItemFontFamily: NORMAL_FONT, zoom: { value: 1 } } }));
   if (xapi.history && xapi.history.clear) xapi.history.clear();
-  const els = xapi.getSceneElements();
-  if (els.length) xapi.scrollToContent(els, { fitToContent: false });
-  else xapi.updateScene({ appState: { scrollX: 0, scrollY: 0 } });
+  const els = xapi.getSceneElements(), view = savedView(els);
+  now(() => {
+    if (els.length) xapi.scrollToContent(els, { fitToContent: false });
+    if (view || !els.length) xapi.updateScene({ appState: view || { scrollX: 0, scrollY: 0 } });
+  });
   keepPen();
   setTimeout(settle, 0);
 }
@@ -594,6 +652,7 @@ function onChange(elements, appState) {
   /* Once a pencil is seen here, pen mode stays on: nothing switches it off again. */
   if (penOn && appState && appState.penMode === false) setTimeout(keepPen, 0);
   if (!ready || switching || applying) return;   /* a drawing being loaded is not a change */
+  viewMoved();   /* only the view: never dirty, never sent */
   /* Hidden here, but an undo brought some of the AI layer back: aside again. */
   if (!aiShown && elements && elements.some(isAI)) { setTimeout(() => setAi(false, true), 0); return; }
   const v = sceneVersion();
@@ -650,7 +709,7 @@ function take(scene, askedAt) {
   sentVersion = seenVersion = sceneVersion();
 }
 /* Leaving: send now rather than in a second. */
-function flush() { if (dirty && !switching) { clearTimeout(timer); timer = null; copy(); save(); } }
+function flush() { keepView(); if (dirty && !switching) { clearTimeout(timer); timer = null; copy(); save(); } }
 
 /* ---- coming back: send what is unsent, then load anything newer ---- */
 let refreshing = false;
