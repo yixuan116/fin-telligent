@@ -94,7 +94,9 @@ function layout() {
   if (!W || !H) return;
   const pw = Math.round(innerWidth <= LAYOUT.phoneMaxWidth ? LAYOUT.phoneShare * innerWidth
     : Math.min(LAYOUT.previewMax, Math.max(LAYOUT.previewMin, LAYOUT.previewShare * W)));
-  cam.style.width = pw + "px";
+  /* The status line is never wider than the preview, and its height is fixed
+     (ui.css): the corner, and so every path, is the same whatever it says. */
+  corner.style.width = cam.style.width = pw + "px";
   cam.style.height = Math.round(pw / aspect) + "px";
   corner.style.right = corner.style.bottom = LAYOUT.edge + "px";
   paths();
@@ -169,10 +171,11 @@ function paths() {
   main.classList.toggle("gs-still", still);
   const cl = W - LAYOUT.edge - corner.offsetWidth - LAYOUT.gap, ct = H - LAYOUT.edge - corner.offsetHeight - LAYOUT.gap;
   for (const t of tokens) {
-    /* Its strip, and the loop inside it. */
-    const [x0, y0, x1, y1] = t.n % 2 === 0 ? [m, m, cl - m, H - m] : [m, m, W - m, ct - m];
     /* Its own box: a token's circle, or the line's width and height. */
     const bw = t.line ? t.el.offsetWidth : size, bh = t.line ? t.el.offsetHeight : size;
+    /* Its strip, and the loop inside it; too low a strip above the preview
+       (a phone on its side) gives way to the one left of it. */
+    const [x0, y0, x1, y1] = t.n % 2 === 0 || ct - 2 * m < bh ? [m, m, cl - m, H - m] : [m, m, W - m, ct - m];
     const ax = Math.max(0, (x1 - x0 - bw) / 2), ay = Math.max(0, (y1 - y0 - bh) / 2), cx = x0 + ax, cy = y0 + ay;
     const raw = Array.from({ length: FINE + 1 }, (_, k) => { const u = (k / FINE) * 2 * Math.PI; return [cx + ax * Math.sin(t.kx * u + t.fx), cy + ay * Math.sin(t.ky * u + t.fy)]; });
     const cum = [0];
@@ -338,6 +341,7 @@ const ready = () => modelsP || (modelsP = (window.__gestureLibrary ? Promise.res
 /* ---- camera and loop ---- */
 let stream = null, run = 0, raf = 0, lastTs = -1, active = null, hideTimer = 0;
 const track = tracker(CONFIG);
+let warned = "";     // the last detector error put in the console
 let motion = null;   // the motion gestures' tracker, once the library is in
 
 async function start() {
@@ -375,7 +379,12 @@ async function start() {
       const W = video.videoWidth || 1, H = video.videoHeight || 1;
       frame = { aspect: H / W, landmarks: h.landmarks, worldLandmarks: h.worldLandmarks,
         faces: f.detections.map((d) => ({ x: d.boundingBox.originX / W, y: d.boundingBox.originY / H, w: d.boundingBox.width / W, h: d.boundingBox.height / H })) };
-    } catch (e) { say("waiting", "detector error: " + String((e && e.message) || e).slice(0, 60)); return; }
+    } catch (e) {
+      /* Short enough for the status line on a phone; the whole of it in the console, once. */
+      const full = String((e && e.message) || e);
+      if (full !== warned) { warned = full; console.warn("detector error: " + full); }
+      say("waiting", "detector error, reload the page"); return;
+    }
     /* Pose gestures: a match held for holdMs. Motion gestures: shown as
        soon as their cycles are counted, no hold. */
     if (!motion) motion = motionTracker(library, CONFIG);

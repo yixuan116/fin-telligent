@@ -39,7 +39,7 @@ const STUBS=`(()=>{
  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:gum}});
  /* Both detectors, from one recorded frame per tick: hands first, then the face. */
  window.__ts=[];window.__fi=0;window.__cur=null;window.__seen=new Set();
- window.__gestureLoader=async()=>({hands:{detectForVideo:(v,t)=>{__ts.push(t);const q=window.__FR[window.__frame];if(window.__frame!==window.__lf){window.__lf=window.__frame;window.__t0=t}__fi++;__cur=q[Math.floor((t-__t0)/(1000/30))%q.length];return {landmarks:__cur.landmarks,worldLandmarks:__cur.worldLandmarks}}},
+ window.__gestureLoader=async()=>({hands:{detectForVideo:(v,t)=>{if(window.__throw)throw new Error(window.__throw);__ts.push(t);const q=window.__FR[window.__frame];if(window.__frame!==window.__lf){window.__lf=window.__frame;window.__t0=t}__fi++;__cur=q[Math.floor((t-__t0)/(1000/30))%q.length];return {landmarks:__cur.landmarks,worldLandmarks:__cur.worldLandmarks}}},
   faces:{detectForVideo:(v)=>({detections:__cur.faces.map(b=>({boundingBox:{originX:b.x*v.videoWidth,originY:b.y*v.videoHeight,width:b.w*v.videoWidth,height:b.h*v.videoHeight}}))})}});
  new MutationObserver(()=>{const e=document.querySelector('.gs-state');if(e)__seen.add(e.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true});
  window.__everOn=false;window.__emoOn=new Set();new MutationObserver(()=>{if(document.querySelector('.gs-img.on,.gs-big.on'))window.__everOn=true;const e=document.querySelector('.gs-big.on');if(e)__emoOn.add(e.textContent)}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
@@ -255,6 +255,42 @@ try{
  await p.shot(SHOTS+"/gesture-390.png");
  await ev(p,`__frame='none';true`);await wait(2300);
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+
+ // ---- the status text: as wide as the preview at most, all of it readable, and never under anything that drifts ----
+ /* Every message: the literals ui.js says, and the longest tuning lines. */
+ const SAID=[...readFileSync(new URL("../../gesture/ui.js",import.meta.url),"utf8").matchAll(/.*\bsay\(.*/g)].flatMap(m=>[...m[0].matchAll(/"([a-z][a-z ,]+)"/g)].map(x=>x[1])).filter(t=>t!=="waiting");
+ check("the messages found in ui.js include the camera's, the model's and the detector's",["camera permission denied","no camera found","camera unavailable","hand model did not load","detector error, reload the page"].every(t=>SAID.includes(t)),SAID);
+ const MSGS=[["waiting",""],["🦝 detected",""],...SAID.flatMap(t=>[[t,""],["waiting",t]]),["waiting","🦝 swings L 12/2 · R 12/2"],["waiting","🦑 wiggle 0.88 / 0.15"],["waiting","🐙 0.888 / 0.070"],["waiting","no hands"]];
+ const PATHS=`[...document.querySelectorAll('.gs-tok:not(.gs-fly)')].map(e=>{const a=e.getAnimations()[0];return {id:e.dataset.id,w:e.offsetWidth,h:e.offsetHeight,same:!!a&&a===(window.__an||{})[e.dataset.id],pts:a?a.effect.getKeyframes().map(k=>k.transform.match(/-?[\\d.]+/g).map(Number)):[]}})`;
+ /* Over one whole loop, four steps between keyframes: what comes over the preview or the reserved status area, or leaves the canvas. */
+ const loops=(P,g)=>{const out=[];for(const t of P)for(let i=0;i<t.pts.length-1;i++)for(let s=0;s<4;s++){const x=g.main.l+t.pts[i][0]+(t.pts[i+1][0]-t.pts[i][0])*s/4,y=g.main.t+t.pts[i][1]+(t.pts[i+1][1]-t.pts[i][1])*s/4;
+  if([g.cam,g.st].some(c=>x<c.r&&x+t.w>c.l&&y<c.b&&y+t.h>c.t)||x<g.main.l-1||y<g.main.t-1||x+t.w>g.main.r+1||y+t.h>g.main.b+1){out.push([t.id,Math.round(x),Math.round(y)]);i=t.pts.length}}return out};
+ for(const [W,H] of [[1440,900],[390,844],[844,390]]){
+  await p.emulate({width:W,height:H,dpr:W===1440?1:2,mobile:W!==1440});await ev(p,`__deny=false;__throw='';__frame='none';true`);
+  await p.clickOn('[data-gesture]');await wait(900);
+  await ev(p,`window.__an=Object.fromEntries([...document.querySelectorAll('.gs-tok:not(.gs-fly)')].map(e=>[e.dataset.id,e.getAnimations()[0]]));true`);
+  const g0=await geo(p),P0=await ev(p,PATHS),hit=loops(P0,g0);
+  check(`${W}px wide, ${H}px high: over one full loop of every path, no animal and not the line is over the preview or the status area`,P0.length===6&&P0.every(t=>t.pts.length>100)&&hit.length===0,{hit,main:g0.main,cam:g0.cam,st:g0.st});
+  if(W!==844){
+   const read=await ev(p,`(()=>{const s=document.querySelector('.gs-state'),y=document.querySelector('.gs-why'),st=document.querySelector('.gs-status'),c=document.querySelector('.gs-cam').getBoundingClientRect(),was=[s.textContent,y.textContent];const out=${JSON.stringify(MSGS)}.map(([a,b])=>{s.textContent=a;y.textContent=b;const r=st.getBoundingClientRect(),g=document.createRange();g.selectNodeContents(st);const q=[...g.getClientRects()].filter(x=>x.width);return {t:(a+' '+b).trim(),lines:new Set(q.map(x=>Math.round((x.top+x.bottom)/2/8))).size,h:r.height,l:Math.abs(r.left-c.left),r:Math.abs(r.right-c.right),fits:q.length>0&&q.every(x=>x.left>=c.left-1&&x.right<=c.right+1&&x.top>=r.top-3&&x.bottom<=r.bottom+3)&&st.scrollHeight<=st.clientHeight+1&&st.scrollWidth<=st.clientWidth}});s.textContent=was[0];y.textContent=was[1];return out})()`);
+   check(`${W}px: every message is fully readable in the three lines, no wider than the preview, lined up with its edges`,read.every(x=>x.fits&&x.l<=1&&x.r<=1&&Math.abs(x.h-48)<1),read.filter(x=>!x.fits||x.l>1||x.r>1||Math.abs(x.h-48)>=1));
+   check(`${W}px: ...and the area is on screen, above the dock`,g0.st.b<=g0.main.b&&g0.st.l>=0&&g0.st.r<=W,g0);
+   /* The real thing: the detector throws a long error. */
+   await ev(p,`__throw='Encountered multiple errors: INTERNAL: Graph has errors: Calculator::Process() for node failed: RET_CHECK failure';true`);await wait(500);
+   const said=await ev(p,`document.querySelector('.gs-status').innerText.replace(/\\s+/g,' ')`),P1=await ev(p,PATHS),g1=await geo(p);
+   check(`${W}px: a detector error says so in its short wording`,/detector error, reload the page$/.test(said),said);
+   await p.shot(SHOTS+`/gesture-status-${W}-longest.png`);
+   await ev(p,`__throw='';true`);await wait(400);const P2=await ev(p,PATHS);
+   check(`${W}px: changing the status text moves no animal: the same animations on the same paths, the preview where it was`,[P1,P2].every(P=>P.every((t,i)=>t.same&&JSON.stringify(t.pts)===JSON.stringify(P0[i].pts)))&&JSON.stringify(g1.cam)===JSON.stringify(g0.cam)&&JSON.stringify(g1.corner)===JSON.stringify(g0.corner),{same:P1.map(t=>t.same),g0:g0.corner,g1:g1.corner});
+   for(const [k,emoji] of [["motion","🦝"],["cat","🐱"],["squid","🦑"],["octopus","🐙"]]){
+    await ev(p,`__seen.clear();__frame='${k}';true`);let on=false;for(let i=0;i<40&&!on;i++){await wait(100);on=await ev(p,`!!document.querySelector('.gs-img.on,.gs-big.on')`)}
+    await wait(600);const seen=await ev(p,`[...__seen]`),c=await ev(p,`(()=>{const e=document.querySelector('.gs-img.on,.gs-big.on');if(!e)return null;const a=e.getBoundingClientRect(),k=document.querySelector('.gs-corner').getBoundingClientRect();return a.right<=k.left||a.bottom<=k.top})()`);
+    check(`${W}px: ${emoji}'s frames trigger ${emoji} only, shown clear of the preview and the status area`,on&&c===true&&seen.includes(emoji+" detected")&&!seen.some(x=>/detected/.test(x)&&x!==emoji+" detected"),{seen,c});
+    await ev(p,`__frame='none';true`);for(let i=0;i<40&&(await ev(p,`!!document.querySelector('.gs-img.on,.gs-big.on,.gs-fly')`));i++)await wait(100);
+   }
+  }
+  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
+ }
 
  check("no frame left the browser: no request outside this origin",JSON.stringify(await ev(p,`__ext.filter(u=>!/fonts\\.(googleapis|gstatic)\\.com/.test(u))`))==="[]",await ev(p,`__ext`));
  check("no page errors",JSON.stringify(await ev(p,`__errs`))==="[]",await ev(p,`__errs`));
