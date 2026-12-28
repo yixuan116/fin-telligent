@@ -116,6 +116,8 @@ run() {
   TOTAL_OK=$((TOTAL_OK+ok)); TOTAL_BAD=$((TOTAL_BAD+bad))
   print "done: $1 ($ok passed, $bad failed)"
 }
+# What a deploy would publish, read from the real folder: no dump, backup, import, secret or log.
+run upload-list-test
 reset_pipeline; reset_states
 # The shared page, Calendar and Sweet Spot: from empty data; each sets up its own.
 for t in api-test email-api-test ui-test grow-test email-ui-test cos-test pin-test ticker-test; do run $t; done

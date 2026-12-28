@@ -19,3 +19,7 @@ backups/
 import/
 shared/
 gesture/squid_*.png
+*.sql
+backup-*
+*.txt
+gesture/vendor/README.md

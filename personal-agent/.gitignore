@@ -1,1 +1,3 @@
 backups/
+backup-*.sql
+import/
