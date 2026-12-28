@@ -218,21 +218,23 @@ try{
  check("1440px: the preview in the bottom right, 160 to 280px wide, a hairline card",g.cam.w>=160&&g.cam.w<=280&&g.main.r-g.cam.r<=24&&g.main.b-g.corner.b<=24&&g.cam.l>g.main.l+g.main.w/2&&g.cam.t>g.main.t+g.main.h/2&&g.border==='1px'&&g.radius==='12px',g);
  check("1440px: the status line right under the preview, small and muted",g.st.t>=g.cam.b&&g.st.t-g.cam.b<=12&&Math.abs(g.st.r-g.cam.r)<=1&&g.stFont<=12,g);
  check("1440px, waiting: no image, the rest page background",!g.on&&g.stageBg==='rgba(0, 0, 0, 0)',g);
- /* The four animals behind: raccoon and cat as images, octopus and squid as
-    system emoji (text), the squid alive, all at one drift speed. */
+ /* The five animals behind: raccoon, cat and spaniel as images, octopus and
+    squid as system emoji (text), the squid alive, all at one drift speed. */
  const four=await ev(p,`[...document.querySelectorAll('.gs-tok:not(.gs-fly):not(.gs-line)')].map(e=>{const f=e.querySelector('.gs-face'),m=e.querySelector('.gs-emo');return {id:e.dataset.id,img:!!e.querySelector('img'),emo:m?m.textContent:null,font:m?getComputedStyle(m).fontFamily:'',size:m?parseFloat(getComputedStyle(m).fontSize):0,w:e.getBoundingClientRect().width,anims:f.getAnimations().length,tf:getComputedStyle(f).transform}})`);
- check("the background: one token each for raccoon, cat, octopus and squid",four.map(x=>x.id).sort().join()==="cat,octopus,raccoon,squid",four);
+ check("the background: one token each for raccoon, cat, octopus, squid and spaniel",four.map(x=>x.id).sort().join()==="cat,octopus,raccoon,spaniel,squid",four);
  const T=Object.fromEntries(four.map(x=>[x.id,x]));
  check("octopus and squid are text emoji in the system emoji font, not images; raccoon and cat keep their images",T.octopus.emo==="🐙"&&T.squid.emo==="🦑"&&!T.octopus.img&&!T.squid.img&&/emoji/i.test(T.squid.font)&&T.raccoon.img&&T.cat.img&&!T.raccoon.emo&&Math.abs(T.squid.w-72)<1.5&&T.squid.size>30,four);
+ const sp=await ev(p,`(()=>{const e=document.querySelector('.gs-tok[data-id="spaniel"]'),i=e.querySelector('img');return {src:i&&i.getAttribute('src'),nat:i&&i.complete?[i.naturalWidth,i.naturalHeight]:null,emo:!!e.querySelector('.gs-emo'),text:e.textContent,fit:i&&getComputedStyle(i).objectFit,op:+getComputedStyle(e).opacity,w:e.getBoundingClientRect().width}})()`);
+ check("the spaniel's token shows its image, not the emoji, the same circle and opacity as the rest, no sway",sp.src==="/gesture/spaniel.jpg"&&sp.nat&&sp.nat[0]===1000&&sp.nat[1]===1000&&!sp.emo&&sp.text===""&&sp.fit==="cover"&&Math.abs(sp.w-72)<1.5&&Math.abs(sp.op-0.5)<0.02&&T.spaniel.anims===0,sp);
  const tf2=await ev(p,`new Promise(r=>setTimeout(()=>r(Object.fromEntries([...document.querySelectorAll('.gs-tok:not(.gs-fly):not(.gs-line)')].map(e=>[e.dataset.id,getComputedStyle(e.querySelector('.gs-face')).transform]))),400))`);
  check("the squid sways and bobs on top of its drift; the octopus does not",T.squid.anims>0&&tf2.squid!==T.squid.tf&&T.octopus.anims===0&&T.octopus.tf==="none"&&tf2.octopus==="none",{before:four.map(x=>[x.id,x.tf]),after:tf2});
  const ln=await ev(p,`(()=>{const e=document.querySelector('.gs-drift .gs-line'),cs=getComputedStyle(e),b=e.getBoundingClientRect();return {text:e.textContent,italic:cs.fontStyle,family:cs.fontFamily,size:parseFloat(cs.fontSize),h:b.height,w:b.width,color:cs.color,soft:getComputedStyle(document.body).getPropertyValue('--soft').trim(),op:+cs.opacity,img:!!e.querySelector('img'),inDrift:!!e.closest('.gs-drift'),moving:e.getAnimations().length>0}})()`);
  check("1440px: one line in the background, \"It’s harder and harder to explain\", the serif italic at 18px, muted, on one line, drifting",ln.text==="It\u2019s harder and harder to explain"&&ln.italic==="italic"&&/Cormorant/.test(ln.family)&&ln.size===18&&ln.h<30&&ln.inDrift&&ln.moving&&!ln.img&&ln.op>0.5&&ln.op<1,ln);
  const speeds=await ev(p,`new Promise(r=>{const E=[...document.querySelectorAll('.gs-tok:not(.gs-fly)')],pos=()=>E.map(e=>{const b=e.getBoundingClientRect();return [b.left,b.top]});let last=pos(),d=E.map(()=>0);const t0=performance.now();const f=()=>{const p=pos();p.forEach((q,i)=>d[i]+=Math.hypot(q[0]-last[i][0],q[1]-last[i][1]));last=p;const el=performance.now()-t0;if(el<3000)requestAnimationFrame(f);else r(Object.fromEntries(E.map((e,i)=>[e.dataset.id,+(d[i]/el*1000).toFixed(2)])))};requestAnimationFrame(f)})`);
  const sv=Object.values(speeds);
- check("all four, and the line, drift at the same speed along their paths, about 20px a second, within 10%",sv.length===5&&speeds.__line&&sv.every(v=>Math.abs(v-20)<=2)&&Math.max(...sv)<=Math.min(...sv)*1.1,speeds);
+ check("all five, and the line, drift at the same speed along their paths, about 20px a second, within 10%",sv.length===6&&speeds.__line&&speeds.spaniel&&sv.every(v=>Math.abs(v-20)<=2)&&Math.max(...sv)<=Math.min(...sv)*1.1,speeds);
  console.log("drift speeds, px/s: "+JSON.stringify(speeds));
- await p.shot(SHOTS+"/gesture-1440-four.png");
+ await p.shot(SHOTS+"/gesture-1440-five.png");
  await ev(p,`__frame='motion';true`);await wait(2000);
  g=await geo(p);
  check("1440px, triggered: image centred, as large as the margins allow, larger than the preview, never over it",g.on&&g.centred&&g.bigger&&g.clear&&(g.img.h>=g.main.h-64-1||g.img.w>=g.main.w-64-1),g);
@@ -270,7 +272,9 @@ try{
  const dummy=enroll({frames:dseq,others:raccoon.templates||[]});
  check("a pose (two fists) enrolls from its fixtures",!dummy.error&&dummy.acc>=0.9&&dummy.rej>=0.98,dummy.error);
  const CAT=existsSync(new URL("../../gesture/cat.png",import.meta.url))?"/gesture/cat.png":"/gesture/raccoon_rose.jpg";
- const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",kind:"pose",emoji:"🐻",image:CAT,threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives},{id:"octopus",emoji:"🐙",motion:"still",display:"only",image:null},{id:"squid",emoji:"🦑",motion:"alive",display:"only",image:null}];
+ const SPANIEL=JSON.parse(readFileSync(new URL("../../gesture/gestures/spaniel.json",import.meta.url),"utf8"));
+ check("the shipped spaniel: display only, still, its image, nothing to match",JSON.stringify(SPANIEL)===JSON.stringify({id:"spaniel",emoji:"🐶",image:"spaniel.jpg",motion:"still",display:"only"}),SPANIEL);
+ const LIB=[{...raccoon,image:"/gesture/"+raccoon.image},{id:"dummy",kind:"pose",emoji:"🐻",image:CAT,threshold:dummy.threshold,templates:dummy.templates,negatives:dummy.negatives},{id:"octopus",emoji:"🐙",motion:"still",display:"only",image:null},{id:"squid",emoji:"🦑",motion:"alive",display:"only",image:null},{...SPANIEL,image:"/gesture/"+SPANIEL.image}];
  await p.goto(`${B}/`);await wait(1800);await ev(p,STUBS);await ev(p,`window.__gestureLibrary=${JSON.stringify(LIB)};true`);
  await p.clickOn('[data-gesture]');await wait(600);
  await ev(p,`__everOn=false;__seen.clear();__frame='fists';true`);await wait(300);
@@ -298,6 +302,7 @@ try{
   check(`${label}: one token per gesture, ${size}px circles, hairline border, the image cropped to cover, about 50% opacity`,a.t.length===LIB.length&&a.t.every(x=>Math.abs(x.w-size)<1.5&&x.border==="1px"&&x.round==="50%"&&(x.fit==="cover"||x.fit==="emoji"&&!["raccoon","dummy"].includes(x.id))&&Math.abs(x.op-0.5)<0.02&&x.moving),a.t);
   const seen=[];let clear=true,lineClear=true;for(let k=0;k<25;k++){a=await toks();seen.push(a.t.map(x=>[x.l,x.t]));if(!a.t.every(x=>clearOf(x,a.corner)&&x.l>=a.main.l-1&&x.r<=a.main.r+1&&x.t>=a.main.t-1&&x.b<=a.main.b+1))clear=false;if(!clearOf(a.line,a.corner))lineClear=false;await wait(100)}
   check(`${label}: the tokens drift, each on its own path`,a.t.every((x,i)=>Math.hypot(seen[0][i][0]-seen.at(-1)[i][0],seen[0][i][1]-seen.at(-1)[i][1])>10)&&Math.hypot(seen.at(-1)[0][0]-seen.at(-1)[1][0],seen.at(-1)[0][1]-seen.at(-1)[1][1])>1,seen.at(-1));
+  check(`${label}: no two tokens on the same path`,a.t.every((x,i)=>a.t.every((y,j)=>j<=i||seen.some(s=>Math.hypot(s[i][0]-s[j][0],s[i][1]-s[j][1])>10))),seen.at(-1));
   check(`${label}: no token ever under the preview window or the status line, none outside the canvas area`,clear);
   check(`${label}: the line never under the preview window or the status line, ${size===72?18:15}px, on one line, drifting`,lineClear&&a.line.size===(size===72?18:15)&&a.line.b-a.line.t<26&&a.line.moving,a.line);
   await p.shot(SHOTS+`/gesture-drift-${W}-waiting.png`);
@@ -350,7 +355,8 @@ try{
   await ev(p,`(async()=>{window.__errs=[];addEventListener('error',e=>__errs.push(e.message||''),true);addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)));
    const bin=Uint8Array.from(atob(${JSON.stringify(b64)}),c=>c.charCodeAt(0));
    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(new Blob([bin],{type:'video/webm'}));
-   await new Promise(r=>v.addEventListener('canplay',r,{once:true}));window.__clip=v;window.__shows=[];window.__tracks=[];
+   await new Promise(r=>v.addEventListener('canplay',r,{once:true}));window.__clip=v;window.__shows=[];window.__tracks=[];window.__said=[];
+   new MutationObserver(()=>{const e=document.querySelector('.gs-state');if(e&&__said.at(-1)!==e.textContent)__said.push(e.textContent)}).observe(document.body,{subtree:true,childList:true,characterData:true});
    new MutationObserver(()=>{const i=document.querySelector('.gs-img'),bg=document.querySelector('.gs-big'),io=!!(i&&i.classList.contains('on')),bo=!!(bg&&bg.classList.contains('on')),on=io||bo;if(on!==window.__lastOn){window.__lastOn=on;__shows.push([on,+v.currentTime.toFixed(2),io?i.getAttribute('src'):bo?'emoji '+bg.textContent:''])}}).observe(document.body,{subtree:true,attributes:true,attributeFilter:['class']});
    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{v.currentTime=0;await v.play();const st=v.captureStream();st.getTracks().forEach(t=>__tracks.push(t));return st}}});
    return true})()`);
@@ -365,6 +371,8 @@ try{
   const shows=await ev(p,`__shows`), errs=await ev(p,`__errs`), ons=shows.filter(([on])=>on);
   console.log(`clip: ${name} through the page's own pipeline: image on/off at clip seconds ${JSON.stringify(shows)}`);
   check(`${name}, through the page's own pipeline: shows ${emoji} only (never the octopus or the squid), first at ${ons.length?ons[0][1]+"s":"never"}`,ons.length>0&&ons.every(x=>x[2]===src),{shows,errs,status:await onNow(p)});
+  const spOn=await ev(p,`({drifting:document.querySelector('.gs-tok[data-id="spaniel"]')?.getAnimations().length>0,away:document.querySelector('.gs-tok[data-id="spaniel"]')?.classList.contains('away'),said:__said.filter(t=>t.includes('🐶'))})`);
+  check(`${name}: the spaniel never triggers, it only drifts`,!shows.some(x=>/spaniel|🐶/.test(x[2]))&&spOn.drifting&&!spOn.away&&spOn.said.length===0,{shows,spOn});
   const models=await ev(p,`performance.getEntriesByType('resource').map(e=>e.name).filter(u=>/\\.(task|tflite)$/.test(u))`);
   check("only the hand model is loaded, no face model, for a library of motions",models.length===1&&/hand_landmarker/.test(models[0]),models);
   await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);

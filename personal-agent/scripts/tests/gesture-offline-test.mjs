@@ -74,7 +74,7 @@ try{
  precache=kept.reduce((n,x)=>n+x.size,0);
  console.log(`precache: ${kept.length} files, ${(precache/1048576).toFixed(2)} MiB in ${[...new Set(kept.map(x=>x.cache))].join(", ")}`);
  const has=u=>kept.some(x=>x.url===u||x.url===B+u);
- const need=["/","/gesture/ui.js","/gesture/ui.css","/gesture/features.js","/gesture/gestures/index.json","/gesture/gestures/raccoon.json","/gesture/gestures/cat.json","/gesture/gestures/octopus.json","/gesture/gestures/squid.json","/gesture/raccoon_rose.jpg","/gesture/cat.png","/gesture/vendor/tasks-vision-1.4.0/vision_bundle.mjs","/gesture/vendor/tasks-vision-1.4.0/wasm/vision_wasm_internal.js","/gesture/vendor/tasks-vision-1.4.0/wasm/vision_wasm_internal.wasm","/gesture/vendor/models/hand_landmarker.task","/gesture/vendor/models/blaze_face_short_range.tflite"];
+ const need=["/","/gesture/ui.js","/gesture/ui.css","/gesture/features.js","/gesture/gestures/index.json","/gesture/gestures/raccoon.json","/gesture/gestures/cat.json","/gesture/gestures/octopus.json","/gesture/gestures/squid.json","/gesture/gestures/spaniel.json","/gesture/spaniel.jpg","/gesture/raccoon_rose.jpg","/gesture/cat.png","/gesture/vendor/tasks-vision-1.4.0/vision_bundle.mjs","/gesture/vendor/tasks-vision-1.4.0/wasm/vision_wasm_internal.js","/gesture/vendor/tasks-vision-1.4.0/wasm/vision_wasm_internal.wasm","/gesture/vendor/models/hand_landmarker.task","/gesture/vendor/models/blaze_face_short_range.tflite"];
  check("installed: the shell and every file 🪄 needs are kept",need.every(has),need.filter(u=>!has(u)));
  check("installed: the fonts are kept",kept.some(x=>/fonts\.googleapis\.com\/css2/.test(x.url))&&kept.some(x=>/fonts\.gstatic\.com\/.*\.woff2$/.test(x.url)),kept.filter(x=>/fonts/.test(x.url)).map(x=>x.url));
  check("installed: one cache, named with its version",new Set(kept.map(x=>x.cache)).size===1&&/^pa-offline-\S+$/.test(kept[0].cache));
@@ -105,6 +105,11 @@ try{
  await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
  const r1=await clip(p,"raccoon_paws.mov","/gesture/raccoon_rose.jpg");
  if(r1!==null)check("offline: the raccoon clip still shows the rose",r1===true,r1);
+ await p.clickOn('[data-gesture]');for(let k=0;k<40&&!(await ev(p,`!!document.querySelector('.gs-tok[data-id="spaniel"] img')?.naturalWidth`));k++)await wait(100);
+ const dog=await ev(p,`(()=>{const i=document.querySelector('.gs-tok[data-id="spaniel"] img');return i&&{src:i.getAttribute('src'),w:i.naturalWidth,h:i.naturalHeight,seen:i.getBoundingClientRect().width>0}})()`);
+ check("offline: the spaniel still drifts in the background, its image shown",!!dog&&dog.src==="/gesture/spaniel.jpg"&&dog.w===1000&&dog.h===1000&&dog.seen,dog);
+ await p.shot((process.env.GS_SHOTS||SP)+"/offline-spaniel.png");
+ await p.clickOn('#tabs .tab[data-id]:not([data-gesture]):not([data-thought]):not([data-targets])');await wait(300);
  const r2=await clip(p,"cat_paws.mov","/gesture/cat.png");
  if(r2!==null)check("offline: the cat clip still shows the cat",r2===true,r2);
  const res=await resources(p);
