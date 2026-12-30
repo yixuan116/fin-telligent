@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS people (
 -- connection, is_signal and the signals table: migrations/0001-signals.sql.
 -- role, legacy_role, tag_label and companies: migrations/0002-company-main-line.sql.
 -- status and status_options: migrations/0003-status.sql.
+-- person_links: migrations/0004-links.sql.
 CREATE INDEX IF NOT EXISTS people_name_company ON people (lower(trim(full_name)), lower(trim(company)));
 
 CREATE TABLE IF NOT EXISTS posts (
@@ -113,3 +114,19 @@ CREATE TABLE IF NOT EXISTS person_emails (
   deleted_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS person_emails_person ON person_emails (person_id);
+
+-- A person's own links: any http or https address, any number per person,
+-- with or without a post (a post keeps its own in posts.link). created_by
+-- as in person_emails. Deletes are soft; deleted_by says who removed it, as
+-- an agent may not add back what was removed by hand.
+CREATE TABLE IF NOT EXISTS person_links (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  person_id  INTEGER NOT NULL REFERENCES people(id),
+  url        TEXT NOT NULL,
+  created_by TEXT NOT NULL DEFAULT 'manual' CHECK (created_by IN ('manual', 'agent')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  deleted_by TEXT CHECK (deleted_by IN ('manual', 'agent'))
+);
+CREATE INDEX IF NOT EXISTS person_links_person ON person_links (person_id);

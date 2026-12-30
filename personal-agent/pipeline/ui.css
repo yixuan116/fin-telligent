@@ -263,3 +263,18 @@ button.rtag::after{content:"";position:absolute;inset:-8px -6px}   /* room for a
 .pes .ptag{max-width:none;min-width:0;cursor:text}
 .pes .pxx{margin-left:0;width:18px;height:18px;font-size:13px}
 .pt tr.open .pem .pemg .pesl{grid-column:1;flex-wrap:wrap;row-gap:4px;overflow:visible}
+
+/* Links: in the open row each has its Edit and × at hand, and a post's link
+   says what the post is for; a closed row shows the first link alone. */
+.pt td.plk{cursor:default}
+.plka{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto}
+.plka .pxx{margin-left:0}
+.plke{position:relative;font-size:12.5px;line-height:22px;color:var(--soft)}
+.plke:hover{color:var(--ink)}
+.plkf{font-size:11.5px;color:var(--soft)}
+.plink .paddl{white-space:normal;text-align:left;overflow-wrap:anywhere}
+.pt tr:not(.open) :is(.plka,.plkf){display:none}
+.pt tr.open .plink{flex-wrap:wrap;row-gap:0}
+.pt tr.open .plink>.pev{flex:1 1 64px}
+.pt tr.open .plka .pxx{visibility:visible;position:relative}
+.plka button::after{content:"";position:absolute;inset:-5px -2px}   /* room for a finger */

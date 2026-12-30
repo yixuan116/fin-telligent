@@ -134,6 +134,12 @@ export async function launch(dir, { headless = true, size = "1280,900", extra = 
           if (!box) throw new Error("nothing matches " + selector);
           return page.click(box.x, box.y, opts);
         },
+        /** A finger's tap on the middle of whatever that selector finds. */
+        async tapOn(selector) {
+          const { x, y } = await page.at(selector);
+          await conn.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: Math.round(x), y: Math.round(y) }] }, sessionId);
+          await conn.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
+        },
         /** A key, as the keyboard sends it: down, char, up. */
         async key(key, { text, mods = 0, code } = {}) {
           const base = { modifiers: mods, key, code: code || key,
@@ -214,6 +220,9 @@ export async function launch(dir, { headless = true, size = "1280,900", extra = 
       try { await conn.send("Browser.close"); } catch {}
       conn.close();
       proc.kill("SIGKILL");
+      /* A helper of Chrome's can outlive it holding this pipe, which would
+         keep the test from ever ending. */
+      proc.stderr.destroy();
       await wait(200);
     },
     /** The profile and everything in it. */

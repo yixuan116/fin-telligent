@@ -88,7 +88,7 @@ cp $T/fixtures/*.sql $RUN/
 
 # The Thought reset the suites call between them, by this name.
 cp $T/reset-thought.sh $RUN/wipe-thought-local.sh
-reset_pipeline() { d1 a-y-pipeline --command "DELETE FROM status_options; DELETE FROM person_emails; DELETE FROM custom_values; DELETE FROM custom_columns; DELETE FROM posts; UPDATE people SET reports_to = NULL; DELETE FROM people; DELETE FROM sqlite_sequence;" }
+reset_pipeline() { d1 a-y-pipeline --command "DELETE FROM status_options; DELETE FROM person_emails; DELETE FROM person_links; DELETE FROM custom_values; DELETE FROM custom_columns; DELETE FROM posts; UPDATE people SET reports_to = NULL; DELETE FROM people; DELETE FROM sqlite_sequence;" }
 reset_states() { d1 personal-agent-db --command "DELETE FROM states" }
 load_state() { d1 personal-agent-db --file $RUN/state.sql }
 
@@ -137,6 +137,8 @@ run signal-test
 run roles-test
 # Work emails written through MCP: its own person, taken out again at the end.
 run email-mcp-test
+# A person's own links, on the page and through MCP: its own people, taken out again at the end.
+run links-test
 # Status per person: the page, a second session, MCP and the import; its own people, taken out again at the end.
 run status-test
 # Launch: the fixture state again.

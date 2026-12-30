@@ -21,7 +21,10 @@
  * again. Only what delete_item or delete_section removed can be restored.
  * Sweet Spot's signals are not items: add_signal and delete_signal write
  * them; nor are work emails, which add_email, update_email and delete_email
- * write through the page's own rules in pipeline/server/api.js. A person's
+ * write through the page's own rules in pipeline/server/api.js; nor are a
+ * person's own links, which update_link and delete_link write the same way,
+ * and which link on add_item, add_items and update_item only ever adds to. A
+ * post's link is a field of the post and stays apart from them. A person's
  * status is the one field set by the latest write: it goes through the
  * page's own setStatus, is never in by_hand and is never refused. A person's avatar is the photo the page shows: the same field and
  * the same place in R2 as one put in by hand.
@@ -37,7 +40,7 @@
 import { z } from "zod";
 import { Refused, check, day, webLink, words, secName } from "./common.js";
 import { readScene, saveScene } from "../../thought/server/api.js";
-import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail, setStatus, statusOptions, STATUS_PRESETS, STATUS_MAX } from "../../pipeline/server/api.js";
+import { roleIn, roleOut, roleOf, ROLES, liveSignals, companyList, SIGNAL_WEIGHT, addEmail, editEmail, deleteEmail, addLink, editLink, deleteLink, linkTwin, linkError, setStatus, statusOptions, STATUS_PRESETS, STATUS_MAX } from "../../pipeline/server/api.js";
 
 const PAGES = [
   { id: "targets", name: "🎯 Targets", type: "targets" },
@@ -50,6 +53,11 @@ const PAGE_CHARS = 60000;   // about what one get_canvas answer holds of a long 
 const line = (max) => z.string().transform((v) => v.replace(/\s+/g, " ").trim()).pipe(z.string().max(max));
 const lineNull = (max) => line(max).nullable().transform((v) => v || null);
 const linkNull = webLink.or(z.literal("")).nullable().transform((v) => v || null);
+/* A link of a person's own: added beside the others, so empty means nothing here. */
+const ownLink = z.string().nullable().transform((v) => String(v ?? "").trim()).superRefine((v, ctx) => {
+  const why = v ? linkError(v) : "cannot be empty on a person; delete_link removes one link";
+  if (why) ctx.addIssue({ code: "custom", message: why });
+});
 const name = line(200).pipe(words(200));
 const ref = z.number().int().positive().nullable();
 const CATEGORIES = ["R&D / Product", "GTM", "Ops / Supply Chain", "Corporate", "Accounting", "Non-finance"];   // as targets/server/api.js
@@ -76,7 +84,7 @@ const KINDS = {
       connection: z.enum(["1st", "follow", "none"]).nullable(), avatar: z.string().min(1).nullable(),
       reports_to: ref, reports_to_confidence: z.enum(["confirmed", "inferred"]),
       name_incomplete: z.boolean().transform(Number), found_via: lineNull(2000),
-      status: line(STATUS_MAX)
+      status: line(STATUS_MAX), link: ownLink
     }).partial()
   },
   post: {
@@ -89,7 +97,7 @@ const KINDS = {
     input: z.strictObject({ title: name, s: z.string() }).partial()
   }
 };
-const SPAN = 1e15, SIGNAL = 4e15, EMAIL = 3e15;
+const SPAN = 1e15, SIGNAL = 4e15, EMAIL = 3e15, LINK = 2e15;
 const idOut = (kind, rowId) => KINDS[kind].base + rowId;
 const locate = (itemId) => {
   const hit = Object.entries(KINDS).find(([, k]) => itemId > k.base && itemId < k.base + SPAN);
@@ -196,18 +204,20 @@ async function itemsOf(env, user, pageId, origin) {
   }
   if (pageId === "sweet-spot") {
     const db = env.PIPELINE_DB;
-    const [people, posts, emails, values] = (await db.batch([
+    const [people, posts, emails, links, values] = (await db.batch([
       db.prepare("SELECT * FROM people WHERE deleted_at IS NULL ORDER BY id"),
       db.prepare("SELECT * FROM posts WHERE deleted_at IS NULL ORDER BY id"),
       db.prepare("SELECT id, person_id, email, source, created_by FROM person_emails WHERE deleted_at IS NULL ORDER BY id"),
+      db.prepare("SELECT id, person_id, url, created_by FROM person_links WHERE deleted_at IS NULL ORDER BY id"),
       db.prepare("SELECT v.person_id, c.name, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL AND v.value <> '' ORDER BY c.position, c.id")
     ])).map((r) => r.results);
     const by = (rows) => { const m = new Map(); for (const r of rows) m.set(r.person_id, [...(m.get(r.person_id) || []), r]); return m; };
-    const q = by(posts), e = by(emails), v = by(values);
+    const q = by(posts), e = by(emails), l = by(links), v = by(values);
     return byCompany(people, posts).map((p) => ({ item: {
       ...withAvatar(itemOf("person", roleOut(p)), p, origin), s: companyId(p.company),
       ...(q.has(p.id) ? { posts: q.get(p.id).map((x) => { const { person_id, ...rest } = itemOf("post", x); return rest; }) } : {}),
       ...(e.has(p.id) ? { emails: e.get(p.id).map(emailOut) } : {}),
+      links: (l.get(p.id) || []).map(linkOut),
       ...(v.has(p.id) ? { columns: v.get(p.id).map((x) => ({ name: x.name, value: x.value })) } : {})
     } }));
   }
@@ -321,7 +331,7 @@ function twin(env, kind, v) {
 
 /** Check every record first, then insert them in one batch. */
 async function insertAll(env, user, kind, list, origin, where = () => "") {
-  const k = KINDS[kind], rows = [], seen = new Set(), images = new Map(), statuses = new Map();
+  const k = KINDS[kind], rows = [], seen = new Set(), images = new Map(), statuses = new Map(), links = new Map();
   for (const [i, raw] of list.entries()) {
     const at = where(i);
     let f;
@@ -334,7 +344,10 @@ async function insertAll(env, user, kind, list, origin, where = () => "") {
       rows.push({ user_id: user, topic_id: topic.id, title: f.title });
       continue;
     }
-    const { avatar, status, ...plain } = f, v = await resolveRefs(env, user, kind, plain);
+    const { avatar, status, ...plain } = f;
+    /* On a post link is a field of its own; on a person it is the first of their links. */
+    if (kind === "person" && plain.link !== undefined) { links.set(rows.length, plain.link); delete plain.link; }
+    const v = await resolveRefs(env, user, kind, plain);
     if (avatar != null) images.set(rows.length, avatarOf(avatar));
     if (status) statuses.set(rows.length, status);
     const key = k.needs.concat(kind === "person" ? ["company"] : []).map((x) => String(v[x] ?? "").toLowerCase()).join("\n");
@@ -350,20 +363,29 @@ async function insertAll(env, user, kind, list, origin, where = () => "") {
   const now = Date.now(), db = env[k.db];
   let made;
   try {
-    made = (await db.batch(rows.map((r) => {
+    /* A person's link goes in right behind them, in the same transaction. */
+    const out = await db.batch(rows.flatMap((r, i) => {
       const all = { ...r, created_at: now, updated_at: now }, cols = Object.keys(all);
-      return db.prepare(`INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks(cols.length)}) RETURNING *`).bind(...Object.values(all));
-    }))).map((r) => (kind === "person" ? roleOut(r.results[0]) : r.results[0]));
+      return [db.prepare(`INSERT INTO ${k.table} (${cols.join(", ")}) VALUES (${marks(cols.length)}) RETURNING *`).bind(...Object.values(all)),
+        ...(links.has(i) ? [db.prepare("INSERT INTO person_links (person_id, url, created_by, created_at, updated_at) VALUES (last_insert_rowid(), ?1, 'agent', ?2, ?2) RETURNING *").bind(links.get(i), now)] : [])];
+    }));
+    let at = 0;
+    made = rows.map((_, i) => {
+      const row = out[at++].results[0];
+      if (links.has(i)) links.set(i, out[at++].results[0]);
+      return kind === "person" ? roleOut(row) : row;
+    });
   } catch (e) {
     if (/UNIQUE/i.test(String(e && e.message))) throw new Refused("One of these is already there, so nothing was added.");
     throw e;
   }
   /* A sheet's drawing has its place in R2 named by its id, as the module does. */
   if (kind === "sheet") await db.batch(made.map((r) => db.prepare("UPDATE pages SET r2_key = ?1 WHERE id = ?2").bind(`thought/${user}/${r.id}.json`, r.id)));
-  await env.DB.batch(made.map((r) => logRow(env, user, now, "add", k.page, { item_id: idOut(kind, r.id), title: k.label(r) })));
+  await env.DB.batch(made.map((r) => logRow(env, user, now, "add", k.page, { item_id: idOut(kind, r.id), title: k.label(r) }))
+    .concat([...links].map(([i, l]) => logRow(env, user, now, "add", k.page, linkLog(made[i], l)))));
   /* A status given with a new person, as the page sets one. */
   for (const [i, st] of statuses) made[i] = (await setStatus(env, made[i].id, st)) || made[i];
-  return made.map((r) => withAvatar(itemOf(kind, r), r, origin));
+  return made.map((r, i) => ({ ...withAvatar(itemOf(kind, r), r, origin), ...(links.has(i) ? { links: [linkOut(links.get(i))] } : {}) }));
 }
 
 export async function addPageItem(env, user, { canvas_id, ...fields }, origin) {
@@ -448,8 +470,17 @@ async function changeFields(env, user, { kind, k, rowId, row }, f, origin) {
 }
 
 export async function updatePageItem(env, user, { item_id, ...fields }, origin) {
-  const hit = await needRow(env, user, item_id);
-  return answer("update", hit.k.page, { item: await changeRow(env, user, hit, check(hit.k.input, fields), origin) });
+  const hit = await needRow(env, user, item_id), f = check(hit.k.input, fields);
+  if (hit.kind !== "person" || f.link === undefined) return answer("update", hit.k.page, { item: await changeRow(env, user, hit, f, origin) });
+  /* A person's link is added beside the others, last: whatever could refuse
+     it, or any other field, is known before the first write. */
+  const { link, ...rest } = f, twinLink = await linkTwin(env, hit.rowId, link, "agent");
+  if (twinLink && twinLink.deleted_at) throw new Refused("link: that address was removed by hand, so it is not added again; nothing was changed");
+  const item = Object.keys(rest).length ? await changeRow(env, user, hit, rest, origin) : withAvatar(itemOf("person", hit.row), hit.row, origin);
+  const made = twinLink ? null : (await addLink(env, { person_id: hit.rowId, url: link }, "agent")).body.row;
+  if (made) await logRow(env, user, Date.now(), "add", hit.k.page, linkLog(hit.row, made)).run();
+  const { results } = await env.PIPELINE_DB.prepare("SELECT * FROM person_links WHERE person_id = ?1 AND deleted_at IS NULL ORDER BY id").bind(hit.rowId).all();
+  return answer("update", hit.k.page, { item: { ...item, links: results.map(linkOut) }, ...(made ? {} : { note: "That link is already there" }) });
 }
 
 export async function movePageItem(env, user, { item_id, to_section_id, after_item_id }) {
@@ -574,6 +605,39 @@ export async function deletePersonEmail(env, user, { email_id }) {
   await logged(env, user, Date.now(), "delete", "sweet-spot", { item_id: email_id, title: "Email: " + row.email, before: row }, async () =>
     !!(await deleteEmail(env, row.id, "agent")).body.ok);
   return answer("delete", "sweet-spot", { email: emailOut(row) });
+}
+
+/* ---- a person's own links: the page's own rules, from pipeline/server/api.js ---- */
+const linkOut = (x) => ({ id: LINK + x.id, url: x.url, by_hand: x.created_by === "manual" });
+const linkLog = (person, x) => ({ item_id: LINK + x.id, title: `Link: ${person.full_name} · ${x.url}` });
+async function linkRow(env, link_id) {
+  const row = link_id > LINK && link_id < LINK + SPAN
+    && await env.PIPELINE_DB.prepare("SELECT l.* FROM person_links l JOIN people p ON p.id = l.person_id WHERE l.id = ?1 AND l.deleted_at IS NULL AND p.deleted_at IS NULL").bind(link_id - LINK).first();
+  if (!row) throw new Refused("link_id: no link of a person with that id, from get_canvas; a post's link is changed with update_item");
+  if (row.created_by === "manual") throw new Refused("That link was added by hand, so it is kept as it is");
+  return row;
+}
+
+export async function updatePersonLink(env, user, args) {
+  const f = check(z.strictObject({ link_id: ref.unwrap(), url: z.string() }), args), row = await linkRow(env, f.link_id);
+  const url = f.url.trim(), why = url ? linkError(url) : "cannot be empty; delete_link removes it";
+  if (why) throw new Refused("url: " + why);
+  if (url === row.url) return answer("update", "sweet-spot", { link: linkOut(row) });
+  const twinLink = await linkTwin(env, row.person_id, url, "agent");
+  if (twinLink) throw new Refused(twinLink.deleted_at ? "url: that address was removed by hand, so it is not added again" : `url: the person already has that link (link_id ${LINK + twinLink.id})`);
+  let out;
+  await logged(env, user, Date.now(), "update", "sweet-spot", { item_id: f.link_id, title: "Link: " + row.url, before: row }, async () => {
+    out = (await editLink(env, row.id, { url }, "agent")).body.row;
+    return !!out;
+  });
+  return answer("update", "sweet-spot", { link: linkOut(out) });
+}
+
+export async function deletePersonLink(env, user, { link_id }) {
+  const row = await linkRow(env, link_id);
+  await logged(env, user, Date.now(), "delete", "sweet-spot", { item_id: link_id, title: "Link: " + row.url, before: row }, async () =>
+    !!(await deleteLink(env, row.id, "agent")).body.ok);
+  return answer("delete", "sweet-spot", { link: linkOut(row) });
 }
 
 /* ---- sections: topics, and the two pages whose sections are fixed ---- */

@@ -18,7 +18,7 @@ try{
  check("one row per person",await ev(p,`document.querySelectorAll('.pt tbody tr[data-row]').length===document.querySelectorAll('.pt td.pcn').length&&!document.querySelector('.pt td[rowspan]')`));
  check("recruiter: the title alone, a Recruiter tag beside it",await ev(p,`(()=>{const td=[...document.querySelectorAll('.pt td[data-pe$=":title"]')].find(td=>td.textContent==='Talent Partner');return !!td&&td.closest('tr').querySelector('.rtag').textContent==='Recruiter'&&![...document.querySelectorAll('.pt td')].some(td=>td.textContent.startsWith('Recruiter · '))})()`));
  check("link shows Job post",await ev(p,`[...document.querySelectorAll('.plink a')].some(a=>a.textContent==='Job post'&&a.target==='_blank'&&a.href.startsWith('https://example.com'))`));
- check("empty link muted",await ev(p,`[...document.querySelectorAll('.plink .pph')].some(s=>s.textContent==='+ Add link'&&getComputedStyle(s).visibility==='hidden')`));
+ check("empty link muted",await ev(p,`[...document.querySelectorAll('.plink .paddl')].some(s=>s.textContent==='+ Add link'&&getComputedStyle(s).visibility==='hidden')`));
  await p.shot(SP+"/shot-table.png");
  // filter
  await p.clickOn('[data-pp=filt][data-v=role]');await wait(200);await p.clickOn('[data-pf-k=role][value=recruiter]');await wait(200);
@@ -33,13 +33,13 @@ try{
  const jo=await ev(p,`fetch('/api/pipeline').then(r=>r.json()).then(d=>d.people.find(x=>x.full_name==='Jo Wu'))`);
  check("inline edit saved as manual",jo.title==="Chief Financial Officer"&&jo.field_sources.title==="manual",jo);
  // click elsewhere saves: edit hiring for of Jo Wu's post
- const hs=await ev(p,`[...document.querySelectorAll('.pt [data-pe$=":hiring_for"]')].find(t=>t.textContent==='Controller').dataset.pe`);
+ const hs=await ev(p,`[...document.querySelectorAll('.pt [data-pe$=":hiring_for"]')].find(t=>t.querySelector('.pev')?.textContent==='Controller').dataset.pe`);
  await p.clickOn(`[data-pe="${hs}"]`);await wait(150);await ev(p,`document.activeElement.value+=' (EMEA)';true`);await p.clickOn('h1');await wait(800);
  check("blur saves",await ev(p,`fetch('/api/pipeline').then(r=>r.json()).then(d=>d.posts.some(q=>q.hiring_for==='Controller (EMEA)'))`));
  // add link via cell
- const lk=await ev(p,`[...document.querySelectorAll('.plink[data-pe^="posts:"]')].find(t=>t.textContent.startsWith('+ Add link')&&t.getBoundingClientRect().height>0&&t.closest('td').querySelector('.pent')===t).dataset.pe`);
- await p.clickOn(`[data-pe="${lk}"]`);await wait(150);await ev(p,`document.activeElement.value='jobs.example.com/42';true`);await p.key("Enter");await wait(800);
- check("link added",await ev(p,`!!document.querySelector('[data-pe="${lk}"] a[href="https://jobs.example.com/42"]')`));
+ const lk=await ev(p,`(()=>{const e=document.querySelector('.plink[data-lk^="post:"] .paddl');return {row:e.closest('tr').dataset.row,key:e.closest('[data-lk]').dataset.lk}})()`);
+ await p.clickOn(`tr[data-row="${lk.row}"] td.pact`);await wait(400);await p.clickOn(`[data-lk="${lk.key}"] .paddl`);await wait(150);await ev(p,`document.activeElement.value='jobs.example.com/42';true`);await p.key("Enter");await wait(800);
+ check("link added",await ev(p,`!!document.querySelector('[data-lk="${lk.key}"] a[href="https://jobs.example.com/42"]')`));
  // add person
  await p.clickOn('[data-pp=add]');await wait(800);
  await ev(p,`document.activeElement.value='Pat Gray';true`);await p.key("Enter");await wait(800);
@@ -50,7 +50,7 @@ try{
  check("post from empty cell",await ev(p,`fetch('/api/pipeline').then(r=>r.json()).then(d=>d.posts.some(q=>q.hiring_for==='Treasury Analyst'))`));
  // delete post with confirm
  await ev(p,`window.__conf=0;window.confirm=()=>{__conf++;return true};true`);
- const dq=await ev(p,`(()=>{const e=[...document.querySelectorAll('[data-pe$=":hiring_for"]')].find(t=>t.textContent==='Treasury Analyst');return e.dataset.pe.split(':')[1]})()`);
+ const dq=await ev(p,`(()=>{const e=[...document.querySelectorAll('[data-pe$=":hiring_for"]')].find(t=>t.querySelector('.pev')?.textContent==='Treasury Analyst');return e.dataset.pe.split(':')[1]})()`);
  await p.clickOn(`[data-pp=delq][data-id="${dq}"]`);await wait(800);
  check("delete post (one confirm, soft)",await ev(p,`__conf===1&&!document.body.textContent.includes('Treasury Analyst')`));
  // org chart

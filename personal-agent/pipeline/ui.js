@@ -28,7 +28,7 @@ const VIEWS = { table: "Table", org: "Org chart", signal: "Signal network" };
 let admin = false, on = false, view = "table", pick = [], order = "newest", query = "";
 /* The header filters, ticked values per filter; none ticked or all ticked means everyone. */
 let filt = { role: [], type: [] };
-let P = { people: [], posts: [], columns: [], values: [], emails: [], signals: [], companies: [], status_options: [] }, panel = null;
+let P = { people: [], posts: [], columns: [], values: [], emails: [], links: [], signals: [], companies: [], status_options: [] }, panel = null;
 /* The one table row shown in full (all emails, all posts), or null. */
 let openRow = null;
 /* Column widths set by dragging a header edge, per device: {key: px}. */
@@ -212,6 +212,18 @@ const photoSrc = (k) => !k ? "" : /^(https:\/\/|data:image\/)/.test(k) ? k : "/a
 const avatar = (p, cls) => { const s = photoSrc(p.photo); return `<span class="pav ${cls || ""}">${s ? `<img src="${esc(s)}" alt="" loading="lazy">` : esc(initials(p.full_name))}</span>`; };
 const fmtDate = (d) => { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || "")) return ""; const [y, m, dd] = d.split("-").map(Number); return `${MONTHS[m - 1]} ${dd}${y !== THIS_YEAR ? ", " + y : ""}`; };
 const safeUrl = (u) => { u = String(u || "").trim(); if (!u) return ""; if (!/^[a-z][a-z0-9+.-]*:/i.test(u)) u = "https://" + u; return /^https?:\/\//i.test(u) ? u : ""; };
+/* A person's own links, oldest first. The words shown come from the address:
+   LinkedIn for a profile there, else its host. */
+const linksOf = (id) => (P.links || []).filter((l) => l.person_id === id).sort((a, b) => a.id - b.id);
+function linkName(u) {
+  try {
+    const x = new URL(u), host = x.host.replace(/^www\./, "");
+    return /(^|\.)linkedin\.com$/.test(host) && x.pathname.startsWith("/in/") ? "LinkedIn" : host;
+  } catch (e) { return u; }
+}
+/* An address typed without http gets https:// in front; what does not look
+   like an address goes as typed, and the server says why it is refused. */
+const withHttp = (v) => !/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(v) && /^[^\s/?#@]+\.[^\s/?#@]+(?=[/?#]|$)/.test(v) ? "https://" + v : v;
 /* The tags' colours, from the A&Y palette: the roles, and a headhunter company. */
 const TAG_COLORS = { finance: "#7CB8FF", recruiter: "#FFC94D", business: "#FF9F94", agency: "#B79CFF" };
 const ROLE = { finance: "Finance", recruiter: "Recruiter", business: "Business" };
@@ -440,16 +452,23 @@ function table() {
     const src = (e) => `<span class="pes" data-em="${e.id}"><span class="ptag">${e.source ? esc(e.source) : "—"}</span><button class="pxx" data-pp="delem" data-id="${e.id}" aria-label="Remove this source" title="Remove">×</button></span>`;
     const line = (g, i) => g.length === 1 ? em(g[0], i) : `<div class="pent pemg" data-em="${g[0].id}">${val(esc(g[0].email))}<span class="pesl">${g.map(src).join("")}</span>${i === 0 ? more(gs.length) : ""}</div>`;
     const email = `<td class="pem" data-stack="email">${gs.length ? line(gs[0], 0) : '<div class="pent pnone"></div>'}<div class="pmore"><div>${gs.slice(1).map((g) => line(g, 1)).join("")}<div class="pent"><button class="paddl" data-pp="addem" data-id="${p.id}">+ Add email</button></div></div></div></td>`;
-    /* Posts, newest first, spread over three cells whose entries line up. */
+    /* Posts, newest first, spread over two cells whose entries line up. */
     const cell = (cls, f, render) => {
       const ent = (q, i) => `<div class="pent${cls}" data-i="${i}" data-pe="posts:${q.id}:${f}">${render(q, i)}</div>`;
       const first = ps.length ? ent(ps[0], 0) : `<div class="pent${cls}" data-i="0" data-pe="newpost:${p.id}:${f}">${render(null, 0)}</div>`;
       return `<td data-stack="post">${first}<div class="pmore"><div>${ps.slice(1).map((q, i) => ent(q, i + 1)).join("")}</div></div></td>`;
     };
-    const hiring = cell("", "hiring_for", (q, i) => q ? val(esc(q.hiring_for)) + (i === 0 ? more(ps.length) : "") : "");
+    const hiring = cell("", "hiring_for", (q, i) => q ? val(esc(q.hiring_for)) + (i === 0 ? more(ps.length) : "") + `<button class="pxx" data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button>` : "");
     const date = cell(" pdt", "post_date", (q) => q ? val(esc(fmtDate(q.post_date))) : "");
-    const link = cell(" plink", "link", (q) => (q && safeUrl(q.link) ? val(`<a href="${esc(safeUrl(q.link))}" target="_blank" rel="noopener">Job post</a>`) : '<span class="pph">+ Add link</span>')
-      + (q ? `<button class="pxx" data-pp="delq" data-id="${q.id}" aria-label="Delete post" title="Delete post">×</button>` : ""));
+    /* Links: the person's own, oldest first, then their posts', newest post
+       first. The open row adds Edit and × to each, and what a post is for. */
+    const forTag = (q) => (q.hiring_for ? ` <span class="plkf">${esc(q.hiring_for)}</span>` : "");
+    const all = [...linksOf(p.id).map((l) => ["own", l.id, l.url, linkName(l.url), ""]),
+      ...ps.filter((q) => safeUrl(q.link)).map((q) => ["post", q.id, safeUrl(q.link), "Job post", forTag(q)])];
+    const lk = ([kind, id, url, text, tag], i) => `<div class="pent plink" data-lk="${kind}:${id}">${val(`<a href="${esc(url)}" title="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>${tag}`)}${i === 0 ? more(all.length) : ""}<span class="plka"><button class="plke" data-pp="edlk" data-k="${kind}" data-id="${id}">Edit</button><button class="pxx" data-pp="dellk" data-k="${kind}" data-id="${id}" aria-label="Remove link" title="Remove">×</button></span></div>`;
+    const addOwn = `<div class="pent plink" data-lk="new"><button class="paddl" data-pp="addlk" data-id="${p.id}">+ Add link</button></div>`;
+    const addPosts = ps.filter((q) => !safeUrl(q.link)).map((q) => `<div class="pent plink" data-lk="post:${q.id}"><button class="paddl" data-pp="edlk" data-k="post" data-id="${q.id}">+ Job post link${forTag(q)}</button></div>`).join("");
+    const link = `<td class="plk" data-stack="link">${all.length ? lk(all[0], 0) : addOwn}<div class="pmore"><div>${all.slice(1).map((x) => lk(x, 1)).join("")}${all.length ? addOwn : ""}${addPosts}</div></div></td>`;
     /* Columns added by hand hold one value per person. */
     const mine = cols.map((c) => `<td data-pe="cv:${p.id}:${c.id}">${val(esc(valOf(c.id, p.id)))}</td>`).join("");
     const act = `<td class="pact"><button data-pp="addpost" data-id="${p.id}">+ Post</button><button data-pp="delp" data-id="${p.id}">Delete</button></td>`;
@@ -476,7 +495,7 @@ function table() {
    takes whatever room is left until it is given a width of its own. */
 const narrow = window.matchMedia("(max-width:760px)");
 const MIN_W = 80;
-const DEFAULT_W = { name: 210, status: 120, found: 130, title: 190, role: 96, company: 140, email: 220, hiring: 0, date: 92, link: 124, conn: 104, act: 112 };
+const DEFAULT_W = { name: 210, status: 120, found: 130, title: 190, role: 96, company: 140, email: 220, hiring: 0, date: 92, link: 180, conn: 104, act: 112 };
 const widthOf = (k) => colw[k] || (k in DEFAULT_W ? DEFAULT_W[k] : 160);
 function applyWidths() {
   const t = main.querySelector(".pt"); if (!t) return;
@@ -512,7 +531,7 @@ function setOpen(pid) {
   const tr = openTr();
   if (tr) { tr.classList.add("open"); align(tr); }
 }
-/* A post's entries in Hiring for, Date and Link share a height, so they stay level when text wraps. */
+/* A post's entries in Hiring for and Date share a height, so they stay level when text wraps. */
 function align(tr) {
   const g = new Map();
   tr.querySelectorAll("td[data-stack=post] .pent[data-i]").forEach((e) => { e.style.minHeight = ""; const k = e.dataset.i; if (!g.has(k)) g.set(k, []); g.get(k).push(e); });
@@ -631,6 +650,55 @@ async function delEmail(id) {
   if (!confirm(`Remove ${e.email || "this email"}${e.source ? ` (${e.source})` : ""}?`)) return;
   try { await api("DELETE", `/emails/${id}`, { by: "manual" }); } catch (err) { note(err.message); return; }
   P.emails = P.emails.filter((x) => x.id !== id);
+  drawView();
+}
+
+/* ---- links: a person's own (own), and a post's (post) ----
+   A line in the Link cell becomes a box; key is own:<id>, post:<id>, or new
+   for one more of the person's own. A post's link is a field of the post. */
+function linkEdit(pid, key) {
+  const host = main.querySelector(`tr[data-row="${pid}"] [data-lk="${key}"]`); if (!host || host.querySelector("input")) return;
+  const [kind, id] = [key.split(":")[0], +key.split(":")[1]];
+  const q = kind === "post" ? P.posts.find((x) => x.id === id) : null, l = kind === "own" ? (P.links || []).find((x) => x.id === id) : null;
+  if (kind !== "new" && !q && !l) return;
+  const cur = q ? q.link || "" : l ? l.url : "";
+  const inp = document.createElement("input");
+  inp.className = "pin"; inp.value = cur; inp.spellcheck = false; inp.autocomplete = "off"; inp.setAttribute("aria-label", "Link");
+  host.replaceChildren(inp);
+  inp.focus(); inp.setSelectionRange(cur.length, cur.length);
+  let done = false;
+  const finish = async (keep, entered) => {
+    if (done) return; done = true;
+    const typed = inp.value.trim();
+    if (q) { if (!keep || typed === cur) drawView(); else set("posts", id, { link: typed }); return; }
+    /* Emptied is no change: × removes a link. */
+    const url = withHttp(typed);
+    if (!keep || !typed || url === cur) { drawView(); return; }
+    try {
+      const r = l ? await api("PATCH", `/links/${id}`, { url, by: "manual" }) : await api("POST", "/links", { person_id: pid, url, by: "manual" });
+      if (r.row) P.links = [...(P.links || []).filter((x) => x.id !== r.row.id), r.row];
+    } catch (err) {
+      note(err.message);
+      /* Refused on Enter: what was typed stays in the box, the reason beside it. */
+      if (entered && inp.isConnected) { done = false; inp.setCustomValidity(err.message); inp.reportValidity(); return; }
+      drawView(); await load(true); return;
+    }
+    drawView();
+  };
+  inp.addEventListener("input", () => inp.setCustomValidity(""));
+  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); finish(true, true); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } });
+  inp.addEventListener("blur", () => finish(true));
+}
+async function delLink(kind, id) {
+  if (kind === "post") {
+    const q = P.posts.find((x) => x.id === id);
+    if (q && confirm(`Remove the job post link${q.hiring_for ? " for " + q.hiring_for : ""}?`)) set("posts", id, { link: "" });
+    return;
+  }
+  const l = (P.links || []).find((x) => x.id === id);
+  if (!l || !confirm(`Remove ${l.url}?`)) return;
+  try { await api("DELETE", `/links/${id}`, { by: "manual" }); } catch (err) { note(err.message); return; }
+  P.links = P.links.filter((x) => x.id !== id);
   drawView();
 }
 
@@ -920,6 +988,9 @@ main.addEventListener("click", (ev) => {
     else if (a === "addpost") { if (view === "table") setOpen(id); addPost(id, {}, view === "table"); }
     else if (a === "addem") emailEdit(id, null);
     else if (a === "delem") delEmail(id);
+    else if (a === "addlk") { setOpen(id); linkEdit(id, "new"); }
+    else if (a === "edlk") linkEdit(+b.closest("tr").dataset.row, `${b.dataset.k}:${id}`);
+    else if (a === "dellk") delLink(b.dataset.k, id);
     else if (a === "delp") del("people", id);
     else if (a === "delq") del("posts", id);
     else if (a === "open") openPanel(id, b.dataset.focus);
@@ -929,13 +1000,14 @@ main.addEventListener("click", (ev) => {
     else if (a === "colname") { const col = P.columns.find((c) => c.id === id); if (col) headEdit(b.closest("th"), col); }
     return;
   }
-  /* In a closed row, a click on emails, posts or the row's end opens it;
+  /* In a closed row, a click on emails, posts, links or the row's end opens it;
      where there is nothing hidden it goes straight on to editing. */
   const tr = t.closest("tr[data-row]"), td = t.closest("td");
   if (tr && td && (td.dataset.stack || td.classList.contains("pact")) && !tr.classList.contains("open")) {
     setOpen(+tr.dataset.row);
     if (td.querySelector(".pn, .pes") || td.classList.contains("pact")) return;
     if (td.classList.contains("pem")) { const f = td.querySelector("[data-em]"); emailEdit(+tr.dataset.row, f ? +f.dataset.em : null); return; }
+    if (td.classList.contains("plk")) { if (!td.querySelector("a")) linkEdit(+tr.dataset.row, "new"); return; }
     const f = td.querySelector("[data-pe]"); if (f) editCell(f.dataset.pe, f);
     return;
   }

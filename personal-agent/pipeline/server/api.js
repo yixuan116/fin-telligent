@@ -297,7 +297,8 @@ async function list(env) {
     db(env).prepare("SELECT v.column_id, v.person_id, v.value FROM custom_values v JOIN custom_columns c ON c.id = v.column_id WHERE c.deleted_at IS NULL")
   ]);
   const emails = await db(env).prepare("SELECT e.id, e.person_id, e.email, e.source, e.created_by, e.created_at FROM person_emails e JOIN people p ON p.id = e.person_id WHERE e.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY e.id").all();
-  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, signals: await liveSignals(env), companies: await companyList(env), status_options: await statusOptions(env) };
+  const links = await db(env).prepare("SELECT l.id, l.person_id, l.url, l.created_by, l.created_at FROM person_links l JOIN people p ON p.id = l.person_id WHERE l.deleted_at IS NULL AND p.deleted_at IS NULL ORDER BY l.id").all();
+  return { people: people.results.map(shape), posts: posts.results.map(shape), columns: cols.results, values: vals.results, emails: emails.results, links: links.results, signals: await liveSignals(env), companies: await companyList(env), status_options: await statusOptions(env) };
 }
 /** Companies with facts of their own: {key, name, is_agency}. */
 export async function companyList(env) {
@@ -353,6 +354,61 @@ export async function deleteEmail(env, id, by) {
   if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
   const now = Date.now();
   await db(env).prepare("UPDATE person_emails SET deleted_at = ?1, updated_at = ?1 WHERE id = ?2").bind(now, id).run();
+  return { status: 200, body: { ok: true } };
+}
+
+/* ---- a person's own links: any number, any http or https address ----
+   As work emails, with three differences: the address is checked, the same
+   one twice is kept once, and deleted_by tells an address removed by hand,
+   which an agent never adds back, from one an agent removed itself. A
+   post's link is the post's own (posts.link) and is never looked at here. */
+const LINK_COLS = "id, person_id, url, created_by, created_at";
+/** Why this cannot be a link, or "" when it can. */
+export function linkError(v) {
+  const s = free(v);
+  try { if (!/\s/.test(s) && /^https?:\/\//i.test(s) && new URL(s).hostname) return ""; } catch {}
+  return "must be one http or https address";
+}
+const goodLink = (v) => { const why = linkError(v); if (why) throw new Bad("A link " + why); return free(v); };
+/** The person's link with exactly this address; for an agent, also one
+    removed by hand (deleted_at is set). Null when there is none. */
+export const linkTwin = (env, pid, url, by) => db(env)
+  .prepare(`SELECT * FROM person_links WHERE person_id = ?1 AND url = ?2 AND (deleted_at IS NULL${by === "manual" ? "" : " OR deleted_by = 'manual'"}) ORDER BY deleted_at IS NULL DESC, id LIMIT 1`)
+  .bind(pid, free(url)).first();
+export async function addLink(env, body, by) {
+  const pid = Number(body.person_id);
+  const person = Number.isInteger(pid) && await getRow(env, "people", pid);
+  if (!person || person.deleted_at) throw new Bad("person_id must name a person");
+  const url = goodLink(body.url), hit = await linkTwin(env, pid, url, by);
+  if (hit && hit.deleted_at) return { status: 200, body: { skipped: "deleted", id: hit.id } };
+  if (hit) {
+    /* Typed by hand too, it is the user's from then on. */
+    const own = by === "manual" && hit.created_by !== "manual" ? (await editLink(env, hit.id, {}, by)).body : {};
+    return { status: 200, body: { ...own, skipped: "exists", id: hit.id } };
+  }
+  const row = await db(env)
+    .prepare(`INSERT INTO person_links (person_id, url, created_by, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4) RETURNING ${LINK_COLS}`)
+    .bind(pid, url, by, Date.now()).first();
+  return { status: 201, body: { row, created: true } };
+}
+export async function editLink(env, id, body, by) {
+  const row = await db(env).prepare("SELECT * FROM person_links WHERE id = ?1").bind(id).first();
+  if (!row || row.deleted_at) return { status: 404, body: { error: "not found" } };
+  if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
+  const url = "url" in body ? goodLink(body.url) : row.url;
+  const hit = url === row.url ? null : await linkTwin(env, row.person_id, url, by);
+  if (hit) throw new Bad(hit.deleted_at ? "That link was removed by hand, so it is not added again" : "That link is already there");
+  const out = await db(env)
+    .prepare(`UPDATE person_links SET url = ?1, created_by = ?2, updated_at = ?3 WHERE id = ?4 AND deleted_at IS NULL RETURNING ${LINK_COLS}`)
+    .bind(url, by === "manual" ? "manual" : row.created_by, Date.now(), id).first();
+  return out ? { status: 200, body: { row: out } } : { status: 404, body: { error: "not found" } };
+}
+export async function deleteLink(env, id, by) {
+  const row = await db(env).prepare("SELECT * FROM person_links WHERE id = ?1").bind(id).first();
+  if (!row) return { status: 404, body: { error: "not found" } };
+  if (row.deleted_at) return { status: 200, body: { ok: true, already: true } };
+  if (by !== "manual" && row.created_by === "manual") return { status: 200, body: { kept: true, id } };
+  await db(env).prepare("UPDATE person_links SET deleted_at = ?1, updated_at = ?1, deleted_by = ?2 WHERE id = ?3 AND deleted_at IS NULL").bind(Date.now(), by, id).run();
   return { status: 200, body: { ok: true } };
 }
 
@@ -478,19 +534,20 @@ export async function isAdmin(request, env) {
 /* ---- daily backup, its own file: pipeline/daily/YYYY-MM-DD.json ---- */
 const KEEP_DAYS = 365;
 export async function backupPipeline(env) {
-  const [people, posts, columns, values, emails, signals, companies, statuses] = await db(env).batch([
+  const [people, posts, columns, values, emails, links, signals, companies, statuses] = await db(env).batch([
     db(env).prepare("SELECT * FROM people ORDER BY id"),
     db(env).prepare("SELECT * FROM posts ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_columns ORDER BY id"),
     db(env).prepare("SELECT * FROM custom_values ORDER BY column_id, person_id"),
     db(env).prepare("SELECT * FROM person_emails ORDER BY id"),
+    db(env).prepare("SELECT * FROM person_links ORDER BY id"),
     db(env).prepare("SELECT * FROM signals ORDER BY id"),
     db(env).prepare("SELECT * FROM companies ORDER BY key"),
     db(env).prepare("SELECT * FROM status_options ORDER BY id")
   ]);
   const day = new Date().toISOString().slice(0, 10);
   const key = `pipeline/daily/${day}.json`;
-  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, signals: signals.results, companies: companies.results, status_options: statuses.results }), {
+  await env.BACKUPS.put(key, JSON.stringify({ takenAt: new Date().toISOString(), people: people.results, posts: posts.results, custom_columns: columns.results, custom_values: values.results, person_emails: emails.results, person_links: links.results, signals: signals.results, companies: companies.results, status_options: statuses.results }), {
     httpMetadata: { contentType: "application/json" }
   });
   const cutoff = new Date(Date.now() - KEEP_DAYS * 86400000).toISOString().slice(0, 10);
@@ -501,7 +558,7 @@ export async function backupPipeline(env) {
     if (old.length) await env.BACKUPS.delete(old);
     cursor = list.truncated ? list.cursor : undefined;
   } while (cursor);
-  return { key, people: people.results.length, posts: posts.results.length, emails: emails.results.length, status_options: statuses.results.length };
+  return { key, people: people.results.length, posts: posts.results.length, emails: emails.results.length, links: links.results.length, status_options: statuses.results.length };
 }
 
 /** /api/pipeline... : to anyone but an admin session it does not exist. */
@@ -537,6 +594,15 @@ export async function pipeline(request, env, url) {
       if (parts.length === 1 && m === "POST") r = await addEmail(env, body, by);
       else if (parts.length === 2 && Number.isInteger(id) && m === "PATCH") r = await editEmail(env, id, body, by);
       else if (parts.length === 2 && Number.isInteger(id) && m === "DELETE") r = await deleteEmail(env, id, by);
+      else return json({ error: "not found" }, 404);
+      return json(r.body, r.status);
+    }
+    if (parts[0] === "links") {
+      const id = Number(parts[1]);
+      let r;
+      if (parts.length === 1 && m === "POST") r = await addLink(env, body, by);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "PATCH") r = await editLink(env, id, body, by);
+      else if (parts.length === 2 && Number.isInteger(id) && m === "DELETE") r = await deleteLink(env, id, by);
       else return json({ error: "not found" }, 404);
       return json(r.body, r.status);
     }
