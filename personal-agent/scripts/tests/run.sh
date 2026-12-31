@@ -108,7 +108,7 @@ wanted() { (( ${#only} == 0 || ${only[(Ie)$1]} )) }
 run() {
   wanted $1 || return 0
   local out ok bad
-  out=$(cd $T && perl -e 'alarm 600; exec @ARGV' node $1.mjs 2>&1)
+  out=$(cd $T && perl -e 'alarm 900; exec @ARGV' node $1.mjs 2>&1)
   print -r -- "$out" | grep -v "^PASS" | grep -v "^[0-9]* passed, [0-9]* failed$" | sed "s/^/  [$1] /" | cut -c1-400
   ok=$(print -r -- "$out" | grep -c "^PASS"); bad=$(print -r -- "$out" | grep -c "^FAIL")
   print -r -- "$out" | grep -q "^[0-9]* passed, [0-9]* failed$" || { bad=$((bad+1)); print "  [$1] did not finish"; }

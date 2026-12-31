@@ -62,6 +62,10 @@
    - reduced motion shows the greeting and no canvas
    - after one online visit the app opens offline with the effect, and
      opens even when the effect's file cannot load
+   - the countdown to 2027 (countdown-2027/): by itself with the page open,
+     joined halfway, nothing after midnight, the star in January 2027 only,
+     a tap, a click and Escape, typing through it, five scenes, ?fx=countdown,
+     reduced motion, offline, its files missing; run first, on its own
 
    Screenshots go to HOLIDAY_SHOTS when it is set (to be kept), else .run/. */
 import { launch } from "../cdp.mjs";
@@ -142,7 +146,267 @@ const zoneLit=p=>ev(p,`(async()=>{const out=[];for(let i=0;i<6;i++){await new Pr
 const near=(a,b,d=2)=>!!a&&!!b&&Math.abs(a.x-b.x)<=d&&Math.abs(a.y-b.y)<=d;
 const overlap=(a,b)=>a&&b&&a.left<b.right-0.5&&b.left<a.right-0.5&&a.top<b.bottom-0.5&&b.top<a.bottom-0.5;
 
+/* ---- the countdown to 2027 (holiday/countdown-2027/) ----
+   Independent parts, each its own browser, four at a time. Every moment is read in the page:
+   a sampler notes, at each frame, what is on screen against the clock.
+   HOLIDAY_PART=countdown runs these alone; HOLIDAY_ONLY names some of them;
+   HOLIDAY_PART=looks runs everything else. */
+const NIGHT=".cd-canvas",STAR27='#canvas [data-day="2027-01-01"] .cd-star';
+const cd=p=>ev(p,`(()=>{const s=window.paCountdown?paCountdown.state():null,c=document.querySelectorAll('${NIGHT}');return {...(s||{}),loaded:!!s,dom:c.length,vis:c.length?getComputedStyle(c[0]).visibility:null,held:document.documentElement.hasAttribute('data-hfx-held')}})()`);
+const nCd=p=>ev(p,`document.querySelectorAll('.cd-star').length`);
+const sample=p=>ev(p,`(()=>{window.__cs=[];const M=+new Date(2027,0,1);clearInterval(window.__csT);const f=()=>{const s=window.paCountdown&&paCountdown.state(),n=document.querySelector('${NIGHT}'),fx=document.querySelector('.hfx-canvas'),g=document.querySelector('.hfx-greet');
+ __cs.push({c:(Date.now()-M)/1000,t:s?s.t:null,live:!!s&&s.live,shown:s&&s.live?s.shown:null,made:s?s.made:0,night:!!n&&getComputedStyle(n).visibility==='visible',mk:${MK_JS},run:paHoliday.state().running,fr:paHoliday.state().frames,fxv:fx?getComputedStyle(fx).visibility:null,gv:g?getComputedStyle(g).visibility:null})};window.__csT=setInterval(f,30);return true})()`);
+const samples=p=>ev(p,`(clearInterval(window.__csT),window.__cs)`);
+const until=async(p,f,ms=30000)=>{let s;for(const end=Date.now()+ms;Date.now()<end;){s=await cd(p);if(f(s))return s;await wait(40)}return s};
+const untilT=(p,t)=>until(p,s=>s.live&&s.t>=t);
+const over=(p,ms)=>until(p,s=>!s.dom&&!s.busy,ms);
+/* When each scene came on, on the countdown's own clock. */
+const runsOf=a=>{const o=[];for(const x of a)if(x.shown&&(!o.length||o.at(-1).s!==x.shown))o.push({s:x.shown,at:x.t});return o};
+const midOf=(p,sel)=>ev(p,`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,l:r.left,t:r.top}})()`);
+const tapStar=async p=>{await ev(p,`document.querySelector('${STAR27}').scrollIntoView({block:'nearest'});true`);const m=await midOf(p,STAR27);await p.click(m.x,m.y)};
+const fresh=async(p,q="")=>{await p.goto(`${B}/${q}`);await wait(700);await setup(p)};
+const dayHead=p=>ev(p,`document.querySelector('#agenda .sub')?.textContent||''`);
+
+async function countdownClock(){
+ const prof=SP+"/chrome-prof-cd-a";rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900"});
+ try{
+  const p=await b.page("about:blank");
+  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);await setup(p);await click(p,CAL);await wait(300);await view(p,"month");
+
+  /* By itself, the page already open. */
+  await fresh(p);await fake(p,"2026-12-31T12:00:00");await reopen(p);
+  check("countdown: an ordinary Dec 31, noon: nothing loaded, nothing painted",(await cd(p)).loaded===false&&(await cd(p)).dom===0);
+  await fake(p,"2026-12-31T23:54:40");await wait(1500);
+  check("countdown: 23:54:40: still nothing loaded",(await cd(p)).loaded===false);
+  await fake(p,"2026-12-31T23:59:40");
+  let s=await until(p,s=>s.made===2,7000);
+  check("countdown: before 23:59:49 the scenes are painted ahead, nothing on screen yet",s.made===2&&!s.live&&s.vis==="hidden"&&s.serif&&!s.held,s);
+  await sample(p);
+  s=await untilT(p,-10.5);
+  const geo=await ev(p,`(()=>{const R=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].map(Math.round)};const c=R(document.querySelector('${NIGHT}')),a=R(document.querySelector('#canvas')),t=R(document.querySelector('header.top')),d=R(document.querySelector('#dock'));
+   const at=(x,y)=>{const e=document.elementFromPoint(x,y);return !!e&&e.matches('${NIGHT}')};return {c,a,t,d,mid:at((a[0]+a[2])/2,(a[1]+a[3])/2),tab:at(200,(t[1]+t[3])/2),dock:at((d[0]+d[2])/2,(d[1]+d[3])/2),n:document.querySelectorAll('${NIGHT}').length}})()`);
+  check("countdown: one canvas, exactly the Calendar area, never the tab bar or the dock",geo.n===1&&JSON.stringify(geo.c)===JSON.stringify(geo.a)&&geo.mid&&!geo.tab&&!geo.dock,geo);
+  await over(p,30000);await wait(500);
+  const a=await samples(p),live=a.filter(x=>x.live),runs=runsOf(a);
+  check("countdown: it starts by itself at 23:59:49, the page already open",live.length>50&&live[0].c>=-11.01&&live[0].c<=-10.7,live[0]);
+  check("countdown: its clock is the device's, throughout",live.every(x=>Math.abs(x.t-x.c)<0.05));
+  check("countdown: Home, then 2027 from midnight itself",runs.length===2&&runs[0].s==="Home"&&runs[1].s==="2027"&&runs[1].at>=0&&runs[1].at<0.15,runs);
+  check("countdown: over 11 s after midnight (10 s, then the fade)",Math.abs(live.at(-1).c-11)<0.25,live.at(-1));
+  const turn=a.find(x=>x.mk==="2027-01");
+  check("countdown: December turns to January 2027 about 3 s after midnight, behind the night",!!turn&&turn.c>=3&&turn.c<3.4&&turn.night&&a.filter(x=>x.c<3).every(x=>x.mk==="2026-12"),turn);
+  const on=live.slice(3);
+  check("countdown: the New Year effect is paused and hidden while it plays",on.every(x=>!x.run&&x.fr===on[0].fr&&x.fxv!=="visible"&&x.gv!=="visible"),on.find(x=>x.run||x.fxv==="visible"||x.gv==="visible"));
+  {const q=await st(p),c=await cd(p);
+   check("countdown: afterwards the New Year effect is back, running, its greeting too",q.effect==="newyear"&&q.running&&q.dom===1&&q.greeting==="Happy New Year 2027"&&await ev(p,`getComputedStyle(document.querySelector('.hfx-canvas')).visibility==='visible'&&getComputedStyle(document.querySelector('.hfx-greet')).visibility==='visible'`),q);
+   check("countdown: at the end January 2027 is on screen with its star, the canvas gone, the bitmaps released",await shownMk(p)==="2027-01"&&await nCd(p)===1&&c.dom===0&&c.made===0&&!c.held,c);}
+  await fake(p,"2026-12-31T23:59:45");await reopen(p);await wait(6000);
+  check("countdown: once per page load: the clock there again, it does not play again",(await cd(p)).dom===0,await cd(p));
+
+  /* Opened halfway. */
+  await fresh(p);await click(p,OTHERS[0][1]);await wait(200);await fake(p,"2026-12-31T23:59:54");await wait(300);
+  check("countdown: on another tab nothing plays",(await cd(p)).dom===0);
+  await click(p,CAL);s=await until(p,s=>s.live&&s.frames>2,4000);
+  check("countdown: Calendar opened halfway joins in the middle, at the clock's moment",s.live&&s.t>-6&&s.t<-2&&s.shown==="Home",s);
+  /* Hidden for a moment, then back. */
+  await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));true`);await wait(150);
+  const f0=(await cd(p)).frames;await wait(700);const f1=(await cd(p)).frames;
+  await untilT(p,0.5);await ev(p,`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));true`);await wait(300);s=await cd(p);
+  check("countdown: a hidden page draws nothing; back, it is at the right moment (2027)",f0===f1&&s.live&&s.frames>f1&&s.shown==="2027"&&s.t>0.5,{f0,f1,s});
+  await click(p,OTHERS[0][1]);await wait(200);s=await cd(p);
+  check("countdown: leaving Calendar stops it and removes the canvas",s.dom===0&&!s.busy&&!s.held&&s.made===0,s);
+
+  /* Opened after midnight. */
+  await fresh(p);await click(p,OTHERS[0][1]);await fake(p,"2027-01-01T00:00:30");await toToday(p);await wait(2500);s=await cd(p);
+  check("countdown: opened at 00:00:30 nothing plays, the star is there",s.dom===0&&!s.loaded&&await shownMk(p)==="2027-01"&&await nCd(p)===1,s);
+  await fresh(p);await click(p,OTHERS[0][1]);await fake(p,"2027-01-01T00:00:03");await click(p,CAL);await wait(2500);
+  check("countdown: opened 3 s after midnight: nothing plays either",(await cd(p)).dom===0,await cd(p));
+
+  const errs=await ev(p,`window.__errs||[]`);check("countdown, by the clock: no page errors on the way",!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL","countdown, by the clock, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+async function countdownScenes(){
+ const prof=SP+"/chrome-prof-cd-s";rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900"});
+ try{
+  const p=await b.page("about:blank");let s;
+  await p.goto(`${B}/join?t=ADMINTOKEN`);await wait(1500);await setup(p);await click(p,CAL);await wait(300);await view(p,"month");
+  /* A field being typed in, all the way through. */
+  await fresh(p);await fake(p,"2026-12-31T12:00:00");await reopen(p);
+  /* The other parts save to the same account: a save that meets theirs makes
+     the app redraw the form (push, then adopt), so this page is kept from
+     the server while it types. */
+  await ev(p,`(()=>{const f=window.fetch;window.fetch=(u,...a)=>String(u).startsWith('/api/state')?Promise.reject(new TypeError('kept offline by the test')):f(u,...a);return true})()`);
+  /* What draws Calendar anew from here on, and when: none of it may be the countdown. */
+  await ev(p,`(()=>{window.__rr=[];const d=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');Object.defineProperty(Element.prototype,'innerHTML',{configurable:true,get:d.get,set(v){if(this.id==='canvas')__rr.push([(Date.now()-new Date(2027,0,1))/1000,(new Error().stack||'').split('\\n').slice(4,7).map(x=>x.trim().replace(/http.*?8799\\//,'').slice(3,40)).join('<')]);d.set.call(this,v)}});return true})()`);
+  await click(p,'[data-act=new]');await wait(200);await p.type("Before");await fake(p,"2026-12-31T23:59:45");
+  await untilT(p,-6);await p.type("During");await untilT(p,1);await p.type("After");
+  {const m=await midOf(p,"#canvas");await untilT(p,4);const mk=await shownMk(p);
+   await p.click(m.x,m.y);await wait(300);
+   const q=await ev(p,`({v:document.querySelector('#et')?.value,f:document.activeElement?.id})`);
+   check("countdown: typing through it keeps the text, the focus and the page as it is (December, the form open)",q.v==="BeforeDuringAfter"&&q.f==="et"&&mk==="2026-12"&&(await cd(p)).dom===0,{drawn:(await ev(p,`__rr`)).slice(1),q,mk});}
+  await click(p,'[data-act=cancel]');
+
+  /* Five scenes: four test-only files, one line each in ORDER, in a copy of
+     the folder that this page alone is pointed at. */
+  {const dir=SP+"/dev/holiday/countdown-test/",names=["t1","t2","t3","t4"];mkdirSync(dir,{recursive:true});
+   for(const n of ["engine","home","year"])writeFileSync(dir+n+".js",readFileSync(SP+"/dev/holiday/countdown-2027/"+n+".js"));
+   await fresh(p);await fake(p,"2026-12-31T12:00:00");await reopen(p);
+   await ev(p,`(()=>{const P=HTMLScriptElement.prototype,d=Object.getOwnPropertyDescriptor(P,'src');Object.defineProperty(P,'src',{configurable:true,get:d.get,set(v){d.set.call(this,String(v).replace('countdown-2027/','countdown-test/'))}});return true})()`);
+   /* The page has been open, and has played it, before the scenes come. */
+   await goMonth(p,"2027-01",300);await tapStar(p);s=await until(p,s=>s.live,8000);const had=s.scenes;await p.key("Escape");await wait(100);
+   for(const n of names)writeFileSync(dir+n+".js",`/* test only */\npaCountdownScene(({dot,scene})=>{scene({name:"${n}",bloom:[500,150,100],ground:600,sky(c){c.fillStyle="#081026";c.fillRect(-4000,-4000,9000,9000)},paint(c){for(let i=0;i<40;i++)dot(c,300+i*10,400,6,"#FFD08A",1)}})});\n`);
+   writeFileSync(dir+"engine.js",readFileSync(dir+"engine.js","utf8").replace('  "home",\n','  "home",\n'+names.map(n=>`  "${n}",\n`).join("")));
+   for(let k=0;k<60;k++){if(await ev(p,`Promise.all(['engine','t4'].map(n=>fetch('/holiday/countdown-test/'+n+'.js',{cache:'no-store'}).then(r=>r.text()))).then(a=>a[0].includes('"t4"')&&a[1].includes('test only'))`))break;await wait(250)}
+   await fake(p,"2026-12-31T23:59:42");await sample(p);await untilT(p,0.3);await wait(500);
+   await p.key("Escape");await wait(200);
+   const r=runsOf(await samples(p)),want=["Home",...names,"2027"];
+   check("countdown: with four test-only scenes, all five in order, two seconds each, and 2027 at exactly midnight",JSON.stringify(r.map(x=>x.s))===JSON.stringify(want)&&r.slice(1).every((x,i)=>x.at>=-8+2*i-0.001&&x.at<-8+2*i+0.2),r);
+   check("countdown: a page already open has the scenes added after it loaded; Escape ended it",JSON.stringify(had)==='["Home","2027"]'&&(await cd(p)).dom===0&&r.length===6,{had,s:await cd(p)});}
+  {const read=f=>readFileSync(new URL("../../"+f,import.meta.url),"utf8"),order=(read("holiday/countdown-2027/engine.js").match(/const ORDER = \[([^\]]*)\]/)||[])[1].match(/"[a-z0-9-]+"/g).map(x=>x.slice(1,-1)),sw=read("sw.js");
+   check("countdown: every scene in the order has its file in sw.js's list, 2027 last",order.at(-1)==="year"&&["engine",...order].every(n=>sw.includes(`"/holiday/countdown-2027/${n}.js"`)),order);}
+  const errs=await ev(p,`window.__errs||[]`);check("countdown: no page errors on the way",!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL","countdown, the scenes, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+async function countdownStar(w,h,phone){
+ const prof=SP+"/chrome-prof-cd-"+w;rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900"});
+ try{
+  const p=await b.page("about:blank");
+  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);await setup(p);
+  {
+   await p.emulate(phone?{width:w,height:h,dpr:3,mobile:true}:{width:w,height:h,dpr:1,mobile:false});
+   await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");
+   await fake(p,"2026-12-31T12:00:00");await reopen(p);await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);await wait(300);
+   const xmas=()=>ev(p,`document.querySelectorAll('.hfx-star').length`);
+   check(`${w}px countdown: Dec 31, noon, December 2026 on screen: no star on its trailing Jan 1, only the Christmas star`,await ev(p,`!!document.querySelector('#canvas [data-day="2027-01-01"].out')`)&&await nCd(p)===0&&await xmas()===1);
+   await goMonth(p,"2027-01");
+   const g=await ev(p,`(()=>{const b=document.querySelector('${STAR27}');if(!b)return null;b.scrollIntoView({block:'nearest'});const r=b.getBoundingClientRect(),v=b.querySelector('polygon').getBoundingClientRect(),d=b.closest('.day'),n=d.querySelector('.n'),c=d.getBoundingClientRect(),q=n.getBoundingClientRect(),t=document.createRange();t.selectNodeContents(n.firstChild);const x=t.getBoundingClientRect();
+    const hit=(a,e)=>document.elementFromPoint(a,e)===b,i=2;return {tag:b.tagName,label:b.getAttribute('aria-label'),w:r.width,h:r.height,sw:v.width,fill:b.querySelector('polygon').getAttribute('fill'),same:b.querySelector('polygon').getAttribute('points'),inside:r.left>=c.left-0.5&&r.top>=c.top-0.5&&r.right<=c.right+0.5&&r.bottom<=c.bottom+0.5,hits:[hit(r.left+i,r.top+i),hit(r.right-i,r.top+i),hit(r.left+i,r.bottom-i),hit(r.right-i,r.bottom-i)],gap:v.left-x.right,dy:Math.abs((v.top+v.bottom-x.top-x.bottom)/2),q:q.width}})()`);
+   check(`${w}px countdown: Dec 31, noon: January 2027 already has the star, a real button beside the 1, about 16px, #E0B030, tap area 32px, all of it in the cell`,!!g&&g.tag==="BUTTON"&&g.label==="Play the 2027 countdown"&&g.w>=32&&g.h>=32&&g.sw>=14&&g.sw<=18&&g.fill==="#E0B030"&&g.inside&&g.hits.every(Boolean)&&g.gap>=0&&g.gap<16&&g.dy<8,g);
+   const snap=`(()=>[...document.querySelectorAll('#canvas .mhead,#canvas .day,#canvas .day>*:not(.cd-star),#canvas .dow span')].map(e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.width,r.height].map(x=>Math.round(x*10)/10).join()}).join(' '))()`;
+   const l1=await ev(p,snap),l2=await ev(p,`(()=>{const b=document.querySelector('${STAR27}'),d=b.parentNode;b.remove();const s=${snap};d.appendChild(b);return s})()`);
+   check(`${w}px countdown: the star moves nothing in the layout`,l1===l2&&l1.length>200);
+   await p.shot(`${SHOTS}/countdown-january-star-${w}.png`);
+   /* The star plays all of it. */
+   await sample(p);const t0=Date.now(),was=await dayHead(p);await tapStar(p);
+   let s=await until(p,s=>s.live,8000);const lag=Date.now()-t0;
+   check(`${w}px countdown: a tap on the star plays it from the start, and does not open the day`,s.live&&s.t<-10&&await dayHead(p)===was,{s,lag});
+   console.log(`${w}px countdown: tap to night ${lag} ms`);
+   await untilT(p,-9.3);await p.shot(`${SHOTS}/countdown-home-forming-${w}.png`);
+   await untilT(p,-5);await p.shot(`${SHOTS}/countdown-home-${w}.png`);
+   await untilT(p,4.2);await p.shot(`${SHOTS}/countdown-2027-${w}.png`);
+   await over(p,20000);await wait(400);
+   const a=await samples(p),r=runsOf(a),lv=a.filter(x=>x.live);
+   const fr=(await cd(p)).frames;
+   check(`${w}px countdown: replayed: Home, then 2027 ten seconds after 10 came up, gone 11 s later`,JSON.stringify(r.map(x=>x.s))==='["Home","2027"]'&&lv[0].t<-10.6&&r[1].at>=0&&r[1].at<0.2&&Math.abs(lv.at(-1).t-11)<0.3,{r,last:lv.at(-1)});
+   {const q=await st(p);check(`${w}px countdown: afterwards January as it was: its stars running, the star there`,q.effect==="stars"&&q.running&&await shownMk(p)==="2027-01"&&await nCd(p)===1&&(await cd(p)).dom===0,q);}
+   /* The rest of the cell opens the day. */
+   await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);
+   {const m=await midOf(p,'#canvas .day[data-day="2027-01-01"]');await p.click(m.l+8,m.t+m.h-8);await wait(400);
+    check(`${w}px countdown: a tap on the rest of the cell opens Jan 1`,/January 1$/.test(await dayHead(p))&&await ev(p,`!!document.querySelector('#agenda.up')`)&&(await cd(p)).dom===0,await dayHead(p));
+    await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);await wait(350);}
+   /* A tap on the night ends it, and goes no further. */
+   {const m=await midOf(p,'#canvas .day[data-day="2027-01-14"]'),was2=await dayHead(p);
+    await tapStar(p);await untilT(p,-9.5);
+    if(phone){await ev(p,`window.__tapAt=0;document.querySelector('#canvas').addEventListener('click',()=>__tapAt++,true);true`);await p.tapOn('#canvas .day[data-day="2027-01-14"]')}else await p.click(m.x,m.y);
+    await wait(500);s=await cd(p);
+    check(`${w}px countdown: a ${phone?"finger's tap":"click"} on the night ends it at once and does not reach the day under it`,s.dom===0&&!s.busy&&!s.held&&await dayHead(p)===was2&&(!phone||await ev(p,`__tapAt===0`))&&await ev(p,`!document.querySelector('#agenda.up')`),s);}
+   await tapStar(p);await untilT(p,-10.5);await p.key("Escape");await wait(200);s=await cd(p);
+   check(`${w}px countdown: Escape ends it at once`,s.dom===0&&!s.busy&&(await st(p)).running,s);
+   if(!phone){await ev(p,`document.querySelector('${STAR27}').focus();true`);const w3=await dayHead(p);await p.key("Enter",{text:"\r"});s=await until(p,s=>s.live,6000);
+    check("countdown: Enter on the star plays it, the day not opened",s.live&&await dayHead(p)===w3,s);await p.key("Escape");await wait(200)}
+   await goMonth(p,"2028-01",500);
+   check(`${w}px countdown: never a star on January 2028`,await shownMk(p)==="2028-01"&&await nCd(p)===0);
+   await goMonth(p,"2026-12",500);check(`${w}px countdown: nor on December 2026`,await nCd(p)===0&&await xmas()===1);
+   for(const v of ["week","day","year"]){await view(p,v);if(await nCd(p))check(`${w}px countdown: no star in ${v} view`,false)}
+   await view(p,"month");
+   if(phone){
+    /* The day's sheet open: the picture only, the page as it is. */
+    await fresh(p);await fake(p,"2026-12-31T12:00:00");await reopen(p);
+    await click(p,'#canvas .day[data-day="2026-12-31"]');await wait(400);await fake(p,"2026-12-31T23:59:47");
+    s=await untilT(p,4);await p.key("Escape");await wait(200);
+    check("390px countdown: a day's sheet open: the picture plays over it, the month and the sheet stay",s.live&&await shownMk(p)==="2026-12"&&await ev(p,`!!document.querySelector('#agenda.up')`),s);
+   }
+  }
+  const errs=await ev(p,`window.__errs||[]`);check(`${w}px countdown, the star: no page errors`,!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL",w+"px countdown, the star, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+/* ?fx=countdown, on any day, once. */
+async function countdownPreview(){
+ const prof=SP+"/chrome-prof-cd-fx";rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900"});
+ try{
+  const p=await b.page("about:blank");
+  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);await setup(p);await click(p,CAL);await wait(300);await view(p,"month");
+  const keys=await ev(p,`JSON.stringify(Object.keys({...localStorage,...sessionStorage}).sort())`);
+  await p.goto(`${B}/?fx=countdown`);await setup(p);await click(p,CAL);
+  let s=await until(p,s=>s.live,8000);const q=await st(p);
+  check("?fx=countdown plays it on opening Calendar, from the start",s.live&&s.t<-8&&q.preview===null,s);
+  await untilT(p,3.6);const mk=await shownMk(p);await over(p,20000);await wait(1500);s=await cd(p);
+  check("?fx=countdown: once, then the calendar; nothing stored",s.dom===0&&!s.busy&&mk!=="2026-12"&&await ev(p,`JSON.stringify(Object.keys({...localStorage,...sessionStorage}).sort())`)===keys,{s,mk});
+  const errs=await ev(p,`window.__errs||[]`);check("?fx=countdown: no page errors",!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL","?fx=countdown threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+/* Reduced motion: the finished 2027, still, 4 s. */
+async function countdownStill(){
+ const prof=SP+"/chrome-prof-cd-rm";rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900",extra:["--force-prefers-reduced-motion"]});
+ try{
+  const p=await b.page("about:blank");
+  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1200);
+  const hash=()=>ev(p,`document.querySelector('${NIGHT}').toDataURL().length+':'+document.querySelector('${NIGHT}').toDataURL().slice(-400)`);
+  await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:50");await reopen(p);await sample(p);
+  let s=await until(p,s=>s.busy&&s.t>-5,9000);
+  check("reduced motion, the countdown: nothing on screen before midnight",!s.live&&s.vis!=="visible",s);
+  s=await untilT(p,0.4);const h1=await hash();await p.shot(`${SHOTS}/countdown-reduced-1440.png`);await untilT(p,2);const h2=await hash();
+  await over(p,8000);const a=(await samples(p)).filter(x=>x.live);
+  check("reduced motion: the finished 2027, still, for 4 seconds from midnight",h1===h2&&a[0].shown==="2027"&&a[0].c>=0&&a[0].c<0.4&&Math.abs(a.at(-1).c-4)<0.3,{first:a[0],last:a.at(-1),same:h1===h2});
+  await p.goto(`${B}/?fx=countdown`);await setup(p);await click(p,CAL);s=await until(p,s=>s.live&&s.frames>0,8000);
+  check("reduced motion, ?fx=countdown: the still 2027 at once",s.live&&s.shown==="2027"&&s.calm&&s.t<1,s);
+  s=await over(p,6000);check("reduced motion: gone after its 4 seconds",s.dom===0,s);
+ }catch(e){bad++;console.log("FAIL","countdown, reduced motion, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+/* Offline after one online visit; and its files missing altogether. */
+async function countdownOffline(){
+ const prof=SP+"/chrome-prof-cd-off";rmSync(prof,{recursive:true,force:true});
+ let b=await launch(prof,{size:"1300,900"});
+ const has=`(async()=>{const o=[];for(const n of ['engine','home','year'])o.push(!!(await caches.match('/holiday/countdown-2027/'+n+'.js')));return o.every(Boolean)})()`;
+ try{
+  let p=await b.page("about:blank");
+  await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);await ev(p,`navigator.serviceWorker.ready.then(()=>true)`);
+  let kept=false;for(let k=0;k<80&&!kept;k++){kept=await ev(p,has);if(!kept)await wait(250)}
+  check("countdown: its three files are kept for offline after one visit",kept);
+  await wait(3000);await b.close();
+  b=await launch(prof,{size:"1300,900",extra:NO_NET});p=await b.page("about:blank");
+  await p.goto(`${B}/?fx=countdown`);await wait(500);await setup(p);await click(p,CAL);
+  let s=await until(p,s=>s.live&&s.frames>0,12000);
+  check("countdown: offline it plays",s.live&&s.frames>0,s);
+  await ev(p,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);for(const n of ['engine','home','year'])await c.delete('/holiday/countdown-2027/'+n+'.js')}return true})()`);
+  await p.goto(`${B}/?fx=countdown`);await wait(1500);await setup(p);await click(p,CAL);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await wait(6500);
+  s=await cd(p);const q=await st(p),errs=await ev(p,`window.__errs||[]`);
+  check("countdown: its files missing: the app and the New Year effect run on, no error",s.dom===0&&!s.held&&q.effect==="newyear"&&q.running&&await ev(p,`!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0`)&&!errs.length,{s,e:q.effect,errs});
+ }catch(e){bad++;console.log("FAIL","countdown, offline, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+const countdownRun=async()=>{
+ const only=(process.env.HOLIDAY_ONLY||"").split(",").filter(Boolean),parts=[()=>countdownStar(390,844,true),()=>countdownStar(1440,900,false),countdownClock,countdownScenes,countdownPreview,countdownOffline,countdownStill].filter(f=>!only.length||only.some(n=>String(f).includes(n)||f.name.includes(n)));
+ await Promise.all([0,1,2,3].map(async()=>{for(let f;(f=parts.shift());)await f()}));
+};
+if(process.env.HOLIDAY_PART==="countdown"){await countdownRun();console.log(`${ok} passed, ${bad} failed`);process.exit(0)}
+
 const prof=SP+"/chrome-prof-holiday";rmSync(prof,{recursive:true,force:true});
+if(process.env.HOLIDAY_PART!=="looks")await countdownRun();
 let b=await launch(prof,{size:"1440,900"});
 try{
  const p=await b.page("about:blank");

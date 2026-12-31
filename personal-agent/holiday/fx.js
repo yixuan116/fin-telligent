@@ -47,6 +47,10 @@
  * Calendar and the other hosts only; it is read from the address, never
  * stored.
  *
+ * New Year 2027 also has a countdown in fireworks, in files of its own
+ * (countdown-2027/), loaded only when wanted; see "the countdown" below for
+ * all this file does for it.
+ *
  * One transparent canvas, pointer-events none and aria-hidden. On Calendar
  * it is fixed over #canvas only: never the tab bar or the chat dock, and
  * the phone's day sheet and every menu sit above it. On another host it is
@@ -329,6 +333,7 @@ let tcv = null, tctx = null, tbox = null, tk = 0, tdpr = 1, tWhere = "", twk = [
 let star = null, sk = 0, forced = null, foldAt = null, starFull = false;
 let greet = null, greetText = "";
 let ro = null;
+let held = false;        // the countdown is playing: paused and hidden until it ends
 /* The month Calendar has on screen, as the page last said ("YYYY-MM"),
    or null (Year view): today's. The month the effect showing was chosen
    for, and a fade from one month's look to the next under way. */
@@ -1117,7 +1122,7 @@ function start(fx, fadeIn) {
 }
 
 function resume() {
-  if (!cv || raf || document.hidden) return;
+  if (!cv || raf || held || document.hidden) return;
   last = 0;
   raf = requestAnimationFrame(frame);
 }
@@ -1174,6 +1179,7 @@ function armMidnight() {
 /* What should show now, against what does. An effect already showing is
    left alone: a sync or a re-render never restarts it. */
 function sync() {
+  countdown();
   const h = openHost();
   if (!h) { if (host || effect || cv || greet) stop(); dropStar(); host = null; return; }
   if (h !== host) { stop(); dropStar(); host = h; recheck(); return; }   // a host just opened: read the date
@@ -1197,6 +1203,78 @@ function recheck(fade) {
   armMidnight();
   /* Reduced motion turned on or off since: start again the other way. */
   if (reduced() === !!cv) start(fx); else resume();
+}
+
+/* ---- the countdown to 2027 (countdown-2027/engine.js) ----
+   Here only: one small gold star in January 2027's Jan 1 cell that plays
+   it, and when to load it: from 23:55 on Dec 31, 2026 with Calendar open,
+   on a tap of the star, or once with ?fx=countdown. Loaded afresh each
+   time, so a copy long open has the scenes added since. The clock is read
+   once a second until that midnight, and never after it. */
+const CD = { midnight: +new Date(2027, 0, 1), played: false, open: onCalendar, area: CALENDAR.area, hold };
+const CD_LEAD = 5 * 60 * 1000, CD_PATIENCE = 2500;   // ms before midnight it loads; ms to wait for a fresh copy when one is loaded already
+let cdPreview = (() => { try { return new URLSearchParams(location.search).get("fx") === "countdown"; } catch { return false; } })();
+let cdTimer = 0, cdLoading = null, cdFresh = false, cdRetry = 0, cdNow = null;   // cdNow: the engine in use, one at a time
+function hold(on) {
+  held = on;
+  document.documentElement.toggleAttribute("data-hfx-held", on);
+  if (on) pause(); else resume();
+}
+function cdLoad() {
+  if (cdLoading) return cdLoading;
+  if (cdNow && cdNow.playing()) return Promise.resolve(cdNow);
+  const old = window.paCountdown;   // the last one that loaded whole
+  window.paCountdownEnv = CD;
+  const fresh = new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = "holiday/countdown-2027/engine.js?" + Date.now();
+    s.onload = () => { s.remove(); ok(); };
+    s.onerror = () => { s.remove(); no(new Error("countdown: not loaded")); };
+    document.head.appendChild(s);
+  }).then(() => window.paCountdownLoading);
+  const either = old ? Promise.race([fresh, new Promise((ok) => setTimeout(ok, CD_PATIENCE, old))]).catch(() => old) : fresh;
+  cdLoading = either.then((e) => {
+    if (cdNow && cdNow !== e) { if (cdNow.playing()) return cdNow; cdNow.stop(); }
+    return (cdNow = e);
+  }).finally(() => { cdLoading = null; });
+  return cdLoading;
+}
+const cdOff = (e) => { try { console.warn("countdown off:", e); } catch {} };
+function cdPlay() { cdLoad().then((e) => e.play()).catch(cdOff); }
+const CD_CSS = `[data-hfx-held] :is(.hfx-canvas,.hfx-greet){visibility:hidden!important}
+.cd-star{position:absolute;z-index:2;left:24px;top:1px;width:32px;height:32px;margin:0;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cd-star:focus{outline:none}.cd-star:focus-visible{outline:1px solid #E0B030;outline-offset:-4px;border-radius:50%}
+.cd-star svg{position:absolute;left:8px;top:8px;width:17px;height:17px;display:block;pointer-events:none}
+.day:has(.n .rec)>.cd-star{left:37px}
+@media(max-width:760px){.cd-star,.day:has(.n .rec)>.cd-star{left:auto;right:0;top:0}.cd-star svg{left:auto;right:0;top:3px}}`;
+/* In the January grid only: elsewhere Jan 1 is a trailing cell (.out). */
+function cdStar() {
+  const day = document.querySelector('#canvas .grid>.day[data-day="2027-01-01"]:not(.out)');
+  if (!day || day.querySelector(".cd-star")) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "cd-star"; b.setAttribute("aria-label", "Play the 2027 countdown");
+  b.innerHTML = `<svg viewBox="66 4 28 28" aria-hidden="true" focusable="false"><polygon points="${STAR_PTS}" fill="${RT.gold}" stroke="${RT.gold}" stroke-width="2" stroke-linejoin="round"/></svg>`;
+  /* Its own: neither a tap nor a key on it opens the day. */
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); cdPlay(); });
+  for (const t of ["pointerdown", "mousedown", "touchstart"]) b.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
+  b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); });
+  day.appendChild(b);
+}
+function countdown() {
+  try {
+    if (!document.getElementById("cd-css")) { const st = document.createElement("style"); st.id = "cd-css"; st.textContent = CD_CSS; document.head.appendChild(st); }
+    cdStar();
+    const left = CD.midnight - Date.now(), open = onCalendar();
+    if (left <= 0) { clearInterval(cdTimer); cdTimer = 0; }
+    else if (!cdTimer) cdTimer = setInterval(countdown, 1000);
+    if (open && cdPreview) { cdPreview = false; cdPlay(); return; }
+    if (!open || left <= 0 || left > CD_LEAD || CD.played) return;
+    if (cdNow && (cdFresh || cdNow.playing())) { cdNow.arm(); return; }
+    if (Date.now() < cdRetry) return;
+    cdRetry = Date.now() + 5000;
+    const old = window.paCountdown;
+    cdLoad().then((e) => { cdFresh = e !== old; e.arm(); }).catch(cdOff);
+  } catch (e) { cdOff(e); }
 }
 
 document.addEventListener("visibilitychange", () => {
