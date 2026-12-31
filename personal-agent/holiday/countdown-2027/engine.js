@@ -20,6 +20,7 @@
 "use strict";
 const ORDER = [
   "home",
+  "cap",
   "year"        // always last: it starts at midnight
 ];
 let shown=-1;   /* app: the scene on screen */
@@ -44,7 +45,7 @@ const TAU=2.39996,rays=Array.from({length:150},(_,i)=>{const z=1-2*(i+.5)/150,q=
 function view(o){const near=W<600,p=near&&o.phone||[1,500,300];k=Math.max(Math.min(W/1000,H/600),near?0:H/600)*p[0];X=W/2-p[1]*k;Y=H/2-p[2]*k}
 /* paint a scene once per size: its sky, its picture, and the sparks, taken from the picture itself */
 function made(o){if(MADE.has(o))return MADE.get(o);view(o);const S=mk(),P=mk();seed=5;o.sky(S);S.globalAlpha=1;seed=9;o.paint(P);seed=21;
- const sparks=[],q=document.createElement('canvas'),sw=q.width=420,sh=q.height=Math.round(420*cv.height/cv.width),z=q.getContext('2d',{willReadFrequently:true});z.drawImage(P.canvas,0,0,sw,sh);const I=z.getImageData(0,0,sw,sh).data;
+ const sparks=[],q=document.createElement('canvas'),sw=q.width=420,sh=q.height=Math.round(420*cv.height/cv.width),z=q.getContext('2d',{willReadFrequently:true});z.drawImage(P.canvas,0,0,sw,sh);if(o.live){const L=mk();o.live(L,0);z.drawImage(L.canvas,0,0,sw,sh);L.canvas.width=0}const I=z.getImageData(0,0,sw,sh).data;
  for(let n=0;n<9e5&&sparks.length<2000;n++){const x=R(0,sw)|0,y=R(0,sh)|0,i=(y*sw+x)*4,l=(I[i]+I[i+1]+I[i+2])/765*I[i+3]/255;if(l<.09||R()>l*1.7)continue;sparks.push({x:(x+R())/sw*W,y:(y+R())/sh*H,c:['#FFC879','#FFC879','#FFDDA6','#FFB48C','#FFA7A0','#FFF0D2'][R(0,6)|0]})}
  const lo=o.ground||610,hi=lo-580;for(const p of sparks)p.o=cl((lo-(p.y-Y)/k)/(lo-hi))*.72+R(0,.07);
  /* where each spark waits in the bloom: the lowest leave first, and neighbours stay neighbours, so the falling lines never cross */
@@ -61,7 +62,7 @@ function bloom(g,ox,oy,RR,u){const open=1-Math.exp(-8*u),gone=ss(1-(u-.42)/.62),
 /* the picture of a scene, T seconds into its turn; prev fades out under it */
 function picture(g,o,T,prev){const m=made(o),u=T+PRE,full=(e,a)=>{if(a<=0)return;g.globalAlpha=a;g.drawImage(e,0,0)};
  g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';const a=prev?ss(T/.5):1;if(prev)full(made(prev).S,1);full(m.S,a);if(prev)full(made(prev).P,1-ss(T/.4));view(o);
- const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}g.globalAlpha=1}
+ const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}/* the one part that moves, once its sparks have landed */if(o.live&&T>.62){g.save();g.beginPath();g.setTransform(k*D,0,0,k*D,X*D,Y*D);const a=ss((T-.62)/.33);if(a<1){const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='source-over';w.clearRect(0,0,cv.width,cv.height);w.setTransform(k*D,0,0,k*D,X*D,Y*D);o.live(w,T);w.setTransform(1,0,0,1,0,0);g.setTransform(1,0,0,1,0,0);full(wipe,a)}else o.live(g,T);g.restore()}g.globalAlpha=1}
 /* its firework and its sparks; T is negative while the firework opens over the picture before */
 function sparkle(g,o,T){const m=made(o),u=T+PRE;if(u<0)return;view(o);g.setTransform(D,0,0,D,0,0);g.globalCompositeOperation='lighter';g.lineCap='round';const[bx,by,br]=o.bloom,ox=X+bx*k,oy=Y+by*k,RR=br*k,px=Math.max(1,Math.min(k,2));
  for(const[t,x,y,r]of o.more||[])if(T>t&&T<t+2.2)bloom(g,X+x*k,Y+y*k,r*k,(T-t)*.5);
@@ -100,6 +101,8 @@ const kit = { R, cl, ss, curve, glow, edge, dot, plain, mk, scene, px: () => k *
 const query = (document.currentScript && document.currentScript.src.split("?")[1]) || "";
 const loaded = (async () => {
   window.paCountdownScene = (f) => f(kit);
+  /* The sound is an extra: without its file the countdown plays silent. */
+  { const s = document.createElement("script"); s.src = "holiday/countdown-2027/sound.js" + (query ? "?" + query : ""); s.onload = s.onerror = () => s.remove(); document.head.appendChild(s); }
   const got = await Promise.all(ORDER.map((name) => new Promise((ok) => {
     const s = document.createElement("script");
     s.async = false;
@@ -163,7 +166,7 @@ function end() {
   removeEventListener("keydown", key, true);
   if (cv) { cv.remove(); cv.width = cv.height = 0; }
   free(); wipe.width = wipe.height = 0; g = null; W = H = 0; shown = -1;
-  if (r && r.live) env.hold(false);
+  if (r && r.live) { env.hold(false); hush(); }
 }
 function fail(e) { try { end(); } catch {} try { console.warn("countdown off:", e); } catch {} }
 function key(e) {
@@ -188,11 +191,12 @@ function step() {
       run.live = true;
       if (run.auto) env.played = true;
       env.hold(true);
+      tune();
       addEventListener("keydown", key, true);
       cv.style.visibility = "";
     }
     if (W > 1) {
-      if (!calm) frame(g, t);
+      if (!calm) { frame(g, t); hear(t); }
       else if (fresh || !frames) { g.setTransform(1, 0, 0, 1, 0, 0); picture(g, last(), END, null); shown = SCENES.length - 1; }
       frames++;
       for (let i = 0; i < shown - 1; i++) drop(SCENES[i]);
@@ -233,6 +237,18 @@ function land() {
   if (back) { const e = q(back); if (e) e.focus({ preventScroll: true }); }
 }
 document.addEventListener("visibilitychange", () => { if (run && run.M !== null && !document.hidden) step(); });
+
+/* Music: only if a tap let the page make sound (env.audio). It follows t,
+   the clock, so it always agrees with the picture. */
+let audio = null, music = null;
+function tune() {
+  try {
+    audio = !calm && env.audio && window.paCountdownSound ? env.audio() : null;
+    if (audio) { music = window.paCountdownSound(audio); audio.resume(); }
+  } catch { audio = music = null; }
+}
+function hear(t) { try { if (music && audio.state === "running") music.at(t); } catch { music = null; } }
+const hush = () => { try { if (music) music.stop(); if (audio) audio.suspend(); } catch {} music = null; };
 
 const api = {
   /* The real one: painted ahead, then played as the clock reaches it. */

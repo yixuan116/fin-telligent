@@ -1211,14 +1211,51 @@ function recheck(fade) {
    on a tap of the star, or once with ?fx=countdown. Loaded afresh each
    time, so a copy long open has the scenes added since. The clock is read
    once a second until that midnight, and never after it. */
-const CD = { midnight: +new Date(2027, 0, 1), played: false, open: onCalendar, area: CALENDAR.area, hold };
+const CD = { midnight: +new Date(2027, 0, 1), played: false, open: onCalendar, area: CALENDAR.area, hold, audio: () => { cdWant = !!cdOk; return cdOk ? cdAc : null; } };
 const CD_LEAD = 5 * 60 * 1000, CD_PATIENCE = 2500;   // ms before midnight it loads; ms to wait for a fresh copy when one is loaded already
 let cdPreview = (() => { try { return new URLSearchParams(location.search).get("fx") === "countdown"; } catch { return false; } })();
 let cdTimer = 0, cdLoading = null, cdFresh = false, cdRetry = 0, cdNow = null;   // cdNow: the engine in use, one at a time
 function hold(on) {
   held = on;
   document.documentElement.toggleAttribute("data-hfx-held", on);
-  if (on) pause(); else resume();
+  if (on) pause(); else { resume(); cdWant = false; setTimeout(cdRest); }   // cdRest: once the engine has silenced it
+}
+/* Sound for its music. A browser allows it only from inside a tap or a key:
+   the star's own click, or, on Dec 31, 2026 from noon, the first tap or key
+   anywhere in the app, which allows it and suspends it again until the
+   countdown. One context; closed when the countdown is over, except that
+   evening, when it is kept, suspended, for midnight. No sound: silent. */
+const CD_NOON = +new Date(2026, 11, 31, 12);
+let cdAc = null, cdOk = false, cdWant = false, cdEar = false;   // cdOk: a tap allowed it; cdWant: it is, or is about to be, played
+const cdEve = () => Date.now() >= CD_NOON && Date.now() < CD.midnight;
+const cdMute = (ac) => { try { ac.suspend().catch(() => {}); } catch {} };
+function cdAllow() {
+  try {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!cdAc && A) cdAc = new A();
+    return cdAc ? cdAc.resume().catch(() => {}) : null;
+  } catch { return null; }
+}
+function cdFirst() {
+  if (!cdEve()) return;
+  const p = cdAllow(), ac = cdAc;
+  if (p) p.then(() => {
+    if (ac !== cdAc || ac.state !== "running") return;   // not allowed by this one: the next is tried
+    cdOk = true; cdListen(false);
+    if (!cdWant) cdMute(ac);
+  });
+}
+function cdListen(on) {
+  if (on === cdEar) return;
+  cdEar = on;
+  for (const t of ["pointerup", "keydown"]) (on ? addEventListener : removeEventListener)(t, cdFirst, true);
+}
+function cdRest() {
+  const ac = cdAc;
+  if (!ac || held || cdWant) return;
+  if (cdEve()) { cdMute(ac); return; }
+  cdAc = null; cdOk = false;
+  try { ac.close().catch(() => {}); } catch {}
 }
 function cdLoad() {
   if (cdLoading) return cdLoading;
@@ -1240,7 +1277,10 @@ function cdLoad() {
   return cdLoading;
 }
 const cdOff = (e) => { try { console.warn("countdown off:", e); } catch {} };
-function cdPlay() { cdLoad().then((e) => e.play()).catch(cdOff); }
+function cdPlay() {
+  const over = () => { cdWant = false; cdRest(); };
+  cdLoad().then(async (e) => { await e.play(); if (!e.playing()) over(); }).catch((e) => { over(); cdOff(e); });
+}
 const CD_CSS = `[data-hfx-held] :is(.hfx-canvas,.hfx-greet){visibility:hidden!important}
 .cd-star{position:absolute;z-index:2;left:24px;top:1px;width:32px;height:32px;margin:0;padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .cd-star:focus{outline:none}.cd-star:focus-visible{outline:1px solid #E0B030;outline-offset:-4px;border-radius:50%}
@@ -1255,7 +1295,7 @@ function cdStar() {
   b.type = "button"; b.className = "cd-star"; b.setAttribute("aria-label", "Play the 2027 countdown");
   b.innerHTML = `<svg viewBox="66 4 28 28" aria-hidden="true" focusable="false"><polygon points="${STAR_PTS}" fill="${RT.gold}" stroke="${RT.gold}" stroke-width="2" stroke-linejoin="round"/></svg>`;
   /* Its own: neither a tap nor a key on it opens the day. */
-  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); cdPlay(); });
+  b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (cdAllow()) cdOk = cdWant = true; cdPlay(); });
   for (const t of ["pointerdown", "mousedown", "touchstart"]) b.addEventListener(t, (e) => e.stopPropagation(), { passive: true });
   b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); });
   day.appendChild(b);
@@ -1265,6 +1305,8 @@ function countdown() {
     if (!document.getElementById("cd-css")) { const st = document.createElement("style"); st.id = "cd-css"; st.textContent = CD_CSS; document.head.appendChild(st); }
     cdStar();
     const left = CD.midnight - Date.now(), open = onCalendar();
+    cdListen(cdEve() && !cdOk);
+    if (left <= 0) cdRest();
     if (left <= 0) { clearInterval(cdTimer); cdTimer = 0; }
     else if (!cdTimer) cdTimer = setInterval(countdown, 1000);
     if (open && cdPreview) { cdPreview = false; cdPlay(); return; }
@@ -1278,7 +1320,8 @@ function countdown() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) { pause(); return; }
+  if (document.hidden) { pause(); if (cdAc) cdMute(cdAc); return; }
+  if (held && cdOk) cdAllow();
   if (openHost()) recheck(); else sync();
 });
 addEventListener("pagehide", pause);
