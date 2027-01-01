@@ -84,6 +84,24 @@ function frame(g,t){const n=SCENES.length-1,s=START();if(t>=END+1||t<s-1){g.setT
  if(t<0&&t>=-TEN){const f=((t%1)+1)%1;g.setTransform(D,0,0,D,0,0);g.globalAlpha=1-f*.4;g.fillStyle='#FFEFD0';g.font=`400 ${Math.round(cl(W*.062,40,64))}px "Cormorant Garamond",Didot,Georgia,serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(String(Math.ceil(-t)),cl(W*.06,42,70),cl(H*.1,42,64));g.globalAlpha=1}
  const v=t<s?cl((t-s+1)/.5):cl(END+1-t);if(v<1){g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='destination-in';g.globalAlpha=v;g.fillRect(0,0,cv.width,cv.height);g.globalAlpha=1;g.globalCompositeOperation='source-over'}}
 
+/* The progress bar, for a replay: one piece per picture, from the count of
+   twenty to REST seconds after midnight. Dragging holds the picture at that
+   moment (hold(t)); letting go plays on from there (go(t)). */
+const REST=7;
+function strip(hold,go){const e=document.createElement('input'),P=8,n=SCENES.length-1,own=SCENES.slice(0,n).map(o=>(o.secs||0)*RATE),each=(TEN-own.reduce((a,b)=>a+b,0))/Math.max(1,own.filter(v=>!v).length),at=[-TEN];for(const v of own)at.push(at[at.length-1]+(v||each));at[n]=0;at.push(REST);
+ const x=t=>`calc(${P}px + (100% - ${2*P}px)*${((t+TEN)/(REST+TEN)).toFixed(4)})`,on='#FFD58A',off='rgba(255,239,208,.34)';let was=null,held=false;
+ if(!document.getElementById('cd-bar-style')){const c=document.createElement('style');c.id='cd-bar-style';c.textContent=`.cd-bar{-webkit-appearance:none;appearance:none;box-sizing:border-box;height:44px;margin:0;padding:0;background:none;border:0;cursor:pointer;touch-action:none;outline:none}
+.cd-bar::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--b)}
+.cd-bar::-moz-range-track{height:4px;border-radius:2px;background:var(--b)}
+.cd-bar::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border:0;border-radius:50%;background:#FFEFD0;box-shadow:0 0 10px rgba(255,200,120,.7)}
+.cd-bar::-moz-range-thumb{width:16px;height:16px;border:0;border-radius:50%;background:#FFEFD0;box-shadow:0 0 10px rgba(255,200,120,.7)}
+.cd-bar:focus-visible{outline:2px solid #FFEFD0;outline-offset:-6px;border-radius:12px}`;document.head.appendChild(c)}
+ Object.assign(e,{type:'range',min:-TEN,max:REST,step:.05,value:-TEN,className:'cd-bar'});e.setAttribute('aria-label','Countdown position');
+ const set=t=>{t=Math.round(cl(t,-TEN,REST)*20)/20;if(t===was)return;was=t;if(!held)e.value=t;const g=[];for(let i=0;i<=n;i++){const a=at[i],b=at[i+1],l=i?`calc(${x(a)} + 1.5px)`:'0%',q=i<n?`calc(${x(b)} - 1.5px)`:'100%',m=t<=a?l:t>=b?q:x(t);g.push(`transparent ${l}`,`${on} ${l}`,`${on} ${m}`,`${off} ${m}`,`${off} ${q}`,`transparent ${q}`)}e.style.setProperty('--b',`linear-gradient(90deg,${g.join()})`);let i=n;while(i&&t<at[i])i--;e.setAttribute('aria-valuetext',SCENES[i].name)};
+ const free=()=>{if(held){held=false;go(+e.value)}};
+ e.addEventListener('input',()=>{held=true;hold(+e.value)});for(const t of['change','pointerup','pointercancel','blur'])e.addEventListener(t,free);
+ set(-TEN);return{e,set}}
+
 /* ===== the app's side: the canvas, the clock, the ways in and out ===== */
 const env = window.paCountdownEnv, calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const STILL = 4;                 // s the still 2027 shows with reduced motion
@@ -91,7 +109,7 @@ const LAND = 3;                  // s after midnight the month turns behind the 
 const BUDGET = 256e6;            // bytes the painted scenes may take: a big tablet with every scene stays inside its canvas limit
 const SLOW = 34;                 // ms a frame: slower than this, the pixel ratio goes to 1
 const FACE = '400 250px "Cormorant Garamond"';
-let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0, out = null, more = null, own = null;
+let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0, out = null, more = null, own = null, bar = null;
 
 function ratio(w, h) {
   const d = Math.min(low ? 1 : 2, devicePixelRatio || 1);
@@ -131,7 +149,7 @@ async function ready() {
     if (o === last() && !serif) await Promise.race([face, new Promise((ok) => setTimeout(ok, 4000))]);
     await idle();
     if (run !== r || !r) return;
-    if (W > 1 && !(r.live && SCENES.indexOf(o) < shown)) made(o);
+    if (W > 1 && !(r.live && r.auto && SCENES.indexOf(o) < shown)) made(o);
   }
 }
 
@@ -145,6 +163,7 @@ function place() {
     Object.assign(cv.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
     Object.assign(out.style, { left: "auto", right: innerWidth - r.right + 14 + "px", top: r.top + 14 + "px" });
     Object.assign(more.style, { left: "auto", right: innerWidth - r.right + 22 + out.offsetWidth + "px", top: r.top + 14 + "px" });
+    Object.assign(bar.e.style, { left: r.left + 20 + "px", top: r.bottom - 54 + "px", width: Math.max(0, r.width - 40) + "px" });
   }
   if (W < 2) { fit(); return true; }
   if ((r.width !== W || r.height !== H) && performance.now() - moved > 200) { fit(); ready().catch(fail); return true; }
@@ -172,10 +191,15 @@ function begin(auto) {
   };
   out = button("End", "cd-end", "End the New Year countdown", end);
   more = button("Replay", "cd-replay", "Play the New Year countdown again", again);   // there from midnight on
-  cv.after(more, out);
+  /* The bar holds the picture while it is dragged, and the music rests. */
+  bar = strip((t) => { if (!run || run.auto || run.M === null) return; run.held = t; try { if (music) music.rest(); } catch {} },
+    (t) => { if (!run || run.auto || run.M === null) return; run.held = null; run.M = Date.now() - t * 1000; });
+  Object.assign(bar.e.style, { position: "fixed", zIndex: "9", visibility: "hidden" });
+  for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend", "click"]) bar.e.addEventListener(t, (e) => e.stopPropagation());
+  cv.after(bar.e, more, out);
   g = cv.getContext("2d");
   W = H = 0; seen = ""; shown = -1; frames = 0;
-  run = { auto, M: auto ? env.midnight : null, live: false, landed: false, slow: [], prev: 0 };
+  run = { auto, M: auto ? env.midnight : null, live: false, landed: false, held: null, slow: [], prev: 0 };
   place();
 }
 /* Over: everything as it was, the bitmaps released. */
@@ -184,7 +208,7 @@ function end() {
   const r = run; run = null;
   removeEventListener("keydown", key, true);
   if (cv) { cv.remove(); cv.width = cv.height = 0; }
-  if (out) { out.remove(); more.remove(); out = more = null; }
+  if (out) { out.remove(); more.remove(); bar.e.remove(); out = more = bar = null; }
   free(); wipe.width = wipe.height = 0; g = null; W = H = 0; shown = -1;
   if (r && r.live) { env.hold(false); hush(); }
 }
@@ -196,7 +220,7 @@ async function again() {
   const r = run;
   if (!r || !r.live || r.M === null) return;
   cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0;
-  r.M = null; r.auto = false; r.slow = []; r.prev = 0; shown = -1;
+  r.M = null; r.auto = false; r.held = null; r.slow = []; r.prev = 0; shown = -1;
   more.style.visibility = "hidden"; setTimeout(() => { if (run === r && [document.body, more].includes(document.activeElement)) out.focus({ preventScroll: true }); }, 1000);   // on to End, but not at once: a second quick Enter must not close it
   try {
     if (music) music.stop();
@@ -224,6 +248,7 @@ function step() {
   if (!run) return;
   try {
     if (!env.open()) { end(); return; }
+    if (run.held !== null) run.M = Date.now() - run.held * 1000;   // held by the bar
     const t = (Date.now() - run.M) / 1000, from = calm ? 0 : -TEN - 1, to = calm ? STILL : END + 1;
     if (t >= to) { end(); return; }
     if (document.hidden) { run.prev = 0; next(250); return; }
@@ -239,12 +264,12 @@ function step() {
       cv.style.visibility = out.style.visibility = "";
     }
     if (W > 1) {
-      if (!calm) { frame(g, t); hear(t); }
+      if (!calm) { frame(g, t); if (run.held === null) hear(t); }
       else if (fresh || !frames) { g.setTransform(1, 0, 0, 1, 0, 0); picture(g, last(), END, null); shown = SCENES.length - 1; }
       frames++;
-      for (let i = 0; i < shown - 1; i++) drop(SCENES[i]);
+      if (run.auto) for (let i = 0; i < shown - 1; i++) drop(SCENES[i]);   // a replay keeps them: the bar can go back
     }
-    { const up = t >= 0 || calm; out.style.opacity = up ? "1" : ".55"; more.style.opacity = up ? "1" : "0"; more.style.visibility = t >= 0 && !calm ? "" : "hidden"; }
+    { const up = t >= 0 || calm; out.style.opacity = up ? "1" : ".55"; more.style.opacity = up ? "1" : "0"; more.style.visibility = t >= 0 && !calm ? "" : "hidden"; bar.e.style.visibility = run.auto || calm ? "hidden" : ""; bar.set(t); }
     if (t >= LAND && !run.landed) { run.landed = true; land(); }
     pace();
     next(0);
@@ -267,7 +292,7 @@ function pace() {
 function land() {
   const area = env.area(), a = document.activeElement, q = (s) => area.querySelector(s);
   if (!q('[data-vw="month"][aria-pressed="true"]') || !q('.grid>.day[data-day="2026-12-15"]:not(.out)')) return;
-  if (a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+  if (a && a !== bar.e && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
   if (q(".edit,.addfield input,#addfield input,.cov.on")) return;
   if (matchMedia("(max-width:760px)").matches && q(".agenda.up")) return;   // on a wide screen the day column is always there
   let back = null;
@@ -300,7 +325,7 @@ const api = {
     if (env.played) return;
     if (run) {
       /* A replay on screen as the real one starts: the real one takes over. */
-      if (!calm && !run.auto && run.live && env.midnight - Date.now() <= (TEN + 1) * 1000) { run.auto = true; run.M = env.midnight; env.played = true; }
+      if (!calm && !run.auto && run.live && env.midnight - Date.now() <= (TEN + 1) * 1000) { run.auto = true; run.held = null; run.M = env.midnight; env.played = true; }
       return;
     }
     try { begin(true); ready().catch(fail); step(); } catch (e) { fail(e); }

@@ -64,7 +64,7 @@
      opens even when the effect's file cannot load
    - the countdown to 2027 (countdown-2027/): by itself with the page open,
      joined halfway, nothing after midnight, the star in January 2027 only,
-     the End and Replay buttons and Escape, a stray tap, typing through it, five scenes, ?fx=countdown,
+     the End and Replay buttons, the replay's progress bar and Escape, a stray tap, typing through it, five scenes, ?fx=countdown,
      reduced motion, offline, its files missing, the cap and its moving
      tassel, the stage, the desk, the road north, the music against the clock; run first, on its own
 
@@ -166,7 +166,7 @@ const over=(p,ms)=>until(p,s=>!s.dom&&!s.busy,ms);
 const RATE=14/7.6,AT={Home:-20,Graduation:-17,Interviews:-14,Building:-14+2.7*RATE,North:-2.2*RATE,2027:0},ALL=Object.keys({Home:1,Graduation:1,Interviews:1,Building:1,North:1}).concat("2027"),sceneAt=t=>ALL.filter(n=>AT[n]<=t).at(-1);
 /* The clock, seconds from midnight, when a scene's moving part stands at x seconds of its drawing. */
 const drawn=(n,x)=>{const o={Interviews:2.7,Building:2.7,North:2.2}[n];return AT[n]-.35+(x<.62?x:.62+(x-.62)*(o*RATE-.27)/(o-.27))};
-const END=".cd-end",RE=".cd-replay",noEnd=p=>ev(p,`!document.querySelector('${END}, ${RE}')`);
+const END=".cd-end",RE=".cd-replay",BAR=".cd-bar",noEnd=p=>ev(p,`!document.querySelector('${END}, ${RE}, ${BAR}')`);
 /* When each scene came on, on the countdown's own clock. */
 const runsOf=a=>{const o=[];for(const x of a)if(x.shown&&(!o.length||o.at(-1).s!==x.shown))o.push({s:x.shown,at:x.t});return o};
 const midOf=(p,sel)=>ev(p,`(()=>{const r=document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2,w:r.width,h:r.height,l:r.left,t:r.top}})()`);
@@ -460,7 +460,7 @@ async function countdownCap(){
    recording are noted; while it plays, where the recording is against the
    countdown's clock is read every 50 ms (the file begins 20.5 s before
    midnight). */
-const EAR=`(()=>{const A=window.AudioContext;window.__ac=[];window.__notes=[];window.__peak=0;window.__worst=0;window.__reads=0;window.__most=0;let on=null;const all=new Set(),gone=n=>all.delete(n);
+const EAR=`(()=>{const A=window.AudioContext;window.__ac=[];window.__notes=[];window.__peak=0;window.__worst=0;window.__reads=0;window.__most=0;let on=null;const all=new Set(),gone=n=>all.delete(n);window.__playing=()=>all.size;
  window.AudioContext=class extends A{constructor(...a){super(...a);__ac.push(this)}};
  const c0=AudioNode.prototype.connect;AudioNode.prototype.connect=function(to,...a){if(to===this.context.destination&&this.context instanceof A&&!this.__an){const n=this.__an=this.context.createAnalyser();c0.call(this,n);window.__an=n}return c0.call(this,to,...a)};
  const B=AudioBufferSourceNode.prototype,s0=B.start,e0=B.stop;B.start=function(w,pos){const t=paCountdown.state().t;on={n:this,ac:this.context,cur:this.context.currentTime,pos};__notes.push({t,pos});all.add(this);this.addEventListener('ended',()=>gone(this));window.__most=Math.max(__most,all.size);return s0.call(this,w,pos)};B.stop=function(){gone(this);if(on&&on.n===this)on=null;return e0.apply(this,arguments)};
@@ -757,10 +757,61 @@ async function countdownReplay(way){
  finally{await b.close();rmSync(prof,{recursive:true,force:true})}
 }
 
+/* The progress bar: in a replay only. Dragged by mouse, and by a finger on the phone. */
+async function countdownBar(w){
+ const prof=SP+"/chrome-prof-cd-bar-"+w;rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900",extra:QUIET}),phone=w<600,T=w+"px countdown bar: ";let ws;
+ try{
+  const p=await b.page("about:blank");let s,e;await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);
+  await p.emulate(phone?{width:390,height:844,dpr:3,mobile:true}:{width:1440,height:900,dpr:1,mobile:false});
+  /* A finger that moves: cdp.mjs has only a tap, so the touches go to the page's own socket. */
+  const port=readFileSync(prof+"/DevToolsActivePort","utf8").split("\n")[0];ws=new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${p.targetId}`);await new Promise((ok,no)=>{ws.onopen=ok;ws.onerror=no});
+  let id=0;const send=(method,params)=>new Promise(ok=>{const n=++id,f=m=>{if(JSON.parse(m.data).id===n){ws.removeEventListener("message",f);ok()}};ws.addEventListener("message",f);ws.send(JSON.stringify({id:n,method,params}))});
+  const point=(kind,x,y)=>phone?send("Input.dispatchTouchEvent",{type:{down:"touchStart",move:"touchMove",up:"touchEnd"}[kind],touchPoints:kind==="up"?[]:[{x,y}]}):send("Input.dispatchMouseEvent",{type:{down:"mousePressed",move:"mouseMoved",up:"mouseReleased"}[kind],x,y,button:"left",buttons:kind==="up"?0:1,clickCount:1});
+  const spot=t=>ev(p,`(()=>{const r=document.querySelector('${BAR}').getBoundingClientRect();return {x:r.left+8+(r.width-16)*(${t}+20)/27,y:r.top+r.height/2}})()`);
+  const bar=()=>ev(p,`(()=>{const e=document.querySelector('${BAR}');if(!e)return null;const r=e.getBoundingClientRect(),c=document.querySelector('${NIGHT}').getBoundingClientRect(),off=q=>{const z=document.querySelector(q).getBoundingClientRect();return z.bottom<=r.top||z.top>=r.bottom};return {on:getComputedStyle(e).visibility==='visible',v:+e.value,t:paCountdown.state().t,inside:r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom,clear:off('${END}')&&off('${RE}')}})()`);
+  const jump=async t=>{const q=await spot(t);await point("down",q.x,q.y);await point("up",q.x,q.y)},reset=()=>ev(p,"(window.__notes=[],window.__worst=0,window.__reads=0,window.__most=0,true)"),near=e=>!!e.first&&Math.abs(e.first.pos-e.first.t-20.5)<0.1&&Math.abs(e.worst)<0.1;
+  const day=()=>ev(p,`(document.querySelector('#agenda .sub')?.textContent||'')+'|'+!!document.querySelector('#agenda.up')`);
+  /* From the star. */
+  await fresh(p);await fake(p,"2027-03-05T12:00:00");await ev(p,EAR);await jsCal(p);await wait(300);await view(p,"month");await goMonth(p,"2027-01",300);const was=await day();
+  await tapStar(p);await untilT(p,-18);await until(p,()=>true);let q=await bar();
+  check(T+"there in a replay from the star, inside the picture, clear of the buttons, at the clock's moment",!!q&&q.on&&q.inside&&q.clear&&Math.abs(q.v-q.t)<0.2,q);
+  /* Drag to the friends, and hold. */
+  {const a=await spot((await cd(p)).t),z=await spot(-3);await point("down",a.x,a.y);for(let i=1;i<=10;i++){await point("move",a.x+(z.x-a.x)*i/10,a.y-i*4);await wait(30)}await wait(300);
+   const h1=await cd(p),n1=await ev(p,"__playing()");await ev(p,"(window.__peak=0,true)");await p.shot(`${SHOTS}/countdown-bar-scene5-${w}.png`);await wait(900);const h2=await cd(p),n2=await ev(p,"__playing()"),quietly=(await ears(p)).peak;
+   check(T+"dragged to scene 5 and held: the picture stays there, no music",h1.shown==="North"&&h2.shown==="North"&&Math.abs(h1.t+3)<0.15&&Math.abs(h2.t-h1.t)<0.03&&!n1&&!n2&&quietly<0.001,{h1,h2,n1,n2,quietly});
+   await reset();const t0=h2.t;await point("up",z.x,a.y-40);await wait(900);s=await cd(p);e=await ears(p);
+   check(T+"let go: the picture and the music go on from there, within 0.1 s of each other",s.t>t0+0.6&&s.t<t0+2&&e.notes===1&&e.first.t>=t0-0.01&&e.first.t<t0+0.1&&near(e),{t0,t:s.t,e});
+   console.log(T+"let go at",t0.toFixed(2),"music from",e.first&&e.first.t.toFixed(2),"furthest",Math.round(e.worst*1000),"ms");}
+  /* Click back to the stage, then on to 2027. */
+  await reset();await jump(-12);await wait(500);const c1=await cd(p);await jump(2);await wait(500);const c2=await cd(p);e=await ears(p);
+  check(T+"a click back to scene 3, then on to 2027: the right scene each time, never two recordings at once",c1.shown==="Interviews"&&c1.t>-12.1&&c1.t<-10.5&&c2.shown==="2027"&&c2.t>1.9&&c2.t<3.5&&e.notes===2&&e.most===1&&near(e),{c1,c2,e});
+  /* The music over, then back. */
+  await untilT(p,7.6);await ev(p,"(window.__peak=0,true)");await wait(400);const done=await ears(p);await reset();await jump(-10);await wait(900);s=await cd(p);e=await ears(p);
+  check(T+"the music over, a jump back plays it again from there",done.peak<0.001&&s.shown==="Interviews"&&s.t>-10.1&&s.t<-8.5&&e.notes===1&&e.most===1&&near(e),{done,s,e});
+  /* The arrow keys. */
+  {await ev(p,`document.querySelector('${BAR}').focus(),true`);const a=(await cd(p)).t;for(let i=0;i<60;i++)await p.key("ArrowLeft");const z=(await cd(p)).t;await wait(400);const y=(await cd(p)).t;check(T+"the arrow keys move it, and it plays on",z<a-0.5&&y>z+0.2,{a,z,y});}
+  /* Replay: from 20, the bar too. */
+  await jump(1);await wait(400);await reset();if(phone)await p.tapOn(RE);else await p.clickOn(RE);s=await until(p,s=>s.live&&s.t!==null&&s.t<-15,5000);await wait(700);q=await bar();e=await ears(p);
+  check(T+"Replay starts from 20, the bar with it, the recording once",!!q&&q.on&&s.t<-19&&q.t<-18&&Math.abs(q.v-q.t)<0.2&&e.notes===1&&e.most===1&&near(e),{s,q,e});
+  check(T+"no day was opened underneath",await day()===was,{was,now:await day()});
+  if(phone)await p.tapOn(END);else await p.clickOn(END);await wait(250);const g1=await noEnd(p),k1=await cd(p);
+  await tapStar(p);await untilT(p,-19.5);await p.key("Escape");await wait(250);const g2=await noEnd(p),k2=await cd(p);
+  check(T+"End and Escape take the bar away too, the music with it",g1&&g2&&!k1.dom&&!k2.dom&&(await ears(p)).ac.every(x=>x!=="running")&&await ev(p,"__playing()")===0,{g1,g2,k1,k2});
+  /* The real one, by the clock: never; after Replay it is there. */
+  await fresh(p);await fake(p,"2026-12-31T23:59:34");await jsCal(p);await ev(p,`(()=>{window.__bar=[];window.__barT=setInterval(()=>{const s=window.paCountdown&&paCountdown.state(),e=document.querySelector('${BAR}');if(s&&s.live&&s.auto)__bar.push([s.t,!!e&&getComputedStyle(e).visibility==='visible'])},50);return true})()`);
+  await untilT(p,3);const seen=await ev(p,"(clearInterval(__barT),__bar)");
+  check(T+"the real countdown, by the clock: no bar, before or after midnight",seen.length>200&&seen[0][0]<-20&&seen.at(-1)[0]>2&&seen.every(x=>!x[1]),{n:seen.length,on:seen.filter(x=>x[1]).slice(0,3)});
+  if(phone)await p.tapOn(RE);else await p.clickOn(RE);await until(p,s=>s.live&&s.t!==null&&s.t<-15,5000);await wait(200);q=await bar();check(T+"after Replay it is there",!!q&&q.on,q);await p.key("Escape");
+  const errs=await ev(p,`window.__errs||[]`);check(T+"no page errors",!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL",T+"threw",String(e&&e.stack||e).slice(0,600))}
+ finally{try{ws.close()}catch{}await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
 const countdownRun=async()=>{
  const only=(process.env.HOLIDAY_ONLY||"").split(",").filter(Boolean),pick=a=>a.filter(f=>!only.length||only.some(n=>String(f).includes(n)||f.name.includes(n))),parts=pick([()=>countdownStar(390,844,true),()=>countdownStar(1440,900,false),countdownClock,countdownScenes,countdownCap,countdownStage,countdownDesk,countdownNorth,countdownEnd,countdownBroken,countdownPreview,countdownOffline,countdownStill]);
  await Promise.all([0,1,2,3].map(async()=>{for(let f;(f=parts.shift());)await f()}));
- for(const f of pick([()=>countdownReplay("mouse"),()=>countdownReplay("finger"),()=>countdownReplay("key"),countdownMusic]))await f();   // measured in milliseconds: with the computer to itself
+ for(const f of pick([()=>countdownBar(1440),()=>countdownBar(390),()=>countdownReplay("mouse"),()=>countdownReplay("finger"),()=>countdownReplay("key"),countdownMusic]))await f();   // measured in milliseconds: with the computer to itself
 };
 if(process.env.HOLIDAY_PART==="countdown"){await countdownRun();console.log(`${ok} passed, ${bad} failed`);process.exit(0)}
 

@@ -2,8 +2,9 @@
    (see engine.js). The file begins 20.5 s before midnight,
    slows down over the last bar, and its last chord falls on midnight. Given an
    AudioContext that a tap has already allowed to run, it answers with
-   { at(t), stop() }: at(t), called every frame with t in seconds from
-   midnight, starts the recording at the right place and keeps it there. */
+   { at(t), rest(), stop() }: at(t), called every frame with t in seconds from
+   midnight, starts the recording at the right place and keeps it there; rest()
+   is silence until the next at(t). */
 window.paCountdownSound = (ac) => {
   const LEAD = 20.5, DRIFT = .08, out = ac.createGain();
   out.gain.value = .85; out.connect(ac.destination);
@@ -20,6 +21,7 @@ window.paCountdownSound = (ac) => {
       src = ac.createBufferSource(); src.buffer = tape; src.connect(out);
       zero = ac.currentTime - pos; src.start(0, pos);
     },
+    rest: cut,
     stop() { over = true; cut(); }
   };
 };
