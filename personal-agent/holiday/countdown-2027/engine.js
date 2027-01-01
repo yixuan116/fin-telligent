@@ -1,7 +1,7 @@
 /* 📅 Calendar's New Year countdown, 2026 into 2027: the engine.
 
    Each picture opens as one small firework; its sparks fall and build the
-   picture from the ground up; then it holds still. Ten seconds of
+   picture from the ground up; then it holds still. Twenty seconds of
    countdown, shared evenly by the pictures before midnight, then 2027.
 
    To add a scene: a new file in this folder, one line in ORDER below, one
@@ -32,7 +32,7 @@ let seed=5;const R=(a=0,b=1)=>{seed=(seed*16807)%2147483647;return a+(seed/21474
 /* a smooth closed or open curve through points */
 const curve=(p,shut=1)=>{const n=p.length,g=i=>shut?p[(i+n)%n]:p[cl(i,0,n-1)];let d=`M${p[0]}`;for(let i=0;i<(shut?n:n-1);i++){const a=g(i-1),b=g(i),c=g(i+1),e=g(i+2),t=.17;d+=`C${b[0]+(c[0]-a[0])*t} ${b[1]+(c[1]-a[1])*t} ${c[0]-(e[0]-b[0])*t} ${c[1]-(e[1]-b[1])*t} ${c}`}return new Path2D(d+(shut?'Z':''))};
 
-const TEN=10,END=10,PRE=.35,FAST=1.8,LAG=.35;       /* the countdown is ten seconds: a scene that names its secs gets them, the others share the rest evenly; 2027 stays END seconds after midnight; each firework opens PRE seconds early, over the picture before it, and runs FAST times its drawn speed; a scene's moving part is LAG seconds ahead to match */
+const TEN=20,END=300,RATE=14/7.6,PRE=.35,FAST=1.8,LAG=.35;       /* the countdown is twenty seconds: a scene that names its secs gets RATE times as long and plays that much slower, the others share the rest evenly; 2027 stays until End, or END seconds after midnight; each firework opens PRE seconds early, over the picture before it, and runs FAST times its drawn speed; a scene's moving part is LAG seconds ahead to match */
 const SCENES=[],scene=o=>SCENES.push(o);
 /* a scene: {name, sky(c), paint(c), bloom:[x,y,r], phone:[zoom,cx,cy], ground, more:[[t,x,y,r],...]}. 1000 x 600 units.
    Every scene but the last (2027, which starts at midnight) comes before midnight, in order. */
@@ -62,10 +62,12 @@ function bloom(g,ox,oy,RR,u){const open=1-Math.exp(-8*u),gone=ss(1-(u-.42)/.62),
  const q=g.createRadialGradient(ox,oy,0,ox,oy,RR*1.7);q.addColorStop(0,`rgba(255,220,170,${.26*gone})`);q.addColorStop(.4,`rgba(255,170,130,${.09*gone})`);q.addColorStop(1,'rgba(255,160,130,0)');g.globalAlpha=1;g.fillStyle=q;g.fillRect(ox-RR*2,oy-RR*2,RR*4,RR*4);
  for(let j=0;j<5;j++){g.strokeStyle=TONE[j];g.lineWidth=(.35+j*.17)*px;for(let d=0;d<2;d++){g.globalAlpha=gone*(.16+j*.13)*(d?.55:1);g.beginPath();for(const[x,y,e,z]of rays){if((z<0)!==!!d)continue;const A=RR*open*e,a=.2+j*.16,b=a+.17,w=t=>oy+y*A*t+RR*.3*u*u*t*t;g.moveTo(ox+x*A*a,w(a));g.lineTo(ox+x*A*b,w(b))}g.stroke()}}
  g.fillStyle='#FFF6E4';for(const[x,y,e,z]of rays){const A=RR*open*e;g.globalAlpha=gone*(z<0?.45:.95);g.beginPath();g.arc(ox+x*A,oy+y*A+RR*.3*u*u,.85*px,0,6.3);g.fill()}}
+/* a moving part's own clock: real time until its sparks have landed, then slowed so that it fills its turn */
+const slow=(o,x)=>!o.secs||x<.62?x:.62+(x-.62)*(o.secs+LAG-.62)/(o.secs*RATE+LAG-.62);
 /* the picture of a scene, T seconds into its turn; prev fades out under it */
 function picture(g,o,T,prev,was){const m=made(o),u=(T+PRE)*FAST,full=(e,a)=>{if(a<=0)return;g.globalAlpha=a;g.drawImage(e,0,0)};
- g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';const a=prev?ss(T/.28):1;if(prev)full(made(prev).S,1);full(m.S,a);if(prev&&T<.22){let e=made(prev).P;if(prev.live){/* the picture before goes as it was left, moving part and all */const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='copy';w.drawImage(e,0,0);w.globalCompositeOperation='source-over';view(prev);w.setTransform(k*D,0,0,k*D,X*D,Y*D);prev.live(w,was+T+LAG);w.setTransform(1,0,0,1,0,0);e=wipe}full(e,1-ss(T/.22))}view(o);
- const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}/* the one part that moves, once its sparks have landed */if(o.live&&T+LAG>.62){g.save();g.beginPath();g.setTransform(k*D,0,0,k*D,X*D,Y*D);const a=ss((T+LAG-.62)/.2);if(a<1){const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='source-over';w.clearRect(0,0,cv.width,cv.height);w.setTransform(k*D,0,0,k*D,X*D,Y*D);o.live(w,T+LAG);w.setTransform(1,0,0,1,0,0);g.setTransform(1,0,0,1,0,0);full(wipe,a)}else o.live(g,T+LAG);g.restore()}g.globalAlpha=1}
+ g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';const a=prev?ss(T/.28):1;if(prev)full(made(prev).S,1);full(m.S,a);if(prev&&T<.22){let e=made(prev).P;if(prev.live){/* the picture before goes as it was left, moving part and all */const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='copy';w.drawImage(e,0,0);w.globalCompositeOperation='source-over';view(prev);w.setTransform(k*D,0,0,k*D,X*D,Y*D);prev.live(w,slow(prev,was+T+LAG));w.setTransform(1,0,0,1,0,0);e=wipe}full(e,1-ss(T/.22))}view(o);
+ const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}/* the one part that moves, once its sparks have landed */if(o.live&&T+LAG>.62){g.save();g.beginPath();g.setTransform(k*D,0,0,k*D,X*D,Y*D);const a=ss((T+LAG-.62)/.2);if(a<1){const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='source-over';w.clearRect(0,0,cv.width,cv.height);w.setTransform(k*D,0,0,k*D,X*D,Y*D);o.live(w,slow(o,T+LAG));w.setTransform(1,0,0,1,0,0);g.setTransform(1,0,0,1,0,0);full(wipe,a)}else o.live(g,slow(o,T+LAG));g.restore()}g.globalAlpha=1}
 /* its firework and its sparks; T is negative while the firework opens over the picture before */
 function sparkle(g,o,T){const m=made(o),u=(T+PRE)*FAST;if(u<0)return;view(o);g.setTransform(D,0,0,D,0,0);g.globalCompositeOperation='lighter';g.lineCap='round';const[bx,by,br]=o.bloom,ox=X+bx*k,oy=Y+by*k,RR=br*k,px=Math.max(1,Math.min(k,2));
  for(const[t,x,y,r]of o.more||[])if(T>t&&T<t+2.2)bloom(g,X+x*k,Y+y*k,r*k,(T-t)*.5);
@@ -77,9 +79,9 @@ function sparkle(g,o,T){const m=made(o),u=(T+PRE)*FAST;if(u<0)return;view(o);g.s
 /* t: seconds from midnight, negative before it. The night comes down in the second before the countdown */
 const START=()=>-TEN;
 function frame(g,t){const n=SCENES.length-1,s=START();if(t>=END+1||t<s-1){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);return}
- const own=SCENES.slice(0,n).map(o=>o.secs||0),sum=own.reduce((a,b)=>a+b,0),open=own.filter(v=>!v).length,even=!open||sum>=TEN;let i=n,T=t,slot=even?TEN/n:own[n-1]||(TEN-sum)/open,was=slot;if(t<0){i=-1;T=t-s;do{if(++i)T-=slot;was=slot;slot=even?TEN/n:own[i]||(TEN-sum)/open}while(i<n-1&&T>=slot)}
+ const own=SCENES.slice(0,n).map(o=>(o.secs||0)*RATE),sum=own.reduce((a,b)=>a+b,0),open=own.filter(v=>!v).length,even=!open||sum>=TEN;let i=n,T=t,slot=even?TEN/n:own[n-1]||(TEN-sum)/open,was=slot;if(t<0){i=-1;T=t-s;do{if(++i)T-=slot;was=slot;slot=even?TEN/n:own[i]||(TEN-sum)/open}while(i<n-1&&T>=slot)}
  shown=i;/* app */picture(g,SCENES[i],T,i>0&&T<.28?SCENES[i-1]:null,was);sparkle(g,SCENES[i],T);if(i<n&&T>slot-PRE)sparkle(g,SCENES[i+1],T-slot);
- if(t<0&&t>=-10){const f=((t%1)+1)%1;g.setTransform(D,0,0,D,0,0);g.globalAlpha=1-f*.4;g.fillStyle='#FFEFD0';g.font=`400 ${Math.round(cl(W*.062,40,64))}px "Cormorant Garamond",Didot,Georgia,serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(String(Math.ceil(-t)),cl(W*.06,42,70),cl(H*.1,42,64));g.globalAlpha=1}
+ if(t<0&&t>=-TEN){const f=((t%1)+1)%1;g.setTransform(D,0,0,D,0,0);g.globalAlpha=1-f*.4;g.fillStyle='#FFEFD0';g.font=`400 ${Math.round(cl(W*.062,40,64))}px "Cormorant Garamond",Didot,Georgia,serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(String(Math.ceil(-t)),cl(W*.06,42,70),cl(H*.1,42,64));g.globalAlpha=1}
  const v=t<s?cl((t-s+1)/.5):cl(END+1-t);if(v<1){g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='destination-in';g.globalAlpha=v;g.fillRect(0,0,cv.width,cv.height);g.globalAlpha=1;g.globalCompositeOperation='source-over'}}
 
 /* ===== the app's side: the canvas, the clock, the ways in and out ===== */
@@ -89,7 +91,7 @@ const LAND = 3;                  // s after midnight the month turns behind the 
 const BUDGET = 256e6;            // bytes the painted scenes may take: a big tablet with every scene stays inside its canvas limit
 const SLOW = 34;                 // ms a frame: slower than this, the pixel ratio goes to 1
 const FACE = '400 250px "Cormorant Garamond"';
-let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0;
+let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0, out = null;
 
 function ratio(w, h) {
   const d = Math.min(low ? 1 : 2, devicePixelRatio || 1);
@@ -141,6 +143,7 @@ function place() {
   if (box !== seen) {
     seen = box; moved = performance.now();
     Object.assign(cv.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    Object.assign(out.style, { left: "auto", right: innerWidth - r.right + 14 + "px", top: r.top + 14 + "px" });
   }
   if (W < 2) { fit(); return true; }
   if ((r.width !== W || r.height !== H) && performance.now() - moved > 200) { fit(); ready().catch(fail); return true; }
@@ -155,8 +158,15 @@ function begin(auto) {
   /* Above the phone's day sheet (8), and first in the body, so under the Appearance panel (9). */
   Object.assign(cv.style, { position: "fixed", zIndex: "9", visibility: "hidden", touchAction: "none", cursor: "default" });
   for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"]) cv.addEventListener(t, quiet, { passive: false });
-  cv.addEventListener("click", (e) => { quiet(e); end(); });
+  cv.addEventListener("click", quiet);   // a stray tap never ends it: End and Escape do
   document.body.prepend(cv);
+  /* The way out, at any moment: quiet while it counts, plain from midnight on. */
+  out = document.createElement("button");
+  out.type = "button"; out.textContent = "End"; out.className = "cd-end"; out.setAttribute("aria-label", "End the New Year countdown");
+  Object.assign(out.style, { position: "fixed", zIndex: "9", visibility: "hidden", boxSizing: "border-box", minWidth: "64px", height: "44px", padding: "0 20px", margin: "0", borderRadius: "999px", border: "1px solid rgba(255,239,208,.55)", background: "rgba(8,10,28,.45)", color: "#FFEFD0", font: '400 17px "Cormorant Garamond",Didot,Georgia,serif', letterSpacing: ".04em", cursor: "pointer", opacity: ".55", transition: "opacity .6s" });
+  for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"]) out.addEventListener(t, (e) => e.stopPropagation());
+  out.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); end(); });
+  cv.after(out);
   g = cv.getContext("2d");
   W = H = 0; seen = ""; shown = -1; frames = 0;
   run = { auto, M: auto ? env.midnight : null, live: false, landed: false, slow: [], prev: 0 };
@@ -168,6 +178,7 @@ function end() {
   const r = run; run = null;
   removeEventListener("keydown", key, true);
   if (cv) { cv.remove(); cv.width = cv.height = 0; }
+  if (out) { out.remove(); out = null; }
   free(); wipe.width = wipe.height = 0; g = null; W = H = 0; shown = -1;
   if (r && r.live) { env.hold(false); hush(); }
 }
@@ -196,7 +207,7 @@ function step() {
       env.hold(true);
       tune();
       addEventListener("keydown", key, true);
-      cv.style.visibility = "";
+      cv.style.visibility = out.style.visibility = "";
     }
     if (W > 1) {
       if (!calm) { frame(g, t); hear(t); }
@@ -204,6 +215,7 @@ function step() {
       frames++;
       for (let i = 0; i < shown - 1; i++) drop(SCENES[i]);
     }
+    if (t >= 0 || calm) out.style.opacity = "1";
     if (t >= LAND && !run.landed) { run.landed = true; land(); }
     pace();
     next(0);

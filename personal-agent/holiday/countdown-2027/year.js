@@ -12,7 +12,7 @@ const sparks=(c,f,n,k,j=.8)=>{for(let i=0;i<n;i++){const t=R(),[x,y,z]=f(t),b=R(
 const tower=(c,a)=>{const D=5.2;for(const b of[13.5,-13.5]){/* each leg steps in as it rises */let h0=0;for(const[h1,w]of[[DECK,1.25],[112,1.05],[152,.92],[190,.8],[TOP,.68]]){const x=w*D,y=w*3.5;quad(c,[P(a-x,b-y,h0),P(a+x,b-y,h0),P(a+x,b-y,h1),P(a-x,b-y,h1)],'#C4452E');quad(c,[P(a-x,b-y,h0),P(a-x,b+y,h0),P(a-x,b+y,h1),P(a-x,b-y,h1)],'#8A2A28');h0=h1}}
  for(const[h,t]of[[28,9],[104,12],[146,11],[184,10],[219,9]]){quad(c,[P(a-7,-10,h),P(a-7,10,h),P(a-7,10,h+t),P(a-7,-10,h+t)],'#A63A2C')}
  c.save();c.globalCompositeOperation='lighter';for(const b of[-18,-9,9,18])sparks(c,t=>P(a-7,b*(1-.25*t),TOP*t),330,.85,.7);for(const h of[113,154,191,226])sparks(c,t=>P(a-7,-15+30*t,h),80,.9,.6);const t=P(a,0,TOP+4);glow(c,t[0],t[1],26+5200/t[2],'255,120,80',.7);c.restore()};
-scene({name:'2027',bloom:[500,140,100],phone:[1.02,500,300],ground:600,fit:900,more:[[1.4,190,120,80],[2.5,815,130,92],[3.8,330,90,74],[5,700,84,80],[6.3,500,96,96]],
+scene({name:'2027',bloom:[500,140,100],phone:[1.02,500,300],ground:600,fit:900,more:Array.from({length:40},(_,n)=>[[1.4,190,120,80],[2.5,815,130,92],[3.8,330,90,74],[5,700,84,80],[6.3,500,96,96]].map(([t,...p])=>[t+n*7.4,...p])).flat(),/* again and again, until End */
  sky(c){const g=c.createLinearGradient(0,-40,0,640);['#04060F','#081026','#121A3C','#2B2348','#4A2E4C'].forEach((q,i)=>g.addColorStop(i/4,q));c.fillStyle=g;c.fillRect(-4000,-4000,9000,9000);glow(c,500,520,700,'190,96,104',.3,170);for(let i=0;i<170;i++)dot(c,R(-300,1300),R(-500,420),R(.3,.9),'#DDE6FF',R(.08,.5))},
  paint(c){let g;const H=P(1e6,1e6,0)[1];
   /* far hills, the city's few lights, the bay */

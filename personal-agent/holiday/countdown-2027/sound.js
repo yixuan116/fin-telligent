@@ -1,13 +1,13 @@
-/* The New Year countdown's music: a small jazz club, recorded into jazz.mp3
-   (see engine.js). The file begins 10.5 s before midnight. Given an
+/* The New Year countdown's music: a small jazz club, recorded into jazz-long.mp3
+   (see engine.js). The file begins 20.5 s before midnight. Given an
    AudioContext that a tap has already allowed to run, it answers with
    { at(t), stop() }: at(t), called every frame with t in seconds from
    midnight, starts the recording at the right place and keeps it there. */
 window.paCountdownSound = (ac) => {
-  const LEAD = 10.5, DRIFT = .08, out = ac.createGain();
+  const LEAD = 20.5, DRIFT = .08, out = ac.createGain();
   out.gain.value = .85; out.connect(ac.destination);
   let tape = null, src = null, zero = 0, over = false;
-  fetch("holiday/countdown-2027/jazz.mp3").then((r) => { if (!r.ok) throw 0; return r.arrayBuffer(); })
+  fetch("holiday/countdown-2027/jazz-long.mp3").then((r) => { if (!r.ok) throw 0; return r.arrayBuffer(); })
     .then((b) => new Promise((ok, no) => ac.decodeAudioData(b, ok, no))).then((b) => { tape = b; }).catch(() => {});
   const cut = () => { if (!src) return; const s = src; src = null; try { s.stop(); } catch {} };
   return {

@@ -17,7 +17,7 @@
    VERSION names the copy. Raise it when the list below or the vendor
    files change: the next online visit installs the new copy and the old
    one is deleted. */
-const VERSION = "2026-12-31.5";
+const VERSION = "2026-12-31.6";
 const CACHE = "pa-offline-" + VERSION;
 const SHELL = [
   "/", "/manifest.json", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/cat.svg", "/raccoon.svg",
@@ -31,7 +31,7 @@ const SHELL = [
   "/holiday/countdown-2027/desk.js",
   "/holiday/countdown-2027/north.js",
   "/holiday/countdown-2027/sound.js",
-  "/holiday/countdown-2027/jazz.mp3",
+  "/holiday/countdown-2027/jazz-long.mp3",
   "/holiday/countdown-2027/year.js",
   "/gesture/ui.js", "/gesture/ui.css", "/gesture/features.js", "/gesture/gestures/index.json",
   "/gesture/gestures/spaniel.json", "/gesture/spaniel.jpg",
