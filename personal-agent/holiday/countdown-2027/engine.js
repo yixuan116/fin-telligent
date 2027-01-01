@@ -22,6 +22,7 @@ const ORDER = [
   "home",
   "cap",
   "stage",
+  "desk",
   "year"        // always last: it starts at midnight
 ];
 let shown=-1;   /* app: the scene on screen */
@@ -30,7 +31,7 @@ let seed=5;const R=(a=0,b=1)=>{seed=(seed*16807)%2147483647;return a+(seed/21474
 /* a smooth closed or open curve through points */
 const curve=(p,shut=1)=>{const n=p.length,g=i=>shut?p[(i+n)%n]:p[cl(i,0,n-1)];let d=`M${p[0]}`;for(let i=0;i<(shut?n:n-1);i++){const a=g(i-1),b=g(i),c=g(i+1),e=g(i+2),t=.17;d+=`C${b[0]+(c[0]-a[0])*t} ${b[1]+(c[1]-a[1])*t} ${c[0]-(e[0]-b[0])*t} ${c[1]-(e[1]-b[1])*t} ${c}`}return new Path2D(d+(shut?'Z':''))};
 
-const TEN=10,END=10,PRE=.5;       /* the countdown is ten seconds: a scene that names its secs gets them, the others share the rest evenly; 2027 stays END seconds after midnight; each firework opens PRE seconds early, over the picture before it */
+const TEN=10,END=10,PRE=.35,FAST=1.8,LAG=.35;       /* the countdown is ten seconds: a scene that names its secs gets them, the others share the rest evenly; 2027 stays END seconds after midnight; each firework opens PRE seconds early, over the picture before it, and runs FAST times its drawn speed; a scene's moving part is LAG seconds ahead to match */
 const SCENES=[],scene=o=>SCENES.push(o);
 /* a scene: {name, sky(c), paint(c), bloom:[x,y,r], phone:[zoom,cx,cy], ground, more:[[t,x,y,r],...]}. 1000 x 600 units.
    Every scene but the last (2027, which starts at midnight) comes before midnight, in order. */
@@ -61,11 +62,11 @@ function bloom(g,ox,oy,RR,u){const open=1-Math.exp(-8*u),gone=ss(1-(u-.42)/.62),
  for(let j=0;j<5;j++){g.strokeStyle=TONE[j];g.lineWidth=(.35+j*.17)*px;for(let d=0;d<2;d++){g.globalAlpha=gone*(.16+j*.13)*(d?.55:1);g.beginPath();for(const[x,y,e,z]of rays){if((z<0)!==!!d)continue;const A=RR*open*e,a=.2+j*.16,b=a+.17,w=t=>oy+y*A*t+RR*.3*u*u*t*t;g.moveTo(ox+x*A*a,w(a));g.lineTo(ox+x*A*b,w(b))}g.stroke()}}
  g.fillStyle='#FFF6E4';for(const[x,y,e,z]of rays){const A=RR*open*e;g.globalAlpha=gone*(z<0?.45:.95);g.beginPath();g.arc(ox+x*A,oy+y*A+RR*.3*u*u,.85*px,0,6.3);g.fill()}}
 /* the picture of a scene, T seconds into its turn; prev fades out under it */
-function picture(g,o,T,prev){const m=made(o),u=T+PRE,full=(e,a)=>{if(a<=0)return;g.globalAlpha=a;g.drawImage(e,0,0)};
- g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';const a=prev?ss(T/.5):1;if(prev)full(made(prev).S,1);full(m.S,a);if(prev)full(made(prev).P,1-ss(T/.4));view(o);
- const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}/* the one part that moves, once its sparks have landed */if(o.live&&T>.62){g.save();g.beginPath();g.setTransform(k*D,0,0,k*D,X*D,Y*D);const a=ss((T-.62)/.33);if(a<1){const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='source-over';w.clearRect(0,0,cv.width,cv.height);w.setTransform(k*D,0,0,k*D,X*D,Y*D);o.live(w,T);w.setTransform(1,0,0,1,0,0);g.setTransform(1,0,0,1,0,0);full(wipe,a)}else o.live(g,T);g.restore()}g.globalAlpha=1}
+function picture(g,o,T,prev,was){const m=made(o),u=(T+PRE)*FAST,full=(e,a)=>{if(a<=0)return;g.globalAlpha=a;g.drawImage(e,0,0)};
+ g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='source-over';const a=prev?ss(T/.28):1;if(prev)full(made(prev).S,1);full(m.S,a);if(prev&&T<.22){let e=made(prev).P;if(prev.live){/* the picture before goes as it was left, moving part and all */const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='copy';w.drawImage(e,0,0);w.globalCompositeOperation='source-over';view(prev);w.setTransform(k*D,0,0,k*D,X*D,Y*D);prev.live(w,was+T+LAG);w.setTransform(1,0,0,1,0,0);e=wipe}full(e,1-ss(T/.22))}view(o);
+ const up=cl(.197+(u-1.02)*1.467);if(up>=1)full(m.P,1);else if(up>0){const w=wipe.getContext('2d');w.globalCompositeOperation='copy';w.drawImage(m.P,0,0);w.globalCompositeOperation='destination-in';const y=(Y+(m.lo+30-up*760)*k)*D,q=w.createLinearGradient(0,y,0,y+120*k*D);q.addColorStop(0,'rgba(0,0,0,0)');q.addColorStop(1,'#000');w.fillStyle=q;w.fillRect(0,0,cv.width,cv.height);full(wipe,1)}/* the one part that moves, once its sparks have landed */if(o.live&&T+LAG>.62){g.save();g.beginPath();g.setTransform(k*D,0,0,k*D,X*D,Y*D);const a=ss((T+LAG-.62)/.2);if(a<1){const w=wipe.getContext('2d');w.setTransform(1,0,0,1,0,0);w.globalCompositeOperation='source-over';w.clearRect(0,0,cv.width,cv.height);w.setTransform(k*D,0,0,k*D,X*D,Y*D);o.live(w,T+LAG);w.setTransform(1,0,0,1,0,0);g.setTransform(1,0,0,1,0,0);full(wipe,a)}else o.live(g,T+LAG);g.restore()}g.globalAlpha=1}
 /* its firework and its sparks; T is negative while the firework opens over the picture before */
-function sparkle(g,o,T){const m=made(o),u=T+PRE;if(u<0)return;view(o);g.setTransform(D,0,0,D,0,0);g.globalCompositeOperation='lighter';g.lineCap='round';const[bx,by,br]=o.bloom,ox=X+bx*k,oy=Y+by*k,RR=br*k,px=Math.max(1,Math.min(k,2));
+function sparkle(g,o,T){const m=made(o),u=(T+PRE)*FAST;if(u<0)return;view(o);g.setTransform(D,0,0,D,0,0);g.globalCompositeOperation='lighter';g.lineCap='round';const[bx,by,br]=o.bloom,ox=X+bx*k,oy=Y+by*k,RR=br*k,px=Math.max(1,Math.min(k,2));
  for(const[t,x,y,r]of o.more||[])if(T>t&&T<t+2.2)bloom(g,X+x*k,Y+y*k,r*k,(T-t)*.5);
  if(u<1.8){bloom(g,ox,oy,RR,u);const open=1-Math.exp(-8*u);
   const at=(p,e)=>{const A=RR*open,x=ox+p.ox*A,y=oy+p.oy*A+RR*.3*Math.min(u,.9)**2,m=1-e,cy=y+(p.y-y)*.35,cx=x+(p.x-x)*.12;return[m*m*x+2*m*e*cx+e*e*p.x,m*m*y+2*m*e*cy+e*e*p.y]};
@@ -75,8 +76,8 @@ function sparkle(g,o,T){const m=made(o),u=T+PRE;if(u<0)return;view(o);g.setTrans
 /* t: seconds from midnight, negative before it. The night comes down in the second before the countdown */
 const START=()=>-TEN;
 function frame(g,t){const n=SCENES.length-1,s=START();if(t>=END+1||t<s-1){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);return}
- const own=SCENES.slice(0,n).map(o=>o.secs||0),sum=own.reduce((a,b)=>a+b,0),open=own.filter(v=>!v).length,even=!open||sum>=TEN;let i=n,T=t,slot=0;if(t<0){i=-1;T=t-s;do{if(++i)T-=slot;slot=even?TEN/n:own[i]||(TEN-sum)/open}while(i<n-1&&T>=slot)}
- shown=i;/* app */picture(g,SCENES[i],T,i>0&&T<.5?SCENES[i-1]:null);sparkle(g,SCENES[i],T);if(i<n&&T>slot-PRE)sparkle(g,SCENES[i+1],T-slot);
+ const own=SCENES.slice(0,n).map(o=>o.secs||0),sum=own.reduce((a,b)=>a+b,0),open=own.filter(v=>!v).length,even=!open||sum>=TEN;let i=n,T=t,slot=even?TEN/n:own[n-1]||(TEN-sum)/open,was=slot;if(t<0){i=-1;T=t-s;do{if(++i)T-=slot;was=slot;slot=even?TEN/n:own[i]||(TEN-sum)/open}while(i<n-1&&T>=slot)}
+ shown=i;/* app */picture(g,SCENES[i],T,i>0&&T<.28?SCENES[i-1]:null,was);sparkle(g,SCENES[i],T);if(i<n&&T>slot-PRE)sparkle(g,SCENES[i+1],T-slot);
  if(t<0&&t>=-10){const f=((t%1)+1)%1;g.setTransform(D,0,0,D,0,0);g.globalAlpha=1-f*.4;g.fillStyle='#FFEFD0';g.font=`400 ${Math.round(cl(W*.062,40,64))}px "Cormorant Garamond",Didot,Georgia,serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(String(Math.ceil(-t)),cl(W*.06,42,70),cl(H*.1,42,64));g.globalAlpha=1}
  const v=t<s?cl((t-s+1)/.5):cl(END+1-t);if(v<1){g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='destination-in';g.globalAlpha=v;g.fillRect(0,0,cv.width,cv.height);g.globalAlpha=1;g.globalCompositeOperation='source-over'}}
 

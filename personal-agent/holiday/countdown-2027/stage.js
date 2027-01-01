@@ -58,7 +58,7 @@ const screen=(c,on,d,T)=>{c.globalAlpha=1;c.fillStyle='#0A0B1E';c.fillRect(SX-5,
   c.globalAlpha=on;c.fillStyle='#8E1F3A';c.beginPath();c.arc(...e,5.2,0,6.3);c.fill();c.fillStyle='#FFF3DC';c.beginPath();c.arc(...e,2.3,0,6.3);c.fill();c.globalAlpha=.35*on*(1-(T*.9)%1);c.strokeStyle='#8E1F3A';c.lineWidth=1.2;c.beginPath();c.arc(...e,6+14*((T*.9)%1),0,6.3);c.stroke()}
  c.globalAlpha=1};
 const MOTE=Array.from({length:80},()=>({x:R(),p:R(),v:R(.05,.13),r:R(.4,1)}));
-scene({name:'Interviews',secs:3.2,bloom:[500,104,108],phone:[1.3,500,322],ground:600,
+scene({name:'Interviews',secs:3,bloom:[500,104,108],phone:[1.3,500,322],ground:600,
  sky(c){const g=c.createLinearGradient(0,-40,0,640);['#04060F','#081026','#121A3C','#2B2348','#4A2E4C'].forEach((q,i)=>g.addColorStop(i/4,q));c.fillStyle=g;c.fillRect(-4000,-4000,9000,9000);glow(c,500,560,680,'190,96,104',.24,130);for(let i=0;i<160;i++)dot(c,R(-300,1300),R(-500,400),R(.3,.9),'#DDE6FF',R(.08,.5));c.globalAlpha=1},
  paint(c){/* the back of the stage, night blue, and the boards */
   let g=c.createLinearGradient(0,TOP,0,F);g.addColorStop(0,'#070A1C');g.addColorStop(.6,'#141736');g.addColorStop(1,'#3A2444');c.fillStyle=g;c.fillRect(L,TOP,RT-L,F-TOP);
