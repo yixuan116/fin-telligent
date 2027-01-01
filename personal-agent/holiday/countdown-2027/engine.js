@@ -91,7 +91,7 @@ const LAND = 3;                  // s after midnight the month turns behind the 
 const BUDGET = 256e6;            // bytes the painted scenes may take: a big tablet with every scene stays inside its canvas limit
 const SLOW = 34;                 // ms a frame: slower than this, the pixel ratio goes to 1
 const FACE = '400 250px "Cormorant Garamond"';
-let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0, out = null;
+let low = false, serif = false, run = null, g = null, raf = 0, timer = 0, seen = "", moved = 0, frames = 0, out = null, more = null, own = null;
 
 function ratio(w, h) {
   const d = Math.min(low ? 1 : 2, devicePixelRatio || 1);
@@ -144,6 +144,7 @@ function place() {
     seen = box; moved = performance.now();
     Object.assign(cv.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
     Object.assign(out.style, { left: "auto", right: innerWidth - r.right + 14 + "px", top: r.top + 14 + "px" });
+    Object.assign(more.style, { left: "auto", right: innerWidth - r.right + 22 + out.offsetWidth + "px", top: r.top + 14 + "px" });
   }
   if (W < 2) { fit(); return true; }
   if ((r.width !== W || r.height !== H) && performance.now() - moved > 200) { fit(); ready().catch(fail); return true; }
@@ -161,12 +162,17 @@ function begin(auto) {
   cv.addEventListener("click", quiet);   // a stray tap never ends it: End and Escape do
   document.body.prepend(cv);
   /* The way out, at any moment: quiet while it counts, plain from midnight on. */
-  out = document.createElement("button");
-  out.type = "button"; out.textContent = "End"; out.className = "cd-end"; out.setAttribute("aria-label", "End the New Year countdown");
-  Object.assign(out.style, { position: "fixed", zIndex: "9", visibility: "hidden", boxSizing: "border-box", minWidth: "64px", height: "44px", padding: "0 20px", margin: "0", borderRadius: "999px", border: "1px solid rgba(255,239,208,.55)", background: "rgba(8,10,28,.45)", color: "#FFEFD0", font: '400 17px "Cormorant Garamond",Didot,Georgia,serif', letterSpacing: ".04em", cursor: "pointer", opacity: ".55", transition: "opacity .6s" });
-  for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"]) out.addEventListener(t, (e) => e.stopPropagation());
-  out.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); end(); });
-  cv.after(out);
+  const button = (text, name, label, act) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = text; b.className = name; b.setAttribute("aria-label", label);
+    Object.assign(b.style, { position: "fixed", zIndex: "9", visibility: "hidden", boxSizing: "border-box", minWidth: "64px", height: "44px", padding: "0 20px", margin: "0", borderRadius: "999px", border: "1px solid rgba(255,239,208,.55)", background: "rgba(8,10,28,.45)", color: "#FFEFD0", font: '400 17px "Cormorant Garamond",Didot,Georgia,serif', letterSpacing: ".04em", cursor: "pointer", opacity: ".55", transition: "opacity .6s" });
+    for (const t of ["pointerdown", "pointerup", "mousedown", "mouseup", "touchstart", "touchend"]) b.addEventListener(t, (e) => e.stopPropagation());
+    b.addEventListener("click", (e) => { e.stopPropagation(); e.preventDefault(); act(); });
+    return b;
+  };
+  out = button("End", "cd-end", "End the New Year countdown", end);
+  more = button("Replay", "cd-replay", "Play the New Year countdown again", again);   // there from midnight on
+  cv.after(more, out);
   g = cv.getContext("2d");
   W = H = 0; seen = ""; shown = -1; frames = 0;
   run = { auto, M: auto ? env.midnight : null, live: false, landed: false, slow: [], prev: 0 };
@@ -178,9 +184,32 @@ function end() {
   const r = run; run = null;
   removeEventListener("keydown", key, true);
   if (cv) { cv.remove(); cv.width = cv.height = 0; }
-  if (out) { out.remove(); out = null; }
+  if (out) { out.remove(); more.remove(); out = more = null; }
   free(); wipe.width = wipe.height = 0; g = null; W = H = 0; shown = -1;
   if (r && r.live) { env.hold(false); hush(); }
+}
+/* Replay: from the count of twenty again, in the same place. The calendar
+   stays covered, and the sound stays allowed: the page closes it only once
+   the picture is gone. A first showing that had no tap before it, and so no
+   sound, gets its own from this tap. */
+async function again() {
+  const r = run;
+  if (!r || !r.live || r.M === null) return;
+  cancelAnimationFrame(raf); clearTimeout(timer); raf = timer = 0;
+  r.M = null; r.auto = false; r.slow = []; r.prev = 0; shown = -1;
+  more.style.visibility = "hidden"; setTimeout(() => { if (run === r && [document.body, more].includes(document.activeElement)) out.focus({ preventScroll: true }); }, 1000);   // on to End, but not at once: a second quick Enter must not close it
+  try {
+    if (music) music.stop();
+    music = null; tune();
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!audio && A && window.paCountdownSound) { audio = own = own || new A(); audio.resume(); music = window.paCountdownSound(audio); }
+  } catch { music = null; }
+  try {
+    await ready();
+    if (run !== r) return;
+    if (r.M === null) r.M = Date.now() + (TEN + .4) * 1000;
+    step();
+  } catch (e) { fail(e); }
 }
 function fail(e) { try { end(); } catch {} try { console.warn("countdown off:", e); } catch {} }
 function key(e) {
@@ -215,7 +244,7 @@ function step() {
       frames++;
       for (let i = 0; i < shown - 1; i++) drop(SCENES[i]);
     }
-    if (t >= 0 || calm) out.style.opacity = "1";
+    { const up = t >= 0 || calm; out.style.opacity = up ? "1" : ".55"; more.style.opacity = up ? "1" : "0"; more.style.visibility = t >= 0 && !calm ? "" : "hidden"; }
     if (t >= LAND && !run.landed) { run.landed = true; land(); }
     pace();
     next(0);
@@ -263,7 +292,7 @@ function tune() {
   } catch { audio = music = null; }
 }
 function hear(t) { try { if (music && audio.state === "running") music.at(t); } catch { music = null; } }
-const hush = () => { try { if (music) music.stop(); if (audio) audio.suspend(); } catch {} music = null; };
+const hush = () => { try { if (music) music.stop(); if (audio) audio.suspend(); if (own) own.close(); } catch {} music = own = null; };
 
 const api = {
   /* The real one: painted ahead, then played as the clock reaches it. */
