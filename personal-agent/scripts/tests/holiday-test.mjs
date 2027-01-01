@@ -66,7 +66,7 @@
      joined halfway, nothing after midnight, the star in January 2027 only,
      a tap, a click and Escape, typing through it, five scenes, ?fx=countdown,
      reduced motion, offline, its files missing, the cap and its moving
-     tassel, the stage, the desk, the music against the clock; run first, on its own
+     tassel, the stage, the desk, the road north, the music against the clock; run first, on its own
 
    Screenshots go to HOLIDAY_SHOTS when it is set (to be kept), else .run/. */
 import { launch } from "../cdp.mjs";
@@ -182,8 +182,8 @@ async function countdownClock(){
   await fake(p,"2026-12-31T23:54:40");await wait(1500);
   check("countdown: 23:54:40: still nothing loaded",(await cd(p)).loaded===false);
   await fake(p,"2026-12-31T23:59:40");
-  let s=await until(p,s=>s.made===5,7000);
-  check("countdown: before 23:59:49 the scenes are painted ahead, nothing on screen yet",s.made===5&&!s.live&&s.vis==="hidden"&&s.serif&&!s.held,s);
+  let s=await until(p,s=>s.made===6,7000);
+  check("countdown: before 23:59:49 the scenes are painted ahead, nothing on screen yet",s.made===6&&!s.live&&s.vis==="hidden"&&s.serif&&!s.held,s);
   await sample(p);
   s=await untilT(p,-10.5);
   const geo=await ev(p,`(()=>{const R=e=>{const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].map(Math.round)};const c=R(document.querySelector('${NIGHT}')),a=R(document.querySelector('#canvas')),t=R(document.querySelector('header.top')),d=R(document.querySelector('#dock'));
@@ -193,7 +193,7 @@ async function countdownClock(){
   const a=await samples(p),live=a.filter(x=>x.live),runs=runsOf(a);
   check("countdown: it starts by itself at 23:59:49, the page already open",live.length>50&&live[0].c>=-11.01&&live[0].c<=-10.7,live[0]);
   check("countdown: its clock is the device's, throughout",live.every(x=>Math.abs(x.t-x.c)<0.05));
-  check("countdown: Home, the cap at 23:59:52.1, the stage at 23:59:54.2, the desk at 23:59:57.2, 2027 from midnight itself",JSON.stringify(runs.map(x=>x.s))==='["Home","Graduation","Interviews","Building","2027"]'&&[-7.9,-5.8,-2.8,0].every((t,i)=>runs[i+1].at>=t-0.001&&runs[i+1].at<t+0.15),runs);
+  check("countdown: Home, the cap at 23:59:51.2, the stage at 23:59:52.4, the desk at 23:59:55.1, the friends at 23:59:57.8, 2027 from midnight itself",JSON.stringify(runs.map(x=>x.s))==='["Home","Graduation","Interviews","Building","North","2027"]'&&[-8.8,-7.6,-4.9,-2.2,0].every((t,i)=>runs[i+1].at>=t-0.001&&runs[i+1].at<t+0.15),runs);
   check("countdown: over 11 s after midnight (10 s, then the fade)",Math.abs(live.at(-1).c-11)<0.25,live.at(-1));
   const turn=a.find(x=>x.mk==="2027-01");
   check("countdown: December turns to January 2027 about 3 s after midnight, behind the night",!!turn&&turn.c>=3&&turn.c<3.4&&turn.night&&a.filter(x=>x.c<3).every(x=>x.mk==="2026-12"),turn);
@@ -209,7 +209,7 @@ async function countdownClock(){
   await fresh(p);await click(p,OTHERS[0][1]);await wait(200);await fake(p,"2026-12-31T23:59:54");await wait(300);
   check("countdown: on another tab nothing plays",(await cd(p)).dom===0);
   await click(p,CAL);s=await until(p,s=>s.live&&s.frames>2,4000);
-  check("countdown: Calendar opened halfway joins in the middle, at the clock's moment",s.live&&s.t>-6&&s.t<-2&&s.shown===(s.t<-5.8?"Graduation":s.t<-2.8?"Interviews":"Building"),s);
+  check("countdown: Calendar opened halfway joins in the middle, at the clock's moment",s.live&&s.t>-6&&s.t<-2&&s.shown===(s.t<-4.9?"Interviews":s.t<-2.2?"Building":"North"),s);
   /* Hidden for a moment, then back. */
   await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));true`);await wait(150);
   const f0=(await cd(p)).frames;await wait(700);const f1=(await cd(p)).frames;
@@ -254,7 +254,7 @@ async function countdownScenes(){
   /* More scenes: three test-only files, one line each in ORDER, in a copy of
      the folder that this page alone is pointed at. */
   {const dir=SP+"/dev/holiday/countdown-test/",names=["t1","t2","t3"];mkdirSync(dir,{recursive:true});
-   for(const n of ["engine","home","cap","stage","desk","sound","year"])writeFileSync(dir+n+".js",readFileSync(SP+"/dev/holiday/countdown-2027/"+n+".js"));
+   for(const n of ["engine","home","cap","stage","desk","north","sound","year"])writeFileSync(dir+n+".js",readFileSync(SP+"/dev/holiday/countdown-2027/"+n+".js"));
    await fresh(p);await fake(p,"2026-12-31T12:00:00");await reopen(p);
    await ev(p,`(()=>{const P=HTMLScriptElement.prototype,d=Object.getOwnPropertyDescriptor(P,'src');Object.defineProperty(P,'src',{configurable:true,get:d.get,set(v){d.set.call(this,String(v).replace('countdown-2027/','countdown-test/'))}});return true})()`);
    /* The page has been open, and has played it, before the scenes come. */
@@ -264,11 +264,11 @@ async function countdownScenes(){
    for(let k=0;k<60;k++){if(await ev(p,`Promise.all(['engine','t3'].map(n=>fetch('/holiday/countdown-test/'+n+'.js',{cache:'no-store'}).then(r=>r.text()))).then(a=>a[0].includes('"t3"')&&a[1].includes('test only'))`))break;await wait(250)}
    await fake(p,"2026-12-31T23:59:42");await sample(p);await untilT(p,0.3);await wait(500);
    await p.key("Escape");await wait(200);
-   const r=runsOf(await samples(p)),want=["Home",...names,"Graduation","Interviews","Building","2027"],at=[1,2,3,4].map(i=>-10+0.84*i).concat(-5.8,-2.8,0);
-   check("countdown: with three test-only scenes, all in order, the stage and the desk their own seconds, the rest shared evenly, and 2027 at exactly midnight",JSON.stringify(r.map(x=>x.s))===JSON.stringify(want)&&r.slice(1).every((x,i)=>x.at>=at[i]-0.001&&x.at<at[i]+0.2),r);
-   check("countdown: a page already open has the scenes added after it loaded; Escape ended it",JSON.stringify(had)==='["Home","Graduation","Interviews","Building","2027"]'&&(await cd(p)).dom===0&&r.length===8,{had,s:await cd(p)});}
+   const r=runsOf(await samples(p)),want=["Home",...names,"Graduation","Interviews","Building","North","2027"],at=[1,2,3,4].map(i=>-10+0.48*i).concat(-7.6,-4.9,-2.2,0);
+   check("countdown: with three test-only scenes, all in order, the stage, the desk and the friends their own seconds, the rest shared evenly, and 2027 at exactly midnight",JSON.stringify(r.map(x=>x.s))===JSON.stringify(want)&&r.slice(1).every((x,i)=>x.at>=at[i]-0.001&&x.at<at[i]+0.2),r);
+   check("countdown: a page already open has the scenes added after it loaded; Escape ended it",JSON.stringify(had)==='["Home","Graduation","Interviews","Building","North","2027"]'&&(await cd(p)).dom===0&&r.length===9,{had,s:await cd(p)});}
   {const read=f=>readFileSync(new URL("../../"+f,import.meta.url),"utf8"),order=(read("holiday/countdown-2027/engine.js").match(/const ORDER = \[([^\]]*)\]/)||[])[1].match(/"[a-z0-9-]+"/g).map(x=>x.slice(1,-1)),sw=read("sw.js");
-   check("countdown: the order is home, cap, stage, desk, 2027; every file is in sw.js's list, the music too",order.join()==="home,cap,stage,desk,year"&&["engine","sound",...order].every(n=>sw.includes(`"/holiday/countdown-2027/${n}.js"`)),order);}
+   check("countdown: the order is home, cap, stage, desk, north, 2027; every file is in sw.js's list, the music and its recording too",order.join()==="home,cap,stage,desk,north,year"&&sw.includes(`"/holiday/countdown-2027/jazz.mp3"`)&&["engine","sound",...order].every(n=>sw.includes(`"/holiday/countdown-2027/${n}.js"`)),order);}
   const errs=await ev(p,`window.__errs||[]`);check("countdown: no page errors on the way",!errs.length,errs);
  }catch(e){bad++;console.log("FAIL","countdown, the scenes, threw",String(e&&e.stack||e).slice(0,600))}
  finally{await b.close();rmSync(prof,{recursive:true,force:true})}
@@ -300,14 +300,14 @@ async function countdownStar(w,h,phone){
    check(`${w}px countdown: a tap on the star plays it from the start, and does not open the day`,s.live&&s.t<-10&&await dayHead(p)===was,{s,lag});
    console.log(`${w}px countdown: tap to night ${lag} ms`);
    await untilT(p,-9.85);await p.shot(`${SHOTS}/countdown-home-forming-${w}.png`);
-   await untilT(p,-8.8);await p.shot(`${SHOTS}/countdown-home-${w}.png`);
-   await untilT(p,-7.75);await p.shot(`${SHOTS}/countdown-cap-forming-${w}.png`);
-   await untilT(p,-6.8);await p.shot(`${SHOTS}/countdown-cap-${w}.png`);
+   await untilT(p,-9.25);await p.shot(`${SHOTS}/countdown-home-${w}.png`);
+   await untilT(p,-8.7);await p.shot(`${SHOTS}/countdown-cap-forming-${w}.png`);
+   await untilT(p,-8);await p.shot(`${SHOTS}/countdown-cap-${w}.png`);
    await untilT(p,4.2);await p.shot(`${SHOTS}/countdown-2027-${w}.png`);
    await over(p,20000);await wait(400);
    const a=await samples(p),r=runsOf(a),lv=a.filter(x=>x.live);
    const fr=(await cd(p)).frames;
-   check(`${w}px countdown: replayed: Home, the cap, the stage, the desk, then 2027 ten seconds after 10 came up, gone 11 s later`,JSON.stringify(r.map(x=>x.s))==='["Home","Graduation","Interviews","Building","2027"]'&&lv[0].t<-10.6&&r[4].at>=0&&r[4].at<0.2&&Math.abs(lv.at(-1).t-11)<0.3,{r,last:lv.at(-1)});
+   check(`${w}px countdown: replayed: Home, the cap, the stage, the desk, the friends, then 2027 ten seconds after 10 came up, gone 11 s later`,JSON.stringify(r.map(x=>x.s))==='["Home","Graduation","Interviews","Building","North","2027"]'&&lv[0].t<-10.6&&r[5].at>=0&&r[5].at<0.2&&Math.abs(lv.at(-1).t-11)<0.3,{r,last:lv.at(-1)});
    {const q=await st(p);check(`${w}px countdown: afterwards January as it was: its stars running, the star there`,q.effect==="stars"&&q.running&&await shownMk(p)==="2027-01"&&await nCd(p)===1&&(await cd(p)).dom===0,q);}
    /* The rest of the cell opens the day. */
    await ev(p,`document.querySelector('.agenda.up .shut')?.click();true`);
@@ -385,18 +385,19 @@ async function countdownStill(){
 async function countdownOffline(){
  const prof=SP+"/chrome-prof-cd-off";rmSync(prof,{recursive:true,force:true});
  let b=await launch(prof,{size:"1300,900",extra:QUIET});
- const has=`(async()=>{const o=[];for(const n of ['engine','home','cap','stage','desk','sound','year'])o.push(!!(await caches.match('/holiday/countdown-2027/'+n+'.js')));return o.every(Boolean)})()`;
+ const has=`(async()=>{const o=[];for(const n of ['engine','home','cap','stage','desk','north','sound','year','jazz'])o.push(!!(await caches.match('/holiday/countdown-2027/'+(n==='jazz'?'jazz.mp3':n+'.js'))));return o.every(Boolean)})()`;
  try{
   let p=await b.page("about:blank");
   await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);await ev(p,`navigator.serviceWorker.ready.then(()=>true)`);
   let kept=false;for(let k=0;k<80&&!kept;k++){kept=await ev(p,has);if(!kept)await wait(250)}
-  check("countdown: its seven files are kept for offline after one visit",kept);
+  check("countdown: its nine files are kept, the recording too for offline after one visit",kept);
   await wait(3000);await b.close();
   b=await launch(prof,{size:"1300,900",extra:[...QUIET,...NO_NET]});p=await b.page("about:blank");
   await p.goto(`${B}/?fx=countdown`);await wait(500);await setup(p);await click(p,CAL);
   let s=await until(p,s=>s.live&&s.frames>0,12000);
   check("countdown: offline it plays",s.live&&s.frames>0,s);
-  await ev(p,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);for(const n of ['engine','home','cap','stage','desk','sound','year'])await c.delete('/holiday/countdown-2027/'+n+'.js')}return true})()`);
+  {const n=await ev(p,`fetch('holiday/countdown-2027/jazz.mp3').then(r=>r.ok?r.arrayBuffer():null).then(b=>b&&new OfflineAudioContext(2,44100,44100).decodeAudioData(b)).then(b=>b?b.duration:0)`);check("countdown: offline the recording is there and whole",n>21&&n<22,n);}
+  await ev(p,`(async()=>{for(const k of await caches.keys()){const c=await caches.open(k);for(const n of ['engine','home','cap','stage','desk','north','sound','year','jazz'])await c.delete('/holiday/countdown-2027/'+(n==='jazz'?'jazz.mp3':n+'.js'))}return true})()`);
   await p.goto(`${B}/?fx=countdown`);await wait(1500);await setup(p);await click(p,CAL);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await wait(6500);
   s=await cd(p);const q=await st(p),errs=await ev(p,`window.__errs||[]`);
   check("countdown: its files missing: the app and the New Year effect run on, no error",s.dom===0&&!s.held&&q.effect==="newyear"&&q.running&&await ev(p,`!!document.querySelector('#canvas .mhead h1')&&document.querySelectorAll('#tabs .tab').length>0`)&&!errs.length,{s,e:q.effect,errs});
@@ -406,7 +407,7 @@ async function countdownOffline(){
 /* The page's clock stopped at t seconds from midnight. */
 const holdAt=async(p,t)=>{await ev(p,`(()=>{const F=window.__D=window.__D||Date,at=+new F(2027,0,1)+(${t})*1000;window.Date=class extends F{constructor(...a){a.length?super(...a):super(at)}static now(){return at}};return true})()`);const f=(await cd(p)).frames;return until(p,s=>s.live&&s.frames>f+2,6000)};
 /* px(x,y): the picture's colour there, in the scene's units (phone: its zoom on a phone), a mean of 3 x 3. */
-const lookAt=(p,phone,q)=>ev(p,`(()=>{const s=paCountdown.state(),W=s.w,H=s.h,near=W<600,f=near?${phone}:[1,500,300],k=Math.max(Math.min(W/1000,H/600),near?0:H/600)*f[0],X=W/2-f[1]*k,Y=H/2-f[2]*k,g=document.querySelector('${NIGHT}').getContext('2d'),
+const lookAt=(p,phone,q,fit=1)=>ev(p,`(()=>{const s=paCountdown.state(),W=s.w,H=s.h,near=W<600,f=near?${phone}:[1,500,300],k=Math.max(Math.min(W/1000,H/600),near?0:Math.min(H/600,W/${fit}))*f[0],X=W/2-f[1]*k,Y=H/2-f[2]*k,g=document.querySelector('${NIGHT}').getContext('2d'),
  px=(x,y)=>{const d=g.getImageData(Math.round((x*k+X)*s.D)-1,Math.round((y*k+Y)*s.D)-1,3,3).data,o=[0,0,0];for(let i=0;i<d.length;i+=4)for(let j=0;j<3;j++)o[j]+=d[i+j]/9;return o.map(Math.round)},sum=c=>c[0]+c[1]+c[2],red=c=>c[0]>c[2]*1.5&&c[0]>40;return (${q})})()`);
 /* Scene 2: the picture itself, and what of it moves. Pixels are read from
    the canvas and placed in the scene's own units (engine.js, view()). */
@@ -419,15 +420,15 @@ async function countdownCap(){
    await p.emulate(phone?{width:w,height:h,dpr:2,mobile:true}:{width:w,height:h,dpr:1,mobile:false});
    await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);
    const grab=n=>ev(p,`(()=>{const c=document.querySelector('${NIGHT}');window.__g${n}={w:c.width,h:c.height,t:paCountdown.state().t,d:c.getContext('2d').getImageData(0,0,c.width,c.height).data};return __g${n}.t})()`);
-   const s=await holdAt(p,-7);
-   check(`${w}px countdown: at 23:59:53 the cap is on screen`,s.live&&s.shown==="Graduation"&&s.t===-7,s);
-   await holdAt(p,-6.9);const t1=await grab(1);await holdAt(p,-6.4);const t2=await grab(2);await ev(p,`(window.Date=__D,true)`);
+   const s=await holdAt(p,-8);
+   check(`${w}px countdown: at 23:59:52 the cap is on screen`,s.live&&s.shown==="Graduation"&&s.t===-8,s);
+   await holdAt(p,-8.14);const t1=await grab(1);await holdAt(p,-7.96);const t2=await grab(2);await ev(p,`(window.Date=__D,true)`);
    const q=await ev(p,`(()=>{const s=paCountdown.state(),W=s.w,H=s.h,near=W<600,f=near?[1.45,505,330]:[1,500,300],k=Math.max(Math.min(W/1000,H/600),near?0:H/600)*f[0],X=W/2-f[1]*k,Y=H/2-f[2]*k,A=__g1.d,Z=__g2.d,o={tassel:0,rest:0,lit:0,at:[]};
     for(let y=0;y<__g1.h;y++)for(let x=0;x<__g1.w;x++){const i=(y*__g1.w+x)*4,u=(x/s.D-X)/k,v=(y/s.D-Y)/k;if(u<240||u>880||v<180||v>600)continue;
      const cord=(u>485&&u<700&&v>250&&v<316)||(u>640&&v>290),d=Math.abs(A[i]-Z[i])+Math.abs(A[i+1]-Z[i+1])+Math.abs(A[i+2]-Z[i+2]);
      if(!cord&&A[i]+A[i+1]+A[i+2]>200)o.lit++;if(d>12){if(cord)o.tassel++;else{o.rest++;if(o.at.length<5)o.at.push([u|0,v|0,d])}}}
     window.__g1=window.__g2=null;return o})()`);
-   check(`${w}px countdown: half a second apart the tassel has moved and the rest of the cap has not`,q.tassel>300&&q.rest===0&&q.lit>500&&t2-t1<0.8,{...q,t1,t2});
+   check(`${w}px countdown: from one moment to the next the tassel has moved and the rest of the cap has not`,q.tassel>300&&q.rest===0&&q.lit>500&&t2-t1<0.8,{...q,t1,t2});
    await p.key("Escape");await wait(200);
   }
   const errs=await ev(p,`window.__errs||[]`);check("countdown, the cap: no page errors",!errs.length,errs);
@@ -435,20 +436,19 @@ async function countdownCap(){
  finally{await b.close();rmSync(prof,{recursive:true,force:true})}
 }
 
-/* The music. Every AudioContext the page makes and every string it starts
-   are noted; a string's moment is the countdown's clock as it is handed
-   over plus how far ahead it is set, so a slow frame shows. */
-const EAR=`(()=>{const A=window.AudioContext;window.__ac=[];window.__notes=[];window.__peak=0;
+/* The music. Every AudioContext the page makes and every start of the
+   recording are noted; while it plays, where the recording is against the
+   countdown's clock is read every 50 ms (the file begins 10.5 s before
+   midnight). */
+const EAR=`(()=>{const A=window.AudioContext;window.__ac=[];window.__notes=[];window.__peak=0;window.__worst=0;window.__reads=0;let on=null;
  window.AudioContext=class extends A{constructor(...a){super(...a);__ac.push(this)}};
  const c0=AudioNode.prototype.connect;AudioNode.prototype.connect=function(to,...a){if(to===this.context.destination&&this.context instanceof A&&!this.__an){const n=this.__an=this.context.createAnalyser();c0.call(this,n);window.__an=n}return c0.call(this,to,...a)};
- const s0=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(w){const s=paCountdown.state();__notes.push({t:s.t+(w-this.context.currentTime),f:this.frequency.value});return s0.call(this,w)};
- setInterval(()=>{if(!window.__an)return;const d=new Float32Array(__an.fftSize);__an.getFloatTimeDomainData(d);for(const v of d)__peak=Math.max(__peak,Math.abs(v))},50);return true})()`;
-const ears=p=>ev(p,`({ac:__ac.map(a=>a.state),notes:__notes.length,peak:__peak,first:__notes[0]||null})`);
-/* The notes heard from `from` to `to` against the score: the furthest from its moment, how many are missing. */
-const against=(p,from,to)=>ev(p,`(()=>{const S=paCountdownSound(new OfflineAudioContext(2,44100,44100)).score.filter(n=>n[0]>=${from}&&n[0]<=${to}),left=__notes.slice();let worst=0,missing=0;
- for(const [at,n] of S){const f=440*Math.pow(2,(n-69)/12);for(let two=0;two<2;two++){let i=-1,e=9;left.forEach((x,j)=>{if(Math.abs(x.f-f)<f*0.001&&Math.abs(x.t-at)<Math.abs(e)){e=x.t-at;i=j}});if(i<0||Math.abs(e)>0.25)missing++;else{left.splice(i,1);if(Math.abs(e)>Math.abs(worst))worst=e}}}
- const near=(at,n)=>{const f=440*Math.pow(2,(n-69)/12);return __notes.filter(x=>Math.abs(x.f-f)<f*0.001).map(x=>x.t-at).sort((a,b)=>Math.abs(a)-Math.abs(b))[0]};
- return {n:S.length,worst,missing,ten:near(-10,43),midnight:near(0,43),top:near(0,83)}})()`);
+ const B=AudioBufferSourceNode.prototype,s0=B.start,e0=B.stop;B.start=function(w,pos){const t=paCountdown.state().t;on={n:this,ac:this.context,cur:this.context.currentTime,pos};__notes.push({t,pos});return s0.call(this,w,pos)};B.stop=function(){if(on&&on.n===this)on=null;return e0.apply(this,arguments)};
+ setInterval(()=>{if(on&&on.ac.state==='running'&&!document.hidden){const t=paCountdown.state().t;if(t!==null&&on.ac.currentTime>on.cur+.1){const d=on.ac.currentTime-on.cur+on.pos-(t+10.5);__reads++;if(Math.abs(d)>Math.abs(__worst))__worst=d}}
+  if(!window.__an)return;const d=new Float32Array(__an.fftSize);__an.getFloatTimeDomainData(d);for(const v of d)__peak=Math.max(__peak,Math.abs(v))},50);return true})()`;
+const ears=p=>ev(p,`({ac:__ac.map(a=>a.state),notes:__notes.length,peak:__peak,worst:__worst,reads:__reads,first:__notes[0]||null})`);
+/* Started where the clock was, and never far from it since. */
+const inTime=e=>!!e.first&&Math.abs(e.first.pos-e.first.t-10.5)<0.05&&e.reads>5&&Math.abs(e.worst)<0.05;
 const jsCal=p=>ev(p,`document.querySelector(${JSON.stringify(CAL)}).click(),true`);
 /* A tap that means nothing: on the title. */
 const tapTitle=async p=>{const m=await midOf(p,'#canvas .mhead h1');await p.click(m.x,m.y);await wait(400)};
@@ -461,10 +461,9 @@ async function countdownMusic(){
   /* From the star, on an ordinary day. */
   await fresh(p);await fake(p,"2027-03-05T12:00:00");await ev(p,EAR);await reopen(p);await tapTitle(p);
   check("countdown music: on any other day taps make no AudioContext",(await ears(p)).ac.length===0,await ears(p));
-  await goMonth(p,"2027-01",300);await tapStar(p);await untilT(p,1.6);e=await ears(p);q=await against(p,-10,1.5);
-  check("countdown music: a tap on the star plays it from the start, first bar at 10, midnight chord at 0, within 50 ms",e.ac.length===1&&e.ac[0]==="running"&&e.peak>0.01&&[q.ten,q.midnight,q.top].every(x=>Math.abs(x)<0.05),{e,q});
-  check("countdown music: every note of the score to that point, each within 50 ms of the clock",q.missing===0&&q.n>90&&Math.abs(q.worst)<0.05,q);
-  console.log("countdown music, from the star: worst note",Math.round(q.worst*1000),"ms; peak",e.peak.toFixed(2));
+  await goMonth(p,"2027-01",300);await tapStar(p);await untilT(p,1.6);e=await ears(p);
+  check("countdown music: a tap on the star starts the recording once, from its beginning, within 50 ms of the clock past midnight",e.ac.length===1&&e.ac[0]==="running"&&e.notes===1&&e.first.t>=-10.5&&e.first.t<-10&&e.peak>0.01&&e.reads>100&&inTime(e),e);
+  console.log("countdown music, from the star: started at",e.first.t.toFixed(2),"s, furthest from the clock",Math.round(e.worst*1000),"ms; peak",e.peak.toFixed(2));
   await p.key("Escape");const st0=await ev(p,`__ac[0].state`);await wait(300);const n1=(await ears(p)).notes;await wait(600);e=await ears(p);
   check("countdown music: Escape silences it at once, and the context is closed",st0!=="running"&&e.ac[0]==="closed"&&e.notes===n1,{st0,e});
   /* ?fx=countdown with nothing allowed: silent, the pictures play. */
@@ -476,8 +475,8 @@ async function countdownMusic(){
   await fake(p,"2026-12-31T12:30:00");await wait(1300);await tapTitle(p);e=await ears(p);await tapTitle(p);const e2=await ears(p);
   check("countdown music: Dec 31: before noon a tap makes nothing; from noon the first tap makes one context, suspended",!am.ac.length&&e.ac.length===1&&e.ac[0]==="suspended"&&e2.ac.length===1&&e2.ac[0]==="suspended"&&!e2.notes,{am,e,e2});
   /* Joining halfway. */
-  await fake(p,"2026-12-31T23:59:53");s=await until(p,s=>s.live,6000);const joined=s.t;await untilT(p,-2.5);e=await ears(p);const lo=await ev(p,`Math.min(...__notes.map(x=>x.t))`);q=await against(p,joined+0.3,-2.6);
-  check("countdown music: joined halfway it starts from that moment, nothing already over, within 50 ms",joined>-7.2&&joined<-3.5&&e.ac[0]==="running"&&lo>=joined-0.3&&q.missing===0&&q.n>5&&Math.abs(q.worst)<0.05,{joined,lo,e,q});
+  await fake(p,"2026-12-31T23:59:53");s=await until(p,s=>s.live,6000);const joined=s.t;await untilT(p,-2.5);e=await ears(p);
+  check("countdown music: joined halfway the recording starts from that moment, once, within 50 ms",joined>-7.2&&joined<-3.5&&e.ac[0]==="running"&&e.notes===1&&e.first.t>=joined-0.05&&e.first.t<joined+1.5&&inTime(e),{joined,e});
   /* Hidden, then back. */
   await ev(p,`Object.defineProperty(document,'hidden',{configurable:true,get:()=>true});document.dispatchEvent(new Event('visibilitychange'));true`);await wait(150);const h1=await ears(p);await wait(1300);const h2=await ears(p);
   await ev(p,`delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));true`);await wait(700);e=await ears(p);
@@ -510,15 +509,15 @@ async function countdownStage(){
   const LINE=`[.33,.5,.66].map(t=>{const x=444+t*262,y=322-128*Math.pow(t,1.75)-9*Math.sin(t*8.2)*(1-t)-4*t;let m=999;for(let e=-3;e<=3;e+=.5)m=Math.min(m,sum(px(x,y+e)));return m})`;
   for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
    await p.emulate(phone?{width:w,height:h,dpr:3,mobile:true}:{width:w,height:h,dpr:1,mobile:false});
-   await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await until(p,s=>s.made===5,8000);
-   await hold(-5.3);const shut=await look(`({left:px(405,420),right:px(595,420)})`);   // the curtains have just begun to part
-   let s=await hold(-4.95);await p.shot(`${SHOTS}/countdown-stage-55-${w}.png`);
+   await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await until(p,s=>s.made===6,8000);
+   await hold(-7.1);const shut=await look(`({left:px(405,420),right:px(595,420)})`);   // the curtains have just begun to part
+   let s=await hold(-6.75);await p.shot(`${SHOTS}/countdown-stage-5325-${w}.png`);
    const a=await look(`({left:px(405,420),right:px(595,420),far:px(660,420),her:px(371,415),by:[px(345,415),px(400,415)],screen:px(575,166)})`);
-   check(`${w}px countdown: 23:59:55: the curtains are open (velvet before, the stage now)`,s.shown==="Interviews"&&[shut.left,shut.right].every(c=>c[0]>c[2])&&[a.left,a.right,a.far].every(c=>c[2]>c[0]),{s,shut,a});
-   check(`${w}px countdown: 23:59:55: she is on stage, dark against it; the screen still dark`,a.by.every(c=>c[2]>a.her[2]+15)&&a.screen.reduce((x,y)=>x+y)<200,a);
-   s=await hold(-3.55);await p.shot(`${SHOTS}/countdown-stage-565-${w}.png`);
+   check(`${w}px countdown: 23:59:53.25: the curtains are open (velvet before, the stage now)`,s.shown==="Interviews"&&[shut.left,shut.right].every(c=>c[0]>c[2])&&[a.left,a.right,a.far].every(c=>c[2]>c[0]),{s,shut,a});
+   check(`${w}px countdown: 23:59:53.25: she is on stage, dark against it; the screen still dark`,a.by.every(c=>c[2]>a.her[2]+15)&&a.screen.reduce((x,y)=>x+y)<200,a);
+   s=await hold(-5.1);await p.shot(`${SHOTS}/countdown-stage-549-${w}.png`);
    const c=await look(`({paper:[px(575,166),px(470,200),px(700,166)].map(sum),line:${LINE}})`);
-   check(`${w}px countdown: 23:59:56.5: the screen behind her is lit, the line drawn across it`,s.shown==="Interviews"&&c.paper.every(v=>v>620)&&c.line.every(v=>v<520),c);
+   check(`${w}px countdown: 23:59:54.9: the screen behind her is lit, the line drawn across it`,s.shown==="Interviews"&&c.paper.every(v=>v>620)&&c.line.every(v=>v<520),c);
    await ev(p,`(window.Date=__D,true)`);await p.key("Escape");await wait(200);
   }
   const errs=await ev(p,`window.__errs||[]`);check("countdown, the stage: no page errors",!errs.length,errs);
@@ -535,26 +534,69 @@ async function countdownDesk(){
   const hold=t=>holdAt(p,t),STAGE="[1.3,500,322]",DESK="[1.3,500,300]";
   for(const [w,h,phone] of [[1440,900,false],[390,844,true]]){
    await p.emulate(phone?{width:w,height:h,dpr:3,mobile:true}:{width:w,height:h,dpr:1,mobile:false});
-   await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await until(p,s=>s.made===5,8000);
+   await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2026-12-31T23:59:44");await reopen(p);await until(p,s=>s.made===6,8000);
    /* The stage as it ends, then under the desk's first moments: the lit paper (right of the bars) and the middle, where closed velvet would be. */
    const give=`({paper:sum(px(712,260)),mid:[px(405,420),px(595,420)]})`,red=c=>c[0]>c[2]*1.5&&c[0]>60;
-   await hold(-2.82);const end=await lookAt(p,STAGE,give),f=[];for(const t of [-2.77,-2.74,-2.7]){const s=await hold(t);f.push({t,shown:s.shown,...await lookAt(p,STAGE,give)})}
+   await hold(-4.92);const end=await lookAt(p,STAGE,give),f=[];for(const t of [-4.87,-4.84,-4.8]){const s=await hold(t);f.push({t,shown:s.shown,...await lookAt(p,STAGE,give)})}
    check(`${w}px countdown: as the desk begins, the stage fades with its curtains open and its screen lit, never closed again`,end.paper>550&&f[0].paper>end.paper*0.6&&f.every((x,i)=>x.shown==="Building"&&!x.mid.some(red)&&x.paper<(i?f[i-1].paper:end.paper)),{end,f});
-   /* The sun where the drawing puts it: 236 of 1000 across, then 764. */
-   const suns=`({l:sum(px(236,200)),r:sum(px(764,200))})`;
-   let s=await hold(-2.2);await p.shot(`${SHOTS}/countdown-desk-578-${w}.png`);const am=await lookAt(p,DESK,suns);
-   check(`${w}px countdown: 23:59:57.8: the sun is on the left of the window`,s.shown==="Building"&&am.l>690&&am.r<am.l-60,am);
-   s=await hold(-1.1);const pm=await lookAt(p,DESK,suns);
-   check(`${w}px countdown: 23:59:58.9: the sun is on the right`,s.shown==="Building"&&pm.r>690&&pm.l<pm.r-60,pm);
-   await ev(p,`(()=>{const C=CanvasRenderingContext2D.prototype,f=C.fillText;window.__said=[];C.fillText=function(s,x,y){if(this.canvas.isConnected)__said.push([String(s),x,y]);return f.apply(this,arguments)};return true})()`);
-   s=await hold(-0.5);await p.shot(`${SHOTS}/countdown-desk-595-${w}.png`);
-   /* Day 1's cell: the sixth column, the first row; its star in the middle of it. */
-   const c=await lookAt(p,DESK,`({paper:sum(px(640,160)),star:px(601.3,211),cell:px(552,214),title:__said.some(x=>x[0]==="January 2027"),one:__said.filter(x=>x[0]==="1"&&x[1]>500).at(-1)})`);
-   check(`${w}px countdown: 23:59:59.5: the laptop shows January 2027, the gold star on day 1`,s.shown==="Building"&&c.title&&c.paper>690&&c.star[0]>170&&c.star[2]<130&&c.star[0]-c.star[2]>80&&c.cell[2]>180&&!!c.one&&c.one[1]>573&&c.one[1]<580&&c.one[2]>194&&c.one[2]<210,c);
+   /* The sun where the drawing puts it: 243 of 1000 across, then 757. */
+   const suns=`({l:sum(px(243,192)),r:sum(px(757,192))})`;
+   let s=await hold(-4.3);await p.shot(`${SHOTS}/countdown-desk-557-${w}.png`);const am=await lookAt(p,DESK,suns);
+   check(`${w}px countdown: 23:59:55.7: the sun is on the left of the window`,s.shown==="Building"&&am.l>690&&am.r<am.l-60,am);
+   s=await hold(-3.3);const pm=await lookAt(p,DESK,suns);
+   check(`${w}px countdown: 23:59:56.7: the sun is on the right`,s.shown==="Building"&&pm.r>690&&pm.l<pm.r-60,pm);
+   await ev(p,`(()=>{const C=CanvasRenderingContext2D.prototype,f=C.fillText;window.__said=[];C.fillText=function(s,x,y){if(this.canvas.isConnected)__said.push([String(s),x,y,this.font]);return f.apply(this,arguments)};return true})()`);
+   s=await hold(-2.6);await p.shot(`${SHOTS}/countdown-desk-574-${w}.png`);
+   /* The star on the 25th: the sixth column, the fourth row. */
+   const c=await lookAt(p,DESK,`({paper:sum(px(330,160)),star:px(598.3,334),name:__said.filter(x=>x[0]==="A&Y Agent").at(-1),month:__said.some(x=>x[0]==="December 2026"),old:__said.some(x=>/January/.test(x[0]))})`);
+   check(`${w}px countdown: 23:59:57.4: the laptop shows A&Y Agent, large, over December 2026, the star on the 25th`,s.shown==="Building"&&!!c.name&&/52px/.test(c.name[3])&&c.month&&!c.old&&c.paper>690&&c.star[0]>170&&c.star[0]-c.star[2]>80,c);
    await ev(p,`(window.Date=__D,true)`);await p.key("Escape");await wait(200);
   }
   const errs=await ev(p,`window.__errs||[]`);check("countdown, the desk: no page errors",!errs.length,errs);
  }catch(e){bad++;console.log("FAIL","countdown, the desk, threw",String(e&&e.stack||e).slice(0,600))}
+ finally{await b.close();rmSync(prof,{recursive:true,force:true})}
+}
+
+/* Scene 5 and midnight, the clock held still, at three sizes: the five
+   friends and their hands, the road, 2027 over the bridge. */
+async function countdownNorth(){
+ const prof=SP+"/chrome-prof-cd-no";rmSync(prof,{recursive:true,force:true});
+ const b=await launch(prof,{size:"1440,900",extra:QUIET});
+ try{
+  const p=await b.page("about:blank");await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);
+  const hold=t=>holdAt(p,t),NORTH="[1,500,330]",YEAR="[1.02,500,300]";
+  /* Each friend's hand, then each face, where the drawing puts them: north.js, WHO; its group is drawn in to fit the window. */
+  const HANDS=[[50,350],[226,246],[404,318],[764,240],[950,350]],FACES=[[140,436],[312,362],[494,430],[676,360],[858,432]];
+  const spots=`(()=>{const f=Math.min(1,W/k/1090),at=([x,y])=>[500+(x-500)*f,640+(y-640)*f],box=([x,y],l,t,r,b)=>{const[a,c]=at([x-l,y-t]),[d,e]=at([x+r,y+b]),i=[a*k+X,c*k+Y,d*k+X,e*k+Y];return i};return {hands:${JSON.stringify(HANDS)}.map(h=>box(h,46,118,46,14)),faces:${JSON.stringify(FACES)}.map(h=>box(h,34,40,34,50)),W,H,D:s.D}})()`;
+  const keep=n=>ev(p,`(()=>{const c=document.querySelector('${NIGHT}');(window.__n=window.__n||{})[${n}]=c.getContext('2d').getImageData(0,0,c.width,c.height);return true})()`);
+  /* How much of each box differs, clearly, between two kept frames. */
+  const moved=(a,z,boxes,D)=>ev(p,`(()=>{const A=__n[${a}],Z=__n[${z}];return ${JSON.stringify(boxes)}.map(b=>{let n=0,all=0;const y1=b[3];for(let y=Math.max(0,Math.ceil(b[1]*${D}));y<y1*${D}&&y<A.height;y++)for(let x=Math.max(0,Math.ceil(b[0]*${D}));x<b[2]*${D}&&x<A.width;x++){const i=(y*A.width+x)*4;all++;if(Math.abs(A.data[i]-Z.data[i])+Math.abs(A.data[i+1]-Z.data[i+1])+Math.abs(A.data[i+2]-Z.data[i+2])>100)n++}return all?n/all:0})})()`);
+  for(const [name,w,h,phone] of [["1440px",1440,900,false],["390px",390,844,true],["690x610",690,900,false]]){
+   const size=(x,y)=>p.emulate(phone?{width:x,height:y,dpr:3,mobile:true}:{width:x,height:y,dpr:1,mobile:false});
+   await size(w,h);await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");
+   /* The calendar's own area at exactly that size, whatever the page around it does. */
+   if(name==="690x610")await ev(p,`(()=>{const e=document.createElement('style');e.textContent='#canvas{flex:none!important;box-sizing:border-box!important;width:690px!important;height:610px!important;min-height:0!important;max-height:none!important}';document.head.append(e);return true})()`);
+   await fake(p,"2026-12-31T23:59:44");await reopen(p);await until(p,s=>s.made===6,9000);
+   let s=await hold(-2.6);if(name==="690x610"){check("690x610 countdown: the calendar is 690 by 610",s.w===690&&Math.abs(s.h-610)<1,{w:s.w,h:s.h});await p.shot(`${SHOTS}/countdown-desk-574-${name}.png`)}
+   s=await hold(-1.6);await p.shot(`${SHOTS}/countdown-north-584-${name}.png`);await keep(1);
+   const g=await lookAt(p,NORTH,spots);
+   check(`${name} countdown: 23:59:58.4: all five friends' hands and faces are inside the picture`,s.shown==="North"&&[...g.hands,...g.faces].every(b=>b[0]>=0&&b[1]>=0&&b[2]<=g.W&&b[3]<=g.H),g);
+   /* From 58.4 to 58.6 two of the hands pass the same place of their swing, going and coming back; from 58.5 to 58.7 none does. */
+   await hold(-1.5);await keep(4);await hold(-1.3);await keep(2);const wave=await moved(4,2,g.hands,g.D);
+   check(`${name} countdown: 23:59:58.5: every hand has moved 0.2 s later`,wave.length===5&&wave.every(v=>v>0.04),wave);
+   await ev(p,`(()=>{const C=CanvasRenderingContext2D.prototype,f=C.fillText;window.__said=[];C.fillText=function(s,x,y){if(this.canvas.isConnected)__said.push([String(s),x,y,this.font]);return f.apply(this,arguments)};return true})()`);
+   s=await hold(-0.5);await p.shot(`${SHOTS}/countdown-north-595-${name}.png`);await keep(3);
+   const gone=await moved(1,3,g.faces,g.D),sign=await ev(p,`__said.some(x=>x[0]==="1"&&/62px/.test(x[3])&&x[1]===0)`);
+   check(`${name} countdown: 23:59:59.5: the road and the sign for the 1, where the friends stood`,s.shown==="North"&&sign&&gone.every(v=>v>0.5),{gone,sign});
+   /* Midnight itself, and 3 s on. */
+   const a=await hold(-0.01),z=await hold(0);await hold(3);await wait(700);s=await hold(3);await p.shot(`${SHOTS}/countdown-2027-3s-${name}.png`);
+   /* year.js: the towers stand at 180 to 205 and 696 to 713 across, 243 to 528 and 400 to 507 down; 2027 within 330 to 790, 120 to 295. */
+   const y=await lookAt(p,YEAR,`({near:[px(200,440),px(203,330)],far:[px(711,470),px(709,440)],in:[[180,236],[205,528],[696,394],[713,507],[330,120],[790,295]].every(([x,v])=>x*k+X>=0&&x*k+X<=W&&v*k+Y>=0&&v*k+Y<=H),gold:(()=>{let n=0;for(let x=345;x<780;x+=4)for(let v=150;v<290;v+=6){const c=px(x,v);if(c[0]>190&&c[1]>130&&c[0]>c[2])n++}return n})()})`,900);
+   check(`${name} countdown: 2027 and the bridge from exactly midnight, both towers and the year whole`,a.shown==="North"&&z.shown==="2027"&&y.in&&y.gold>150&&y.near.every(c=>c[0]>90&&c[0]>c[2]+30)&&y.far.every(c=>c[0]>90&&c[0]>c[2]+12),{a:a.shown,z:z.shown,y});
+   await ev(p,`(window.__n=null,window.Date=__D,true)`);await p.key("Escape");await wait(200);
+  }
+  const errs=await ev(p,`window.__errs||[]`);check("countdown, the road north: no page errors",!errs.length,errs);
+ }catch(e){bad++;console.log("FAIL","countdown, the road north, threw",String(e&&e.stack||e).slice(0,600))}
  finally{await b.close();rmSync(prof,{recursive:true,force:true})}
 }
 
@@ -563,26 +605,29 @@ async function countdownBroken(){
  const b=await launch(prof,{size:"1440,900",extra:QUIET});
  try{
   const p=await b.page("about:blank");await p.goto(`${B}/join?t=ALEXTOKEN`);await wait(1500);
-  const bent=(from,to)=>`(()=>{const P=HTMLScriptElement.prototype,d=Object.getOwnPropertyDescriptor(P,'src');Object.defineProperty(P,'src',{configurable:true,get:d.get,set(v){v=String(v);d.set.call(this,v.includes(${JSON.stringify(from)})?${JSON.stringify(to)}:v)}});return true})()`;
-  const all='["Home","Graduation","Interviews","Building","2027"]',js=x=>"data:text/javascript,"+encodeURIComponent(x);
+  const bent=(from,to)=>`(()=>{const P=HTMLScriptElement.prototype,d=Object.getOwnPropertyDescriptor(P,'src');Object.defineProperty(P,'src',{configurable:true,get:d.get,set(v){v=String(v);d.set.call(this,v.includes(${JSON.stringify(from)})?${JSON.stringify(to)}:v)}});const f=window.fetch;window.fetch=(u,...a)=>f(String(u).includes(${JSON.stringify(from)})?${JSON.stringify(to)}:u,...a);return true})()`;
+  const all='["Home","Graduation","Interviews","Building","North","2027"]',js=x=>"data:text/javascript,"+encodeURIComponent(x);
   for(const [name,from,to,want,sound] of [
-   ["cap.js does not load: the others, then 2027, with the music","/cap.js","/holiday/countdown-2027/none.js",'["Home","Interviews","Building","2027"]',true],
-   ["stage.js does not load: the others, then 2027, with the music","/stage.js","/holiday/countdown-2027/none.js",'["Home","Graduation","Building","2027"]',true],
-   ["desk.js does not load: the others, then 2027, with the music","/desk.js","/holiday/countdown-2027/none.js",'["Home","Graduation","Interviews","2027"]',true],
+   ["cap.js does not load: the others, then 2027, with the music","/cap.js","/holiday/countdown-2027/none.js",'["Home","Interviews","Building","North","2027"]',true],
+   ["stage.js does not load: the others, then 2027, with the music","/stage.js","/holiday/countdown-2027/none.js",'["Home","Graduation","Building","North","2027"]',true],
+   ["desk.js does not load: the others, then 2027, with the music","/desk.js","/holiday/countdown-2027/none.js",'["Home","Graduation","Interviews","North","2027"]',true],
    ["sound.js does not load: every picture plays, silent","/sound.js","/holiday/countdown-2027/none.js",all,false],
+   ["north.js does not load: the others, then 2027, with the music","/north.js","/holiday/countdown-2027/none.js",'["Home","Graduation","Interviews","Building","2027"]',true],
+   ["jazz.mp3 does not load: every picture plays, silent","/jazz.mp3","/holiday/countdown-2027/none.mp3",all,false],
+   ["jazz.mp3 is not a recording: every picture plays, silent","/jazz.mp3","/holiday/countdown-2027/home.js",all,false],
    ["the music fails as it starts: every picture plays, silent","/sound.js",js("window.paCountdownSound=()=>{throw new Error('test')}"),all,false],
    ["the music fails while it plays: every picture plays, silent","/sound.js",js("window.paCountdownSound=()=>({at(){throw new Error('test')},stop(){throw new Error('test')}})"),all,false]]){
    await fresh(p);await click(p,CAL);await wait(200);await view(p,"month");await fake(p,"2027-03-05T12:00:00");await reopen(p);await ev(p,EAR);await ev(p,bent(from,to));
    await goMonth(p,"2027-01",300);await sample(p);await tapStar(p);await untilT(p,0.5);await p.key("Escape");await wait(300);
    const r=runsOf(await samples(p)),e=await ears(p),s=await cd(p),errs=await ev(p,`window.__errs||[]`);
-   check("countdown: "+name,JSON.stringify(r.map(x=>x.s))===want&&r.at(-1).at>=0&&r.at(-1).at<0.2&&(e.notes>0)===sound&&!s.dom&&!s.held&&e.ac[0]==="closed"&&!errs.length,{r,e,s,errs});
+   check("countdown: "+name,JSON.stringify(r.map(x=>x.s))===want&&r.at(-1).at>=0&&r.at(-1).at<0.2&&(e.notes>0)===sound&&!s.dom&&!s.held&&e.ac[0]==="closed"&&!errs.filter(x=>!(to.endsWith("home.js")&&/decode audio/i.test(x))).length,{errs,r,e,s});   // the browser itself logs a recording it cannot decode
   }
  }catch(e){bad++;console.log("FAIL","countdown, broken files, threw",String(e&&e.stack||e).slice(0,600))}
  finally{await b.close();rmSync(prof,{recursive:true,force:true})}
 }
 
 const countdownRun=async()=>{
- const only=(process.env.HOLIDAY_ONLY||"").split(",").filter(Boolean),pick=a=>a.filter(f=>!only.length||only.some(n=>String(f).includes(n)||f.name.includes(n))),parts=pick([()=>countdownStar(390,844,true),()=>countdownStar(1440,900,false),countdownClock,countdownScenes,countdownCap,countdownStage,countdownDesk,countdownBroken,countdownPreview,countdownOffline,countdownStill]);
+ const only=(process.env.HOLIDAY_ONLY||"").split(",").filter(Boolean),pick=a=>a.filter(f=>!only.length||only.some(n=>String(f).includes(n)||f.name.includes(n))),parts=pick([()=>countdownStar(390,844,true),()=>countdownStar(1440,900,false),countdownClock,countdownScenes,countdownCap,countdownStage,countdownDesk,countdownNorth,countdownBroken,countdownPreview,countdownOffline,countdownStill]);
  await Promise.all([0,1,2,3].map(async()=>{for(let f;(f=parts.shift());)await f()}));
  for(const f of pick([countdownMusic]))await f();   // measured in milliseconds: with the computer to itself
 };

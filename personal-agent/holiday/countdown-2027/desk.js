@@ -1,6 +1,6 @@
 /* The New Year countdown, scene 4: the approved drawing (see engine.js). */
 paCountdownScene(({R,glow,dot,scene})=>{
-/* ===== scene 4: building. One day at the desk, sunrise to sunset; code runs up the laptop, and as the sun goes down the calendar lights up ===== */
+/* ===== scene 4: building. One day at the desk, sunrise to sunset; code runs up the laptop, and as the sun goes down A&Y Agent lights up ===== */
 {
 const cl=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),ss=v=>{v=cl(v);return v*v*(3-2*v)},lerp=(a,b,t)=>a+(b-a)*t;
 /* the window, the desk, the laptop's screen */
@@ -12,9 +12,10 @@ const rr=(c,x,y,w,h,r)=>{c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);
 /* the code: each line is an indent and a few words, [width, colour] */
 const INK=['#F2B872','#8FC7E8','#E58FA0','#CFC6E6','#9AD6B4'];let sd=7;const r=()=>(sd=sd*16807%2147483647)/2147483647;
 const CODE=Array.from({length:46},(_,i)=>{const d=[0,1,1,2,2,3,2,1,1,2,3,3,2,1,0][i%15],w=[];if(i%15!==14)for(let n=1+(r()*4|0);n>=0;n--)w.push([10+r()*36,INK[r()*5|0]]);return[d*13,w]});
-const EV=[[8,0],[10,1],[12,2],[16,3],[18,4],[22,0],[24,2],[26,1],[29,3],[31,0],[33,4]];
+/* December, lived in: [day, colour, row] */
+const EV=[[1,0],[2,2],[3,1],[4,4],[6,3],[7,0],[8,1],[8,2,1],[9,4],[10,0],[11,2],[13,1],[14,3],[14,0,1],[15,2],[16,1],[17,4],[17,3,1],[18,0],[19,2],[20,1],[21,0],[21,4,1],[22,3],[23,2],[24,1],[26,0],[27,4],[28,2],[28,1,1],[29,3],[30,0],[30,2,1],[31,1]];
 const palm=(c,x,y,h,b)=>{c.lineCap='round';c.lineWidth=h*.035;c.beginPath();c.moveTo(x,y);c.quadraticCurveTo(x+b*.25,y-h*.55,x+b,y-h);c.stroke();c.fillStyle=c.strokeStyle;for(let i=0;i<11;i++){const q=-3.32+i*.35,l=h*(.34+.05*(i%2)),X=x+b,Y=y-h,ex=X+Math.cos(q)*l,ey=Y+Math.sin(q)*l*.5+h*.15,mx=X+Math.cos(q)*l*.55,my=Y+Math.sin(q)*l*.75-h*.05;c.beginPath();c.moveTo(X,Y);c.quadraticCurveTo(mx,my-h*.022,ex,ey);c.quadraticCurveTo(mx,my+h*.05,X,Y+h*.01);c.fill()}};
-const draw=(c,T)=>{const p=cl((T-.6)/1.8),[,top,mid,low,far,near,lux]=at(p),cal=ss((T-2.28)/.2);let g;c.globalAlpha=1;c.globalCompositeOperation='source-over';
+const draw=(c,T)=>{const p=cl((T-.6)/1.7),[,top,mid,low,far,near,lux]=at(p),cal=ss((T-2.16)/.2);let g;c.globalAlpha=1;c.globalCompositeOperation='source-over';
  /* outside: the sky and the sun on its arc */
  c.save();c.beginPath();c.rect(WX,WY,WW,WH);c.clip();g=c.createLinearGradient(0,WY,0,WY+WH-60);g.addColorStop(0,top);g.addColorStop(.58,mid);g.addColorStop(1,low);c.fillStyle=g;c.fillRect(WX,WY,WW,WH);
  const a=Math.PI*(1-p),sx=500+Math.cos(a)*322,sy=352-Math.sin(a)*266+ss((p-.86)/.14)*46,hot=1-Math.sin(a);
@@ -40,16 +41,19 @@ const draw=(c,T)=>{const p=cl((T-.6)/1.8),[,top,mid,low,far,near,lux]=at(p),cal=
  /* what is on the screen */
  c.save();rr(c,SX,SY,SW,SH,4);c.clip();c.fillStyle='#0E1024';c.fillRect(SX,SY,SW,SH);
  if(cal<1){const LH=15,run=8+28*ss(p*.96+.02)+p*3,off=Math.max(0,run-13.6);for(let i=Math.max(0,Math.floor(off)-1);i<Math.min(CODE.length,run);i++){const[ind,w]=CODE[i],y=SY+15+(i-off)*LH,part=cl(run-i);if(y>SY+SH)break;c.globalAlpha=.34;c.fillStyle='#8E8AA8';c.fillRect(SX+10,y,7,2.4);let x=SX+28+ind,left=part*230;for(const[q,k]of w){if(left<=0)break;c.globalAlpha=.95;c.fillStyle=k;rr(c,x,y-1.6,Math.max(4,Math.min(q,left)),5.4,2.7);c.fill();x+=q+6;left-=q+6}if(i===Math.ceil(run)-1){c.globalAlpha=1;c.fillStyle='#FFF3DC';c.fillRect(x+1,y-4,2.2,10)}}c.globalAlpha=1}
- if(cal>0){/* the calendar: January 2027, and its one gold star */c.globalAlpha=cal;g=c.createLinearGradient(0,SY,0,SY+SH);g.addColorStop(0,'#FFFDF8');g.addColorStop(1,'#FBF1E4');c.fillStyle=g;c.fillRect(SX,SY,SW,SH);const gx=SX+14,gy=SY+48,cw=(SW-28)/7,ch=(SH-58)/6;c.fillStyle='#3A2A3C';c.font='600 20px "Cormorant Garamond",Didot,Georgia,serif';c.textAlign='left';c.textBaseline='middle';c.fillText('January 2027',gx+2,SY+20);c.fillStyle='#B98A6A';c.font='600 8px -apple-system,Helvetica,Arial,sans-serif';c.textAlign='center';[...'SMTWTFS'].forEach((d,i)=>c.fillText(d,gx+(i+.5)*cw,SY+40));
-  c.strokeStyle='#D9C4B0';c.lineWidth=.6;c.beginPath();for(let i=0;i<=6;i++){c.moveTo(gx,gy+i*ch);c.lineTo(gx+7*cw,gy+i*ch)}for(let i=0;i<=7;i++){c.moveTo(gx+i*cw,gy);c.lineTo(gx+i*cw,gy+6*ch)}c.stroke();c.textAlign='left';c.fillStyle='#5A4658';c.font='600 8.5px -apple-system,Helvetica,Arial,sans-serif';for(let d=1;d<=31;d++){const n=d+4;c.fillText(d,gx+(n%7)*cw+3.5,gy+(n/7|0)*ch+8)}
-  EV.forEach(([n,k],i)=>{const u=ss((T-2.36-i*.012)/.12);c.globalAlpha=cal*u*.9;c.fillStyle=['#8E1F3A','#D99A4E','#5E7FA8','#7C6AA0','#6FA58A'][k];rr(c,gx+(n%7)*cw+3.5,gy+(n/7|0)*ch+16,(cw-8)*u,5,2.5);c.fill()});
-  const X=gx+5.5*cw+3,Y=gy+ch*.58,q=ss((T-2.36)/.2),z=9.5*q*(1+.1*Math.sin(T*7));c.globalAlpha=cal;glow(c,X,Y,26,'255,190,90',.55*q);c.fillStyle='#D9962E';c.beginPath();for(let i=0;i<10;i++){const a=-1.571+i*.6283,l=i%2?z*.44:z;c.lineTo(X+Math.cos(a)*l,Y+Math.sin(a)*l)}c.fill()}
+ if(cal>0){/* what was being built: A&Y Agent, its name large, and the December it has already kept her company through */c.globalAlpha=cal;g=c.createLinearGradient(0,SY,0,SY+SH);g.addColorStop(0,'#FFFDF8');g.addColorStop(1,'#FBF1E4');c.fillStyle=g;c.fillRect(SX,SY,SW,SH);const gx=SX+14,gy=SY+86,cw=(SW-28)/7,ch=(SH-93)/5,pop=ss((T-2.16)/.26);
+  c.save();c.translate(500,SY+31);c.scale(.86+.14*pop,.86+.14*pop);c.font='600 52px "Cormorant Garamond",Didot,Georgia,serif';c.textAlign='center';c.textBaseline='middle';g=c.createLinearGradient(-130,0,130,0);['#8E1F3A','#C2603E','#D9962E','#8E1F3A'].forEach((q,n)=>g.addColorStop(n/3,q));c.fillStyle=g;c.fillText('A&Y Agent',0,0);c.restore();
+  c.fillStyle='#3A2A3C';c.font='600 12.5px "Cormorant Garamond",Didot,Georgia,serif';c.textAlign='left';c.textBaseline='middle';c.fillText('December 2026',gx+2,SY+64);c.fillStyle='#B98A6A';c.font='600 7px -apple-system,Helvetica,Arial,sans-serif';c.textAlign='center';[...'SMTWTFS'].forEach((d,n)=>c.fillText(d,gx+(n+.5)*cw,SY+80));
+  c.strokeStyle='#D9C4B0';c.lineWidth=.6;c.beginPath();for(let n=0;n<=5;n++){c.moveTo(gx,gy+n*ch);c.lineTo(gx+7*cw,gy+n*ch)}for(let n=0;n<=7;n++){c.moveTo(gx+n*cw,gy);c.lineTo(gx+n*cw,gy+5*ch)}c.stroke();const at=d=>[gx+((d+1)%7)*cw,gy+((d+1)/7|0)*ch];
+  {const[x,y]=at(31);c.fillStyle='#F6D9B4';c.fillRect(x+.5,y+.5,cw-1,ch-1)}c.textAlign='left';c.fillStyle='#5A4658';c.font='600 8px -apple-system,Helvetica,Arial,sans-serif';for(let d=1;d<=31;d++){const[x,y]=at(d);c.fillText(d,x+3.5,y+7)}
+  EV.forEach(([d,k,row],n)=>{const u=ss((T-2.2-n*.006)/.12),[x,y]=at(d);c.globalAlpha=cal*u*.9;c.fillStyle=['#8E1F3A','#D99A4E','#5E7FA8','#7C6AA0','#6FA58A'][k];rr(c,x+3.5,y+13+(row?7:0),(cw-8)*u,4.6,2.3);c.fill()});
+  {const[x,y]=at(25),X=x+cw/2,Y=y+ch*.58,q=ss((T-2.24)/.2),z=8.6*q*(1+.1*Math.sin(T*7));c.globalAlpha=cal;glow(c,X,Y,24,'255,190,90',.5*q);c.fillStyle='#D9962E';c.beginPath();for(let n=0;n<10;n++){const a=-1.571+n*.6283,l=n%2?z*.44:z;c.lineTo(X+Math.cos(a)*l,Y+Math.sin(a)*l)}c.fill()}}
  c.restore();c.globalAlpha=1;
  /* a coffee, still warm */
  const mx=806,my=DY+36;c.fillStyle='rgba(4,3,10,.5)';c.beginPath();c.ellipse(mx,my+3,40,6.5,0,0,6.3);c.fill();c.strokeStyle='#E9DCCB';c.lineWidth=5.5;c.beginPath();c.ellipse(mx+28,my-22,11,12,0,-1.6,1.7);c.stroke();g=c.createLinearGradient(mx-27,0,mx+27,0);const lit=sx/1000;g.addColorStop(0,lit<.5?'#FFF4E2':'#A99A94');g.addColorStop(1,lit<.5?'#A08F8C':'#FFEFD8');c.fillStyle=g;c.beginPath();c.moveTo(mx-27,my-44);c.lineTo(mx+27,my-44);c.bezierCurveTo(mx+27,my-12,mx+22,my+2,mx+14,my+2);c.lineTo(mx-14,my+2);c.bezierCurveTo(mx-22,my+2,mx-27,my-12,mx-27,my-44);c.fill();c.fillStyle='#F7ECDD';c.beginPath();c.ellipse(mx,my-44,27,6,0,0,6.3);c.fill();c.fillStyle='#4A2618';c.beginPath();c.ellipse(mx,my-43.4,23.5,4.6,0,0,6.3);c.fill();
  c.lineCap='round';c.strokeStyle='#FFF3E0';for(let i=0;i<3;i++){c.globalAlpha=.3;c.lineWidth=2.2;c.beginPath();for(let j=0;j<=14;j++){const u=j/14;c.lineTo(mx-10+i*10+Math.sin(u*5+T*2.6+i*1.7)*5*u,my-52-u*38)}c.stroke()}c.globalAlpha=1;
  c.globalAlpha=1};
-scene({name:'Building',secs:2.8,bloom:[500,100,104],phone:[1.3,500,300],ground:600,
+scene({name:'Building',secs:2.7,bloom:[500,100,104],phone:[1.3,500,300],ground:600,fit:780,
  sky(c){const g=c.createLinearGradient(0,-40,0,640);['#04060F','#081026','#121A3C','#2B2348','#4A2E4C'].forEach((q,i)=>g.addColorStop(i/4,q));c.fillStyle=g;c.fillRect(-4000,-4000,9000,9000);glow(c,500,560,680,'190,96,104',.24,130);for(let i=0;i<160;i++)dot(c,R(-300,1300),R(-500,400),R(.3,.9),'#DDE6FF',R(.08,.5));c.globalAlpha=1},
  paint(c){draw(c,0)},
  live(c,T){draw(c,T)}})}

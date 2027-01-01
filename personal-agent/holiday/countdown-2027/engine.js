@@ -23,6 +23,7 @@ const ORDER = [
   "cap",
   "stage",
   "desk",
+  "north",
   "year"        // always last: it starts at midnight
 ];
 let shown=-1;   /* app: the scene on screen */
@@ -44,7 +45,7 @@ function edge(c,shape,dx,dy,soft,col,a,end){const m=mk(),far=20000;m.fillStyle='
 const dot=(c,x,y,r,col,a)=>{c.globalAlpha=cl(a);c.fillStyle=col;c.beginPath();c.arc(x,y,Math.max(r,.45/k),0,6.3);c.fill()};
 
 const TAU=2.39996,rays=Array.from({length:150},(_,i)=>{const z=1-2*(i+.5)/150,q=Math.sqrt(1-z*z),a=i*TAU;return[q*Math.cos(a),z,.94+.06*Math.sin(i*5),q*Math.sin(a)]});
-function view(o){const near=W<600,p=near&&o.phone||[1,500,300];k=Math.max(Math.min(W/1000,H/600),near?0:H/600)*p[0];X=W/2-p[1]*k;Y=H/2-p[2]*k}
+function view(o){const near=W<600,p=near&&o.phone||[1,500,300];k=Math.max(Math.min(W/1000,H/600),near?0:Math.min(H/600,W/(o.fit||1)))*p[0];X=W/2-p[1]*k;Y=H/2-p[2]*k}
 /* paint a scene once per size: its sky, its picture, and the sparks, taken from the picture itself */
 function made(o){if(MADE.has(o))return MADE.get(o);view(o);const S=mk(),P=mk();seed=5;o.sky(S);S.globalAlpha=1;seed=9;o.paint(P);seed=21;
  const sparks=[],q=document.createElement('canvas'),sw=q.width=420,sh=q.height=Math.round(420*cv.height/cv.width),z=q.getContext('2d',{willReadFrequently:true});z.drawImage(P.canvas,0,0,sw,sh);if(o.live){const L=mk();o.live(L,0);z.drawImage(L.canvas,0,0,sw,sh);L.canvas.width=0}const I=z.getImageData(0,0,sw,sh).data;
