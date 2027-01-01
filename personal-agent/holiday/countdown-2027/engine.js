@@ -21,6 +21,7 @@
 const ORDER = [
   "home",
   "cap",
+  "stage",
   "year"        // always last: it starts at midnight
 ];
 let shown=-1;   /* app: the scene on screen */
@@ -29,7 +30,7 @@ let seed=5;const R=(a=0,b=1)=>{seed=(seed*16807)%2147483647;return a+(seed/21474
 /* a smooth closed or open curve through points */
 const curve=(p,shut=1)=>{const n=p.length,g=i=>shut?p[(i+n)%n]:p[cl(i,0,n-1)];let d=`M${p[0]}`;for(let i=0;i<(shut?n:n-1);i++){const a=g(i-1),b=g(i),c=g(i+1),e=g(i+2),t=.17;d+=`C${b[0]+(c[0]-a[0])*t} ${b[1]+(c[1]-a[1])*t} ${c[0]-(e[0]-b[0])*t} ${c[1]-(e[1]-b[1])*t} ${c}`}return new Path2D(d+(shut?'Z':''))};
 
-const TEN=10,END=10,PRE=.5;       /* the countdown is ten seconds, shared evenly: five pictures, two seconds each; 2027 stays END seconds after midnight; each firework opens PRE seconds early, over the picture before it */
+const TEN=10,END=10,PRE=.5;       /* the countdown is ten seconds: a scene that names its secs gets them, the others share the rest evenly; 2027 stays END seconds after midnight; each firework opens PRE seconds early, over the picture before it */
 const SCENES=[],scene=o=>SCENES.push(o);
 /* a scene: {name, sky(c), paint(c), bloom:[x,y,r], phone:[zoom,cx,cy], ground, more:[[t,x,y,r],...]}. 1000 x 600 units.
    Every scene but the last (2027, which starts at midnight) comes before midnight, in order. */
@@ -74,7 +75,7 @@ function sparkle(g,o,T){const m=made(o),u=T+PRE;if(u<0)return;view(o);g.setTrans
 /* t: seconds from midnight, negative before it. The night comes down in the second before the countdown */
 const START=()=>-TEN;
 function frame(g,t){const n=SCENES.length-1,s=START();if(t>=END+1||t<s-1){g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,cv.width,cv.height);return}
- const slot=TEN/n;let i=n,T=t;if(t<0){i=Math.min(n-1,Math.max(0,Math.floor((t-s)/slot)));T=t-s-i*slot}
+ const own=SCENES.slice(0,n).map(o=>o.secs||0),sum=own.reduce((a,b)=>a+b,0),open=own.filter(v=>!v).length,even=!open||sum>=TEN;let i=n,T=t,slot=0;if(t<0){i=-1;T=t-s;do{if(++i)T-=slot;slot=even?TEN/n:own[i]||(TEN-sum)/open}while(i<n-1&&T>=slot)}
  shown=i;/* app */picture(g,SCENES[i],T,i>0&&T<.5?SCENES[i-1]:null);sparkle(g,SCENES[i],T);if(i<n&&T>slot-PRE)sparkle(g,SCENES[i+1],T-slot);
  if(t<0&&t>=-10){const f=((t%1)+1)%1;g.setTransform(D,0,0,D,0,0);g.globalAlpha=1-f*.4;g.fillStyle='#FFEFD0';g.font=`400 ${Math.round(cl(W*.062,40,64))}px "Cormorant Garamond",Didot,Georgia,serif`;g.textAlign='center';g.textBaseline='middle';g.fillText(String(Math.ceil(-t)),cl(W*.06,42,70),cl(H*.1,42,64));g.globalAlpha=1}
  const v=t<s?cl((t-s+1)/.5):cl(END+1-t);if(v<1){g.setTransform(1,0,0,1,0,0);g.globalCompositeOperation='destination-in';g.globalAlpha=v;g.fillRect(0,0,cv.width,cv.height);g.globalAlpha=1;g.globalCompositeOperation='source-over'}}
